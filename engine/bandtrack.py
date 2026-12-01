@@ -134,9 +134,15 @@ def track_positions(points: Sequence[Dict[str, Any]], frames: Sequence[int], tra
                 out[f][p["id"]] = (float(v["x"]), float(v["y"]), True)
                 continue
             j = qi[(p["id"], k)]
-            x, y, seen = float(tracks[i, j, 0]), float(tracks[i, j, 1]), bool(vis[i, j])
+            tx, ty, seen = float(tracks[i, j, 0]), float(tracks[i, j, 1]), bool(vis[i, j])
+            # the key's own position moved by the track's displacement from its query (SD160_150 2026-11-24: the raw
+            # track of an inset query sits up to 60 px inside the object, and snapping THAT to the nearest outline put
+            # the point on another part of the outline – one frame of a stop-motion pair cut VideoMaMa's soft edge
+            # over the whole side while its twin, the key frame, did not); without an inset the two are the same
+            _pid, _k, qx, qy = qs[j]
+            x, y = float(v["x"]) + tx - qx, float(v["y"]) + ty - qy
             if geo is not None:
-                if geo.lost(f, x, y):             # carried off by the background (wispy hair): move with the object
+                if geo.lost(f, tx, ty):           # carried off by the background (wispy hair): move with the object
                     x, y = geo.shifted(k, f, float(v["x"]), float(v["y"]))
                 # occlusion = an object in front covers the point (user decision 2026-10-18, depth_order); CoTracker3's
                 # own visibility flagged points on the body as occluded in fast motion (station 2026-10-21)

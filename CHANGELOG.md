@@ -1,5 +1,23 @@
 # MatteDesk – changelog
 
+## 0.64 – 2026-12-01
+- **Fix: stage 3 MatAnyone2 shown as "model unavailable" although it was installed** (0.63, when the MatAnyone2 node
+  came from ComfyUI Manager as `comfy-matanyone2`). The node pack is now found by the node it registers, not only by
+  its folder name; the Doctor's VRAM-patch check and "Install" use the same folder (no second copy).
+- **Doctor: free space for every drive MatteDesk uses** – ComfyUI models, ComfyUI, the project and the program, each
+  with its own minimum; the problem report always includes it.
+- **Faster ComfyUI stages:** VideoMaMa runs at the model's size with the band in its box and segments pipelined (no RAM
+  spike on large crops); MatAnyone2, SAM 3.1 crops and LTX-2.5 Alpha-Gen prepare inputs and write results while
+  ComfyUI computes; ComfyUI inputs written uncompressed and cleaned up once idle.
+- Band points: a tracked point = its key position + the CoTracker3 motion (the raw track could jump to another part of
+  the outline); band lines and VideoMaMa / LTX-2.5 previews use the tracked points, so the preview = the result.
+- Crops and stages stay within the object's life range; a group lives as long as its members, with a choice of the
+  group mask.
+- Keys: copy / paste on every key lane (Ctrl+C / Ctrl+V, right-click menu).
+- Core: faster stabilisation; a front object covering most of the core counts as the same object, not an occluder.
+- A moved project folder opens without the shot manifest. Stage 1: only negative points without a prompt give a clear
+  message instead of a server error.
+
 ## 0.63 – 2026-11-23
 - **New: export the edge band to Nuke or After Effects.** The "⇪ Export" of the band palettes (stages 3 / 4 / 5 / 7)
   and of the Inpaint patch band writes the band as a Nuke Roto (clipboard / .nk file: band edges + feather ends, each

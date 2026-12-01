@@ -132,10 +132,59 @@ edge band preview before computing `GET /api/object/{o}/edge_preview/{f}?band_sc
 ## Typical flow (new shot → export)
 1. `open <katalog>` (or the wizard in the UI) → stage 0 in the UI (plates, proxies, alignment of the backlit / clear plate).
 2. Object: UI (name, prompt) → points / candidate (user) → "▶▶ Recompute whole" („▶▶ Przelicz nieaktualne”) (`POST /api/object/{o}/compute_all`: crops + core).
+   Several look-alike objects in the shot (spikes, stones, identical props): **no prompt, points only** – see „Keys from points” below.
 3. Core review (user: SAM 3.1 keys) → `rerun <obj> --wait`; persistent errors → brush corrections in the UI (stage 2) → `core-fix <obj> --wait`.
 4. `finalize <obj> --stage matanyone --wait` (stage 3) → ViTMatte zones in the UI → `zone-apply <obj> <zone> --stage vitmatte --wait` (stage 4);
    experiments: `finalize <obj> --wait` → `qa <obj>` → optionally `edge-fix <obj> --skip …` → `versions <obj>`.
 5. `export --all --yes [--source …]` (after the user's consent) → `outputs.json` (contract: `docs/DATA_CONTRACT.md`) → Nuke.
+
+## Keys from points – several look-alike objects (user decision 2026-11-25, SD160_170)
+A text prompt (e.g. `black spike`) makes SAM 3.1 select **every** instance that matches it, so a key holds several objects and, across
+the shot, objects swap identity, jump to another instance or go empty (SD160_170: a spike vanished from the holdout in F14 and F23).
+For look-alike objects:
+- **One instance = one object** (a group can join them later as one holdout / layer).
+- **Keys only from points, no prompt:** `POST /api/object/{o}/points/{f}` `{"positive": [[x, y], …], "negative": [[x, y], …], "prompt": ""}`
+  (plate px, full resolution). `"prompt": ""` also clears the object's detect prompt (`object.json` → `detect.prompts = []`), so no later
+  key falls back to it. The points of a frame ARE its key (`kind: points`, `author: user`); a point outside the plate → 400; no mask for
+  the points → `empty: true` and the frame's points key is removed.
+- **Not too many points (user observation 2026-11-30: too many + and − break the selection).** There is no limit on the
+  number of points (spec, `app.py`, the SAM3_Detect node: all points go to the decoder at once), but every extra point costs:
+  - the preview crop (`_sam3_preview_mask`, points endpoint = `use_crops=False`) is a square of 2.5 × the bbox of **all** points,
+    negatives included (at least 35 % of the frame), scaled to 1008 px – a negative on a far-away instance blows the crop up to about
+    the whole frame and a thin object gets ~6× fewer pixels;
+  - negatives run as a separate SAM 3.1 „minus” pass in which they are the **positives** (`engine.sam3.combine_prompt_points`:
+    (prompt ∪ plus) − minus) – negatives on several different objects give one confused mask that is subtracted from the target;
+  - the SAM decoder is trained on a handful of clicks.
+- **Positive points:** few (2–4), **spread from end to end** of the instance – one near each tip + middle; when another object splits
+  it (behind the character), one point on each visible part. Points must not be crowded: crowded points leave the rest out (a missing
+  tip) and make SAM 3.1 pick up junk nearby (specks on a wire) – user, 2026-11-30.
+- **Negative points:** 2–3 per other look-alike instance in view and on whatever the key mask leaks onto (a coloured prop, the
+  character); not more – doubling them made it worse. Degradation comes with many points and points spread across the frame
+  (bigger crop, a confused „minus” pass). SD160_170 F19: SAM took the green block under the spike until it got negatives on the block
+  (or move the key 1–2 frames).
+- **Verified by the user (SD160_170, 2026-11-30):**
+
+  | key | points | result |
+  |---|---|---|
+  | `kolec_lot` F23 | 4 + along the spike, 6 − (2 on each of the three other spikes) | good |
+  | `kolec_srodek` F19 | 3 + top / middle / tip, 8 − (3 + 3 + 2 on the three other spikes) | good |
+  | `kolec_srodek` F29 | 2 + (one on each visible part: above the back, below the belly), 6 − (3 + 3 on the two other spikes) | good |
+  | `kolec_srodek` F19 | 6 + crowded on the upper ⅔, 12 − | bad: tip missing, specks on a wire |
+- **Check every key mask** (`objects/<o>/keys/k_####_mask.png` or the UI) – it must hold that one instance only. Then the core of the
+  whole object, every frame: one instance through its whole life, area per frame without jumps.
+- **Key frames:** where the instance is clearly visible, about every 4–6 frames on fast motion, and where it crosses / is occluded by
+  another instance; the first and last frame it is visible.
+- **Life range:** `PUT /api/object/{o}/life {"life": [[a, b]]}` – after leaving the frame an instance jumps to another dark object (a rig,
+  the tripod) unless its life ends there.
+- **Old keys** made from a prompt on another instance (`author: auto`): `DELETE /api/object/{o}/keys/{f}` (an `author: user` key needs
+  `?confirm=true`); the key history keeps them for undo.
+- Compute front to back (`depth_order`): `POST /api/object/{o}/compute_all` for each object.
+- **Duplicates in front:** an old object covering the same instances with a smaller `depth_order` makes the export (front-to-back
+  subtraction) cut them out of the new objects (SD160_170: old `kolce` removed 64–99 % of each spike) → move it to the back
+  (`PUT /api/objects/order`, all names, front first) or delete it (only with the user's consent).
+- Division of work: where to put the points is a „by eye” decision (user, UI); the agent places them only when the user asks
+  (SD160_170, 2026-11-25), maps the instances first (e.g. dark blobs of beauty vs clear plate, numbered on the frames), keeps to the
+  point counts above and shows the key masks before computing the shot.
 
 ## HTTP routes (`app.py` + `api/*.py` routers, included by `app.py` in place)
 Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status bar only, no window); `object_edit` = rejected while the object is being computed;
@@ -175,6 +224,8 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | POST | `/api/dialog/pick_folder` | – |  |
 | POST | `/api/dialog/pick_file` | – | Native file picker (a single image / video: target background BG, MP4 plates); "" when cancelled. |
 | POST | `/api/project/inspect_working_dir` | – |  |
+| POST | `/api/project/scan` | – | moved `matte_desk/` without a manifest: objects + computed stages + beauty candidates (read only) |
+| POST | `/api/project/recover` | when_idle | creates the missing manifest (never overwrites), repoints project.json / outputs.json; then `open_or_create` |
 | POST | `/api/project/open_or_create` | when_idle |  |
 | GET | `/api/project/recent` | – | Recently opened shot folders (config.local.json, newest first) for the project dialog. |
 | GET | `/api/project/current` | – |  |

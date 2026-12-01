@@ -223,3 +223,27 @@ def test_licence_summary_flux_kommunity_is_limited_not_research():
     assert rows["COLMAP"]["use"] == "commercial" and doctor.LICENSE_LIMITED == {"flux3_klein", "void"}
     # Qwen-Image-2.1 (2026-11-10): Qwen Research License = non-commercial
     assert rows["Qwen-Image-2.1"]["use"] == "research" and doctor.LICENSES["qwen21"][1] is True
+
+
+def test_disk_space_per_drive_role():
+    """Issue 13: the disk check names every drive MatteDesk uses (models, ComfyUI, project, program) with its role and
+    the free space, warns per drive by role, and keeps only drive letters – the report's anonymisation leaves them."""
+    from engine import report
+    doc = EnvironmentDoctor(simulation={"disk_free_gb": {"C:\\": 4.3, "D:\\": 800.0}})
+    doc.repo_dir = Path("C:/Apps/Programs/MatteDesk")
+    doc.config = {"models_dir": "C:/Apps/Comfy-Desktop/ComfyUI-Shared/models",
+                  "comfy_dir": "C:/Apps/Comfy-Desktop/ComfyUI-Installs/a", "last_work_dir": "D:/shots/s1"}
+    it = doc.check_disk_space()
+    assert it.status == "warning" and it.fix_suggestion
+    assert "C: 4.3 GB wolne (modele ComfyUI, ComfyUI, MatteDesk)" in it.message
+    assert "D: 800.0 GB wolne (projekt)" in it.message and "Za mało miejsca: C:" in it.message
+    assert it.details["drives"]["C:"]["need_gb"] == 50.0
+    anon = report.Anonymizer(paths={doc.config["models_dir"]: "<path>", "D:/shots/s1": "<path>"})
+    assert anon.text(it.message) == it.message                  # drive letters + roles survive, no path in the text
+    # models moved to D: -> the program drive alone only needs 5 GB
+    doc.config = {"models_dir": "D:/models", "last_work_dir": "D:/shots/s1"}
+    doc.simulation["disk_free_gb"]["C:\\"] = 6.0
+    assert doc.check_disk_space().status == "ok"
+    # the report keeps the disk item even when it is ok
+    rep = {"items": [{"name": "Disk Space", "status": "ok", "message": "x"}, {"name": "Other", "status": "ok", "message": "y"}]}
+    assert [i["name"] for i in report._doctor_items(lambda: rep)["items"]] == ["Disk Space"]

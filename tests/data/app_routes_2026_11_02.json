@@ -220,6 +220,20 @@
   [
    "POST"
   ],
+  "/api/project/scan",
+  "scan_project"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/project/recover",
+  "recover_project"
+ ],
+ [
+  [
+   "POST"
+  ],
   "/api/project/open_or_create",
   "open_or_create_project"
  ],

@@ -79,7 +79,7 @@
       <div class="pp-chk"><label class="chk" title="Kreski i obszary poprawek na obrazie (zielone = Dodaj, czerwone = Usuń). Wyłącz, żeby oceniać samą maskę (rdzeń + poprawka tej klatki liczona od razu w przeglądarce)"><input type="checkbox" id="b2Show" checked title="Pokaż kreski poprawek na obrazie"> 👁 kreski pędzla</label>
         <input type="range" id="b2ShowO" min="0" max="100" step="5" value="${B.op}" style="width:70px" title="Krycie podglądu kresek (%)"><span class="muted" id="b2ShowOV">${B.op} %</span></div>
       <div class="pp-chk"><label class="chk" title="Poprawka przenoszona między klatkami punktami CoTracker3 lokalnie (każdy fragment za najbliższymi punktami – nadąża za ruchem i odkształceniem); wyłączone = sztywny kształt jadący za obiektem. Dotyczy nowych poprawek i obu istniejących"><input type="checkbox" id="b2Track" checked title="Śledzenie lokalne poprawek (CoTracker3)"> śledzenie lokalne (CoTracker3)</label></div>
-      <div class="pp-sec"><div class="zp-sub" title="Warstwy poprawek: kreski idą do AKTYWNEJ warstwy (klik na warstwie); romby na osi czasu = jej klucze, PPM na rombie = usuń. Każda warstwa ma własne punkty CoTracker3 – np. osobna warstwa na każdy kolczyk">Warstwy poprawek</div>
+      <div class="pp-sec"><div class="zp-sub" title="Warstwy poprawek: kreski idą do AKTYWNEJ warstwy (klik na warstwie); romby na osi czasu = jej klucze, PPM na rombie = kopiuj / wklej / usuń (Ctrl+C / Ctrl+V). Każda warstwa ma własne punkty CoTracker3 – np. osobna warstwa na każdy kolczyk">Warstwy poprawek</div>
         <div class="row"><button type="button" class="btn btn-ghost btn-xs" id="b2NewAdd" title="Nowa warstwa Dodaj: następna kreska Dodaj (G) zaczyna nową warstwę">＋ warstwa Dodaj</button>
           <button type="button" class="btn btn-ghost btn-xs" id="b2NewRem" title="Nowa warstwa Usuń: następna kreska Usuń (R) zaczyna nową warstwę">＋ warstwa Usuń</button></div>
         <div id="b2List" class="zone-list"></div></div>
@@ -317,6 +317,30 @@
     renderList(); V().render();
     await afterLayerGone(); renderList(); H.loadStages().catch(() => {});
   }
+  // key copy / paste (objects.js keyMenu / Ctrl+C / Ctrl+V, 2026-11-24): the keys of the shown layers in frame f; pasted
+  // as the same layers' keys in another frame (CoTracker3 propagates from the new key as from a drawn one)
+  const keyCopy = (k) => JSON.parse(JSON.stringify({ polygon: k.polygon || [], strokes: k.strokes || [], bg_strokes: k.bg_strokes || [] }));
+  function copyKeyAt(f) {
+    const zs = shown().filter((z) => keyFrames(z).includes(f));
+    if (!zs.length) return null;
+    return { kind: 'brush', owner: 'brush', label: `poprawki ${zs.map(layerName).join(' + ')}`, merge: false,
+             data: zs.map((z) => ({ zid: z.zone_id, key: keyCopy(keysOf(z)[f]) })) };
+  }
+  async function pasteKeyAt(f, clip) {
+    const miss = clip.data.filter((d) => !B.list.some((z) => z.zone_id === d.zid));
+    if (miss.length) { status(`Nie wklejono: warstwy ${miss.map((d) => d.zid).join(', ')} już nie ma`, 'warn'); return false; }
+    try {
+      for (const d of clip.data) {
+        const z = B.list.find((x) => x.zone_id === d.zid);
+        const prev = keysOf(z)[f] ? keyCopy(keysOf(z)[f]) : null;
+        const r = await api('PUT', `/api/object/${obj()}/zones/${d.zid}/keys/${f}`, keyCopy(d.key));
+        B.undo.push({ zid: d.zid, f, prev }); replace(r.zone);
+      }
+      status(`F${f}: wklejono klucz poprawki z F${clip.from} (${clip.label}) – „▶▶ Zastosuj poprawki”. Ctrl+Z cofa`, 'ok');
+      return true;
+    } catch (e) { status(`Nie wklejono klucza poprawki F${f}: ${e.message}`, 'err'); return false; }
+    finally { renderList(); V().render(); }
+  }
   async function emptyKey(f) {
     if (!B.list.length) { status('Brak poprawek – nie ma czego kończyć', 'warn'); return; }
     for (const z of shown()) {   // the active layer (all when none is active)
@@ -450,7 +474,7 @@
   function laneEl() {
     let lane = $('timelineBrush'); if (lane) return lane;
     const keys = $('timelineKeys'); if (!keys) return null;
-    lane = H.el('<div class="timeline-zones" id="timelineBrush" title="Klucze poprawek pędzlem (zielone = Dodaj, czerwone = Usuń): klik = skok, PPM = usuń klucz"></div>');
+    lane = H.el('<div class="timeline-zones" id="timelineBrush" title="Klucze poprawek pędzlem (zielone = Dodaj, czerwone = Usuń): klik = skok, PPM = kopiuj / wklej / usuń klucz"></div>');
     keys.parentNode.insertBefore(lane, keys);
     return lane;
   }
@@ -468,9 +492,10 @@
         const k = keysOf(z)[f]; const empty = !(k.polygon || []).length && !(k.strokes || []).some((x) => !x.erase);
         d.className = `zone-key ${f === v.currentFrame ? 'cur' : ''}`;
         d.style.left = `${100 * (f - v.firstFrame) / range}%`; d.style.background = empty ? '#6e6e75' : m.css;
-        d.title = `Klucz warstwy ${layerName(z)} F${f}${empty ? ' (pusty – koniec poprawki)' : ''} · klik = skok · PPM = usuń klucz`;
+        d.title = `Klucz warstwy ${layerName(z)} F${f}${empty ? ' (pusty – koniec poprawki)' : ''} · klik = skok · PPM = kopiuj / wklej / usuń · Ctrl+C / Ctrl+V`;
         d.addEventListener('click', (e) => { e.stopPropagation(); v.goToFrame(f); });
-        d.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); v.goToFrame(f); deleteKeysAt(f); });
+        d.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); H.keyMenu(d, f, () => H.run('btnDelKey', () => deleteKeysAt(f))); });
+        if (H.clipFrame && f === H.clipFrame() && H.S.keyClip.kind === 'brush') d.classList.add('clip-src');
         lane.appendChild(d);
       }
     }
@@ -510,6 +535,7 @@
   }
   window.MD_BRUSH = {
     init, load, reset, draw, onDraw, undo, flush, deleteKeysAt, renderLane, liveMatte,
+    copyKeyAt, pasteKeyAt, keyKinds: () => ['brush'],
     hasKeyAt: (f) => shown().some((z) => keyFrames(z).includes(f)),
     onShow() { renderList(); onFrame(); renderPalette(); },
     onStage() { renderLane(); syncTools(); onFrame(); renderPalette(); },

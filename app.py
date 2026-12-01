@@ -285,6 +285,15 @@ def _ensure_context_executor() -> None:
         loop._md_ctx_executor = True
 
 
+def _comfy_io_sweep_later(now: bool = False) -> None:
+    """Temporary ComfyUI inputs of the open project (<work>/comfy_io) are removed once idle – engine/comfy_scratch.py."""
+    wd = STATE.get("work_dir")
+    if not wd:
+        return
+    from engine import comfy_scratch
+    (comfy_scratch.sweep_async if now else comfy_scratch.schedule)(Path(wd) / "comfy_io")
+
+
 def long_job(label: str, quiet: bool = False):
     """Heavy endpoint (GPU / Comfy / long CPU): one at a time. Registers the job (status bar, GET /api/jobs);
     another heavy request meanwhile -> HTTP 409 "Trwa: …"; a user cancel ("Przerwij") -> HTTP 409 "przerwane".
@@ -332,6 +341,7 @@ def long_job(label: str, quiet: bool = False):
                 raise
             finally:
                 _IN_JOB.reset(token)
+                _comfy_io_sweep_later()
             JOBS.finish(jid, "done")
             return res
         wrapper.md_long_job = {"label": label, "quiet": quiet}   # docs/AGENT_API.md (tools/md.py api-doc)
@@ -560,6 +570,7 @@ def _activate_project(data: Dict[str, Any]) -> Dict[str, Any]:
             logger.info(f"Części -> grupa {d['group']}: {', '.join(d['members'])} (wersje całości: {', '.join(d['runs']) or 'brak'})")
     except Exception as e:  # pragma: no cover - a broken old object must not block the project
         logger.warning(f"Migracja części do grup nie powiodła się: {e}")
+    _comfy_io_sweep_later(now=True)   # left-overs of earlier sessions / a crash
     return project
 
 
@@ -1077,6 +1088,12 @@ async def pick_file_dialog(req: PickFileRequest):
 def inspect_working_dir_endpoint(req: InspectWorkingDirRequest):
     info = ProjectCreator.inspect_working_dir(req.dir_path)
     return {"success": True, "info": info}
+
+
+# ---- scan / recover a moved work folder (api/project_scan.py, 2026-11-24)
+from api.project_scan import make as _make_project_scan   # noqa: E402
+_r, _ = _make_project_scan(when_idle=when_idle)
+app.include_router(_r)
 
 
 def _open_work_dir(req: OpenOrCreateProjectRequest) -> Dict[str, Any]:
@@ -2136,6 +2153,9 @@ def set_points(name: str, frame: int, req: PointsRequest):
                 pp.unlink()
             return {"success": True, "deleted": True, "frame": frame}
         return {"success": True, "deleted": False, "frame": frame, "kept": existing.get("kind") if existing else None}
+    if not req.positive and not prompt_now:   # only negative points: SAM3_Detect has nothing to find (issue 13 log: 500)
+        raise HTTPException(status_code=400, detail="Same punkty negatywne nie wystarczą – dodaj punkt pozytywny "
+                                                    "(klik na obiekcie) albo wpisz prompt SAM 3.1")
     r = _sam3_preview_mask(name, frame, prompt_now or "", req.positive, req.negative, use_crops=False)
     if r["empty"]:
         # no mask for these points: a stale points-key would no longer match its points -> remove it
@@ -2354,10 +2374,12 @@ def get_object_life(name: str):
             hints = json.loads(cj.read_text(encoding="utf-8")).get("life_hints") or []
         except (OSError, ValueError):
             hints = []
-    life = object_life(obj)
+    from engine.groups import life_of
+    life = life_of(o, name)      # a group: the union of its active members' ranges (user decision 2026-11-30)
     # only the hints that would still change the life range (some of their empty frames are visible)
     hints = [h for h in hints if any(is_visible(f, life) for f in range(int(h["empty"][0]), int(h["empty"][1]) + 1))]
     return {"life": life, "shot": list(_shot_range()), "is_whole": life is None, "hints": hints,
+            "group": obj.get("kind") == "group",
             "hidden_keys": sorted(int(k) for k in o.keys(name) if not is_visible(int(k), life))}
 
 
@@ -2373,6 +2395,9 @@ def set_object_life(name: str, req: LifeRequest):
     from engine.workarea import normalize_life
     o = _objects()
     try:
+        if o.get(name).get("kind") == "group":   # user decision 2026-11-30: derived from the members, never stored
+            raise HTTPException(status_code=409, detail="Zakres życia grupy = suma zakresów jej członków – ustaw go na "
+                                                        "członkach grupy")
         life = normalize_life(req.life, _shot_range())
         with o.lock(name):
             obj = o.get(name)
@@ -2495,14 +2520,91 @@ def _crops_needed(name: str) -> Optional[str]:
     cp = store.dir(name) / "crops.json"
     if not cp.exists():
         return "brak kadrów"
+    segs = load_crops(cp)
+    span = _life_span(name)
+    # bug 2026-11-30 (SD160_170 pajak_noga): crops computed before the life range was set stayed on the whole shot (34
+    # segments chasing other objects) and every stage ran in all of them -> crops reaching outside the life are redone
+    # (the same check locks the stages after the core: engine.stages.crops_outside_life)
+    from engine.stages import crops_outside_life
+    bad = crops_outside_life(store, name)
+    if bad:
+        return bad
     boxes = {}
     for f, k in store.keys(name).items():
-        if k.get("author") != "user":
+        if k.get("author") != "user" or (span and not span[0] <= f <= span[1]):   # a key outside the life is ignored
             continue
         ys, xs = np.where(store.key_mask(name, f))
         if len(xs):
             boxes[f] = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
-    return crops_cover_keys(load_crops(cp), boxes)
+    return crops_cover_keys(segs, boxes)
+
+
+CROP_REFIT_RATIO = 1.5    # a segment this many times wider than its core needs is re-planned from the core
+
+
+def _refit_crops_from_core(name: str) -> Optional[str]:
+    """After the core (user decision 2026-11-30, SD160_170 pajak_noga: 6880-px crops for a ~3000-px object): when a crop
+    segment is >= CROP_REFIT_RATIO × the square its frames' core masks need, the crops are planned again from the core
+    boxes (the same plan_segments rule, no SAM run) inside the object's life span. Manual crops and imported cores are
+    left alone. Returns why the crops were redone, None when they fit."""
+    from engine.core_import import core_source
+    from engine.crop import load_crops, plan_segments, save_crops, smooth_bboxes, square_crop
+    store = _objects()
+    od = store.dir(name)
+    obj = store.get(name)
+    cp = od / "crops.json"
+    if core_source(od) or not cp.exists():
+        return None
+    segs = load_crops(cp)
+    if not segs or any(s.manual for s in segs):
+        return None
+    span = _life_span(name)
+    frames = [f for f in _shot_frames() if not span or span[0] <= f <= span[1]]
+    w, h = _plate_size()
+    boxes: Dict[int, Tuple[float, float, float, float]] = {}
+    for f in frames:
+        m = cv2.imread(str(od / "core" / f"c_{f:04d}.png"), cv2.IMREAD_GRAYSCALE)
+        if m is None:
+            continue
+        ys, xs = np.nonzero(m > 127)
+        if len(xs):
+            sx, sy = w / m.shape[1], h / m.shape[0]
+            boxes[f] = (xs.min() * sx, ys.min() * sy, (xs.max() + 1) * sx, (ys.max() + 1) * sy)
+    if not boxes:
+        return None
+    cfg = load_defaults().get("crop", {})
+    for_ltx = obj.get("edge_mode") == "ltx"
+    snap = int(cfg.get("ltx_snap_multiple", 32) if for_ltx else cfg.get("snap_multiple", 16))
+    loose = []
+    for s in segs:
+        bs = [boxes[f] for f in range(s.first, s.last + 1) if f in boxes]
+        if not bs:
+            continue
+        u = (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
+        need, _ = square_crop((u[0] + u[2]) / 2, (u[1] + u[3]) / 2, max(u[2] - u[0], u[3] - u[1]), w, h,
+                              float(cfg.get("pad_ratio", 1.10)), float(cfg.get("min_margin_px", 64)), snap)
+        if s.crop[2] >= CROP_REFIT_RATIO * need[2]:
+            loose.append((s.seg_id, int(s.crop[2]), int(need[2])))
+    if not loose:
+        return None
+    new = plan_segments(smooth_bboxes([boxes.get(f) for f in frames]), frames[0], w, h, cfg,
+                        thin_parts="thin_parts" in obj.get("flags", []), for_ltx=for_ltx)
+    if not new:
+        return None
+    save_crops(cp, new, {"flags": {}, "refit_from_core": {"loose": [list(x) for x in loose], "segments_before": len(segs)}})
+    store.update(name, tool={"status": "kadry dopasowane do rdzenia"})
+    return (f"kadry za duże względem rdzenia: {len(loose)} odc., np. {loose[0][1]} px zamiast ~{loose[0][2]} px "
+            f"({len(segs)} → {len(new)} odc.)")
+
+
+def _life_span(name: str) -> Optional[Tuple[int, int]]:
+    """First and last frame of the object's life range (None = no life range: the whole shot). Crops are computed on
+    this span (one contiguous run for the coarse track; gaps between life pieces are harmless)."""
+    from engine.workarea import object_life
+    life = object_life(_objects().get(name))
+    if not life:
+        return None
+    return int(min(a for a, _ in life)), int(max(b for _, b in life))
 
 
 @app.post("/api/object/{name}/compute_all")
@@ -2523,11 +2625,18 @@ async def compute_all(name: str):
     cb = _ws_progress("object_progress", name)
     try:
         res = await loop.run_in_executor(None, lambda: pipe.run_core(name, frames, cb))
+        # user decision 2026-11-30: crops much larger than the object's real mask (the coarse track chased something
+        # else) are planned again from the core's boxes and the core runs once more in them (never twice in a row)
+        refit = await loop.run_in_executor(None, lambda: _refit_crops_from_core(name))
+        if refit:
+            JOBS.progress(f"Kadrowanie z rdzenia ({refit})")
+            res = await loop.run_in_executor(None, lambda: pipe.run_core(name, frames, cb))
     except (RuntimeError, FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=409, detail=str(e))
     m12 = await _auto_mask12(pipe, name)
     return {"success": True, "mask12_error": m12, "frames": [frames[0], frames[-1]], "work_area": _work_area(),
             "whole_shot": frames == _shot_frames(), "crops_recomputed": bool(reason), "crops_reason": reason,
+            "crops_refit": refit,
             "crop_segments": len(crops["segments"]) if crops else None, "crop_flags": (crops or {}).get("flags") or {},
             "life_hints": getattr(res, "life_hints", []), "front_missing": getattr(res, "front_missing", []),
             "uncertain": res.uncertain, "suggested_keys": res.suggested_keys,
@@ -2759,6 +2868,18 @@ def _ltx_preview_settings(name: str, overrides: Dict[str, Any]) -> Dict[str, Any
     return ltx_settings({"ltx": {**base, **cur}})
 
 
+def _preview_band_owner(name: str, stage: str, s: Dict[str, Any]) -> Dict[str, Any]:
+    """The palette preview settings `s` (built from the stage dict alone, so their band lost its owner – the shared band
+    became an own band with another tracking cache) with the band of the object as the run reads it
+    (_stage_settings: owner, points, shared) and the palette's slider values on top (2026-11-24: the preview points =
+    the run's points)."""
+    from engine.objband import BandSettings
+    real = _stage_settings(stage, _objects().get(name))["band"]
+    b = BandSettings(**{**dict(real), **{k: s["band"][k] for k in ("out_px", "in_px", "inset_feather_px",
+                                                                   "outer_feather_px") if k in s["band"]}})
+    return {**s, "band": b}
+
+
 @app.get("/api/object/{name}/ltx_preview/{frame}")
 def ltx_preview(name: str, frame: int, what: str = "band", region_px: Optional[float] = None,
                 region_soft_px: Optional[float] = None, core_erode_px: Optional[int] = None,
@@ -2768,8 +2889,9 @@ def ltx_preview(name: str, frame: int, what: str = "band", region_px: Optional[f
     s = _ltx_preview_settings(name, {"region_px": region_px, "region_soft_px": region_soft_px,
                                      "core_erode_px": core_erode_px, "combine": combine, "mask_source": mask_source,
                                      "feather_px": feather_px})
+    s = _preview_band_owner(name, "ltx", s)
     try:
-        band, alpha = _pipeline().ltx_frame_preview(name, frame, s)
+        band, alpha = _pipeline().ltx_frame_preview(name, frame, s, span=_band_frames(name, frame))
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e))
     if what == "alpha" and alpha is None:
@@ -2898,9 +3020,9 @@ def vmm_preview(name: str, frame: int, what: str = "band", base: Optional[str] =
     cur = dict(object_settings(_objects().get(name)))
     cur.update({k: v for k, v in {"base": base, "reach_px": reach_px, "inset_px": inset_px,
                                   "feather_px": feather_px, "outer_feather_px": outer_feather_px}.items() if v is not None})
-    s = vmm_settings({"videomama": cur})
+    s = _preview_band_owner(name, "videomama", vmm_settings({"videomama": cur}))
     try:
-        band, alpha = _pipeline().vmm_frame_preview(name, frame, s)
+        band, alpha = _pipeline().vmm_frame_preview(name, frame, s, span=_band_frames(name, frame))
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e))
     if what == "alpha" and alpha is None:
@@ -4173,6 +4295,10 @@ def get_zone_region(name: str, zone_id: str, frame: int):
 def _band_frames(name: str, frame: int) -> List[int]:
     """Frames the points are tracked over – the same span as the zone preview (active version, cores on disk)."""
     d = _objects().dir(name)
+    if (_objects().get(name) or {}).get("kind") == "group":
+        # a group has no core/ of its own (its outline = the members' composition): the span was [frame], so the points
+        # were never tracked in the preview while the run tracked them (SD160_150, 2026-11-24)
+        return _active_run_frames(name) or [frame]
     return [x for x in _active_run_frames(name) if (d / "core" / f"c_{x:04d}.png").exists()] or [frame]
 
 
@@ -4832,7 +4958,8 @@ def _zone_band_lines(name: str, zone_id: str, frame: int) -> Dict[str, Any]:
     pipe = _pipeline()
     try:
         mask = np.asarray(pipe.preview_core(name, [frame])[frame]) > 0.5
-        pf = pipe.band_points_fn(name, pipe.zone_band(name, z), [frame], only=[frame])
+        span = _band_frames(name, frame)   # the points tracked as „Zastosuj” places them (2026-11-24)
+        pf = pipe.band_points_fn(name, pipe.zone_band(name, z), span, only=[frame])
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e))
     approx = bool(pipe.last_mask12_approx)
@@ -4847,7 +4974,7 @@ def _zone_band_lines(name: str, zone_id: str, frame: int) -> Dict[str, Any]:
     if hit is not None:
         return dict(hit)
     try:
-        res = pipe.zone_region(name, zone_id, [frame], frame)
+        res = pipe.zone_region(name, zone_id, span, frame)
     except (RuntimeError, FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=409, detail=str(e))
     if cacheable and not res.get("approx"):
@@ -4894,7 +5021,10 @@ def stage_band_lines(name: str, stage: str, frame: int, outer_feather_px: Option
             mask = pipe.vmm_base(ow.name, [frame], s, pipe.preview_core(ow.name, [frame]))[0][frame]
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e))
-    pf = pipe.band_points_fn(ow.name, b, [frame], only=[frame])
+    # the points as the run places them: tracked (CoTracker3) over the same span as the points' own state (_band_state_o),
+    # never waited for here – a single-frame span had no keys inside, so the lines showed the core-motion positions
+    # while the run used the tracks (SD160_150 F24, 2026-11-24: the preview looked right, the result cut the edge)
+    pf = pipe.band_points_fn(ow.name, b, _band_frames(ow.name, frame), only=[frame])
     out, _inn, fi, fo = b.sliders
     inn = b.in_w   # inf with „cały rdzeń” (the band covers the whole core)
     pts = pf(frame) if pf else []
@@ -5527,13 +5657,14 @@ async def _export_by_source(req: "ExportRequest"):
     The plain export (source "active", no version, no group named): objects only, any object without a current final
     result among those it writes = 409 „Przelicz finalnie”, a full export too."""
     from engine.export import core_fix_warning, export_objects
-    from engine.workarea import missing_detail, need_missing, object_life, run_coverage
+    from engine.groups import life_of
+    from engine.workarea import missing_detail, need_missing, run_coverage
     if req.source not in EXPORT_SOURCES:
         raise HTTPException(status_code=400, detail=f"source: {' | '.join(EXPORT_SOURCES)}")
     if req.scope not in ("all", "work_area"):
         raise HTTPException(status_code=400, detail="scope = all | work_area")
     store = _objects()
-    from engine.groups import group_depth, is_group, list_groups, whole_results
+    from engine.groups import group_depth, group_mask, is_group, list_groups, whole_results
     plain = req.source == "active" and not req.run and not any(
         (store.dir(n) / "object.json").exists() and is_group(store.get(n)) for n in req.objects)
     # group entities (PLAN_GROUP_COMPOSE): one layer each, at their front-most member; an empty group is no layer
@@ -5563,6 +5694,10 @@ async def _export_by_source(req: "ExportRequest"):
         chain = [req.source] if strict else EXPORT_FALLBACK[req.source]
         if n in gnames and "core" not in chain and not whole_results(store, n):
             chain = chain + ["core"]   # a group with nothing computed on the whole: its composition (user 2026-10-29)
+        if n in gnames and not strict:   # the mask picked in the group's row (user request 2026-11-30) goes first
+            gm = group_mask(store, n)
+            if gm:
+                chain = [gm] + [c for c in chain if c != gm]
         why0 = ""
         for src in chain:
             r, why = _export_source_run(n, src, req.run if n == one else None, build_core=(src in ("core", "final_touch") and n in needed))
@@ -5609,7 +5744,7 @@ async def _export_by_source(req: "ExportRequest"):
         relevant |= {o["name"] for o in objs if o.get("depth_order", 0) < back}
     holes = {}
     for n in sorted(relevant & set(runs)):
-        miss = need_missing((frames[0], frames[-1]), coverage(n), object_life(store.get(n)))
+        miss = need_missing((frames[0], frames[-1]), coverage(n), life_of(store, n))   # a group: members' union
         if miss:
             holes[n] = miss
     if holes:
@@ -6612,6 +6747,14 @@ def _compute_crops(name: str) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="Najpierw wybierz instancję obiektu (klucz startowy)")
     manifest = STATE["manifest"]
     frames = list(range(int(manifest.get("first", 1)), int(manifest.get("last", 1)) + 1))
+    span = _life_span(name)
+    if span:   # bug 2026-11-30: crops only where the object lives (not the whole shot)
+        frames = [f for f in frames if span[0] <= f <= span[1]]
+        keys = {f: k for f, k in keys.items() if span[0] <= f <= span[1]}
+        if not keys:
+            raise HTTPException(status_code=400, detail=f"Brak klucza w zakresie życia obiektu F{span[0]}–{span[1]}")
+        if start not in keys:
+            start = min(keys, key=lambda f: (abs(f - start), f))
     w, h = _plate_size()
     s = _proxy_scale()
     to_proxy = lambda m: cv2.resize(m.astype(np.float32), (max(1, round(w * s)), max(1, round(h * s))),

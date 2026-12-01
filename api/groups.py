@@ -33,6 +33,7 @@ class GroupSourceRequest(BaseModel):
 
 class GroupSettingsRequest(BaseModel):
     seam_px: Optional[int] = None
+    mask: Optional[str] = None       # the group's mask (2026-11-30): "core" | a whole result | "" = not picked
 
 
 class GroupMemberOnRequest(BaseModel):
@@ -89,7 +90,7 @@ def make(*, _alpha_u8, _objects, _plate_size, _png_response, _proxy_scale, _run_
                        "seam_own": o.get("group_seam_px") is not None})
         return {"name": group, "kind": "group", "members": ms, "seam_px": groups.seam(store, group),
                 "depth_order": groups.group_depth(store, group), "whole_results": groups.whole_results(store, group),
-                "stage_runs": (g.get("tool") or {}).get("stage_runs") or {}}
+                "stage_runs": (g.get("tool") or {}).get("stage_runs") or {}, "mask": groups.group_mask(store, group)}
 
 
     @router.post("/api/groups")
@@ -166,11 +167,17 @@ def make(*, _alpha_u8, _objects, _plate_size, _png_response, _proxy_scale, _run_
     @router.put("/api/group/{group}")
     @when_idle("Ustawienia grupy")
     def put_group(group: str, req: GroupSettingsRequest):
-        """Seam of the group (↻ on the whole recompute)."""
-        from engine.groups import set_seam
+        """Seam of the group (↻ on the whole recompute); its mask (`mask`, user request 2026-11-30): the composition
+    of the members + seams or a result computed on the whole group – what exports use for the group."""
+        from engine.groups import set_group_mask, set_seam
         _group_or_404(group)
         if req.seam_px is not None:
             set_seam(_objects(), group, req.seam_px)
+        if req.mask is not None:
+            try:
+                set_group_mask(_objects(), group, req.mask)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
         return {"success": True, "group": _group_payload(group)}
 
 

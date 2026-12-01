@@ -857,12 +857,14 @@ class MatteDeskViewer {
       if (resp.success && resp.info) {
         const info = resp.info;
         if (!info.exists) {
+          if (window.MD_PROJECT_SCAN) window.MD_PROJECT_SCAN.hide();
           this.workDirStatusHint.textContent = 'Katalog nie istnieje na dysku. Zostanie utworzony po zatwierdzeniu.';
           this.workDirStatusHint.className = 'field-hint warning';
           return;
         }
 
         if (info.manifest_found) {
+          if (window.MD_PROJECT_SCAN) window.MD_PROJECT_SCAN.hide();
           const shot = info.shot || 'nieznane';
           this.workDirStatusHint.textContent = `✓ Znaleziono manifest: shot_manifest_${shot}.json. Pola płyt uzupełnione automatycznie.`;
           this.workDirStatusHint.className = 'field-hint success';
@@ -877,6 +879,14 @@ class MatteDeskViewer {
           if (this.frameNumberingGroup) this.frameNumberingGroup.style.display = 'none';   // numbering = the manifest's
           if (this.beautyRangeHint) this.beautyRangeHint.textContent = `Klatki ${info.first}–${info.last} (manifest)`;
         } else {
+          // no manifest: a moved matte_desk/ folder (or the folder itself picked) – static/project_scan.js
+          if (window.MD_PROJECT_SCAN && await window.MD_PROJECT_SCAN.check(this, dirPath)) {
+            if (window.MD_PROJECT_SCAN.shown()) {
+              this.workDirStatusHint.textContent = '⚠️ Brak manifestu ujęcia, ale są tu dane MatteDesk – zobacz poniżej.';
+              this.workDirStatusHint.className = 'field-hint warning';
+            }
+            return;
+          }
           if (this.frameNumberingGroup) this.frameNumberingGroup.style.display = '';
           this.workDirStatusHint.textContent = 'Katalog gotowy. Wprowadź ścieżki płyt, aby zainicjalizować ujęcie.';
           this.workDirStatusHint.className = 'field-hint';

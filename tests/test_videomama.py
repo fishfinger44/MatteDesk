@@ -157,7 +157,8 @@ def test_run_batches_crossfade(tmp_path):
     assert len(out) == 20 and out[0].shape == (40, 40)
     assert [r["n"] for r in rec] == [8, 8, 8, 8] and len(gen.log) == 4
     v = [float(o.mean()) for o in out]
-    assert v[0] == pytest.approx(0.0, abs=1e-4) and v[-1] == pytest.approx(0.75, abs=1e-4)   # 16-bit PNG
+    # the model's matte has 256 levels (the node's uint8 frames, 2026-11-30: read back as levels) – 0.75 -> 191/255
+    assert v[0] == pytest.approx(0.0, abs=1e-4) and v[-1] == pytest.approx(0.75, abs=1 / 255)
     assert all(b >= a - 1e-6 for a, b in zip(v, v[1:]))           # smooth: no jump back, crossfaded ramps
     assert any(0.0 < x < 0.25 for x in v)                          # a blended frame between batch 0 and 1
     assert not list((tmp_path / "io").glob("vmm_*"))               # Comfy inputs removed after each batch

@@ -117,6 +117,7 @@ from engine.jsonio import write_json
 from engine.lru import LockedLRU
 from engine.objects import ObjectStore
 from engine.refine import Finalizer, _tick, contiguous_chunks, core_soft_start_on, next_run_dir, write_run_json
+from engine.front_subtract import subtract_front
 from engine.sam3 import Sam3Runner
 from engine.segment import CorePropagator, CoreResult
 
@@ -485,11 +486,16 @@ class ObjectPipeline:
     def _group_base(self, name: str) -> str:
         """The member whose crops a group entity computes in (grown by the others', _work_segments): the one whose
         segments cover the most frames. FileNotFoundError when no member has crops yet."""
+        from engine.workarea import is_visible, object_life
         best, n = None, -1
         for m in self.group_members(name) or []:
             p = self.store.dir(m) / "crops.json"
             if p.exists():
-                k = sum(sg.last - sg.first + 1 for sg in load_crops(p))
+                # unique frames inside the member's life (bug 2026-11-30: the sum of overlapping segment lengths made a
+                # member with 34 short sliding segments of stale crops win over the one that really covers the object)
+                life = object_life(self.store.get(m))
+                fr = {f for sg in load_crops(p) for f in range(sg.first, sg.last + 1) if is_visible(f, life)}
+                k = len(fr)
                 if k > n:
                     best, n = m, k
         if best is None:
@@ -505,7 +511,13 @@ class ObjectPipeline:
         return load_crops(p)
 
     def _segments_in(self, name: str, frames: Sequence[int]) -> List[CropSegment]:
-        """Crop segments with at least one frame of `frames` (a work area skips the others)."""
+        """Crop segments with at least one frame of `frames` (a work area skips the others) inside the life range of the
+        object that owns the crops (a group: its base member) – bug 2026-11-30: a group (life of its own = none) ran
+        VideoMaMa in all 34 stale segments of a member outside that member's life."""
+        from engine.workarea import object_life, visible_frames
+        owner = self._group_base(name) if self._is_group(name) else name
+        vis = visible_frames(frames, object_life(self.store.get(owner)))
+        frames = vis or list(frames)      # nothing visible: keep the request (the error below names its range)
         lo, hi = int(frames[0]), int(frames[-1])
         fs = sorted(int(f) for f in frames)
         import bisect
@@ -529,11 +541,17 @@ class ObjectPipeline:
         life = object_life(self.store.get(name))
         return {f: self.store.key_mask(name, f) for f in self.store.keys(name) if is_visible(f, life)}
 
+    def _life(self, name: str) -> Optional[List[List[int]]]:
+        """Life range of an object or a group (union of its active members, user decision 2026-11-30)."""
+        from engine.groups import life_of
+        return life_of(self.store, name)
+
     def _visible(self, name: str, frames: Sequence[int]) -> List[int]:
-        """`frames` inside the object's life range (all without one); ValueError when none is visible."""
-        from engine.workarea import object_life, visible_frames
+        """`frames` inside the object's life range (all without one; a group: the union of its members' ranges);
+        ValueError when none is visible."""
+        from engine.workarea import visible_frames
         frames = list(frames)
-        vis = visible_frames(frames, object_life(self.store.get(name)))
+        vis = visible_frames(frames, self._life(name))
         if not vis:
             raise ValueError(f"obiekt niewidoczny w klatkach F{frames[0]}–{frames[-1]} (zakres życia)")
         return vis
@@ -647,26 +665,16 @@ class ObjectPipeline:
                 if fm is None:
                     missing.append(int(f))
                     continue
-                fm = fm > 127
-                from engine.segment import iou as _iou
-                if _iou(res.core[f], fm) > 0.3:
-                    res.front_flags[f] = f"tracker przeskoczył na obiekt z przodu ({o['name']}) – dodaj klucz"
-                if f not in self.store.keys(name) or self.store.keys(name)[f].get("author") != "user":
-                    # only the front object's interior (eroded 8 px): the back object stays continuous under the
-                    # front edge band, so the export's MatteSubtractFront gives a seamless boundary (9: never max)
-                    inner = cv2.erode(fm.astype(np.uint8), np.ones((17, 17), np.uint8)).astype(bool)
-                    # where the front object occludes this one near its edge, the back core continues under it
-                    # (amodal within 8 px) – otherwise the modal SAM hole + the front's soft edge leave a seam
-                    # front core + its 2-px soft edge, only where it actually touches this object (<= 3 px)
-                    occl = cv2.dilate(fm.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
-                    if res.core[f].any():
-                        near = cv2.distanceTransform((~res.core[f]).astype(np.uint8), cv2.DIST_L2, 5) <= 3
-                        res.core[f] = res.core[f] | (occl & near)
-                        if f in res.soft:
-                            res.soft[f] = np.where(occl & near, 255, res.soft[f]).astype(np.uint8)
-                    res.core[f] = res.core[f] & ~inner
-                    if f in res.soft:          # the soft map mirrors the front-object subtraction
-                        res.soft[f] = np.where(inner, 0, res.soft[f]).astype(np.uint8)
+                # engine/front_subtract.py: the front object's interior out of this core (user keys stay)
+                kf = self.store.keys(name).get(f)
+                core_f, soft_f, flag = subtract_front(res.core[f], fm > 127, res.soft.get(f),
+                                                      user_key=bool(kf and kf.get("author") == "user"),
+                                                      front_name=o["name"])
+                res.core[f] = core_f
+                if f in res.soft:
+                    res.soft[f] = soft_f
+                if flag:
+                    res.front_flags[f] = flag
             if missing:
                 missing.sort()
                 n = len(missing)
@@ -1073,7 +1081,15 @@ class ObjectPipeline:
             # thresholded – the mask the whole is recomputed from (PLAN_GROUP_COMPOSE step 4)
             from engine.groups import group_alpha_loader
             load = group_alpha_loader(self.store, name, self.w, self.h)
-            return {f: load(f) > 0.5 for f in frames}
+            fr = list(frames)
+            if len(fr) < 2:
+                return {f: load(f) > 0.5 for f in fr}
+            # frames side by side (2026-11-30: the members' EXR reads + the seam union of a 6K group took ~1.2 s a frame
+            # on one core); the loader keeps its own per-frame cache (engine/groups._CACHE, locked)
+            from concurrent.futures import ThreadPoolExecutor
+            from engine.qa import default_workers
+            with ThreadPoolExecutor(max_workers=max(1, min(8, len(fr), default_workers()))) as ex:
+                return dict(zip(fr, ex.map(lambda f: load(f) > 0.5, fr)))
         members = self.group_members(name) or [name]
         if only is not None and len(members) > 1:   # a preview: the members side by side (cv2 releases the GIL)
             from concurrent.futures import ThreadPoolExecutor
@@ -1134,7 +1150,7 @@ class ObjectPipeline:
         ViTMatte on 1+2 (vitmatte_base = core). Reused while current (tool.stage_runs.core_base); not made active."""
         from engine.refine import write_alpha_exr
         from engine.stages import mask_sig, settings_sig, stage_run
-        from engine.workarea import intervals_from_frames, object_life
+        from engine.workarea import intervals_from_frames
         cur, ok, _ = stage_run(self.store, name, "core_base")
         if cur and ok and not force:
             return cur
@@ -1169,7 +1185,7 @@ class ObjectPipeline:
         if members:
             rj.update(group=members, group_seam_px=seam_px(self.store.get(name)),
                       group_outside_crop_px=self._crop_outside(segs, frames, core2))
-        if object_life(obj) is not None:
+        if self._life(name) is not None:
             rj["coverage"] = intervals_from_frames(frames)
         write_run_json(run_dir, rj)
         self.store.update(name, tool={"stage_runs": {**(self.store.get(name)["tool"].get("stage_runs") or {}),
@@ -1182,16 +1198,18 @@ class ObjectPipeline:
                    others: Dict[int, np.ndarray], guide: str) -> List[np.ndarray]:
         """Guide crops of stage LTX-2.5 (engine/ltx_alpha.py): the plate-to-mask crop as it is ("plain"), with the other
         objects painted out ("isolate") or also the surroundings defocused ("steer")."""
+        return [self.ltx_guide(f, seg, core2, others, guide) for f in frames]
+
+    def ltx_guide(self, f: int, seg: CropSegment, core2: Dict[int, np.ndarray], others: Dict[int, np.ndarray],
+                  guide: str) -> np.ndarray:
+        """One frame of ltx_guides (thread-safe: the loader locks its cache)."""
         from engine.ltx_alpha import isolate_guide
-        out = []
-        for f in frames:
-            img = self.loader.crop(f, seg, 1.0)
-            if guide != "plain":
-                sel = extract_crop(core2[f].astype(np.float32), seg)
-                oth = extract_crop(others[f].astype(np.float32), seg) if f in others else None
-                img = isolate_guide(img, sel, oth, steer=guide == "steer")
-            out.append(img)
-        return out
+        img = self.loader.crop(f, seg, 1.0)
+        if guide != "plain":
+            sel = extract_crop(core2[f].astype(np.float32), seg)
+            oth = extract_crop(others[f].astype(np.float32), seg) if f in others else None
+            img = isolate_guide(img, sel, oth, steer=guide == "steer")
+        return img
 
     def ltx_mask(self, name: str, frames: Sequence[int], s: Dict[str, Any], core12: Dict[int, np.ndarray]) -> Dict[int, np.ndarray]:
         """The mask that limits / guides LTX-2.5 (user request 2026-10-16, setting mask_source): the mask 1+2 (`core12`,
@@ -1242,7 +1260,7 @@ class ObjectPipeline:
         from engine.ltx_alpha import AlphaGen, finish, object_settings, settings_sig as ltx_sig
         from engine.refine import write_alpha_exr
         from engine.stages import mask_sig, settings_sig
-        from engine.workarea import intervals_from_frames, object_life
+        from engine.workarea import intervals_from_frames
         t0 = time.time()
         obj = self.store.get(name)
         s = settings or object_settings(obj)
@@ -1266,24 +1284,43 @@ class ObjectPipeline:
                        progress=lambda t, d, n: job_progress(t, d, n), cond_path=cond_path)
         crop_pts = lambda f, seg: crop_points(pts_at, f, seg)   # noqa: E731
         run_dir = next_run_dir(self.store.dir(name))
-        for seg in segs:
-            sf = [f for f in frames if seg.first <= f <= seg.last]
-            for chunk in contiguous_chunks(sf):
-                if not chunk:
-                    continue
-                job_progress(f"LTX-2.5: przewodnik {seg.seg_id}", 0, len(chunk))
-                guides = self.ltx_guides(name, seg, chunk, core2, others, s["guide"])
-                mattes = gen.run(f"{name}_{seg.seg_id}_{chunk[0]}", guides, (seg.side, seg.side))
-                for f, m in zip(chunk, mattes):
-                    cc = extract_crop(core2[f].astype(np.float32), seg)
-                    a = finish(m, cc, s, crop_pts(f, seg))
-                    write_alpha_exr(run_dir / "alpha" / seg.seg_id / f"a_{f:04d}.exr", a)
-                    job_thumb(f, a, seg.crop)
-                    write_alpha_exr(run_dir / "alpha_base" / seg.seg_id / f"a_{f:04d}.exr", a)
-                    write_alpha_exr(run_dir / "ltx_raw" / seg.seg_id / f"a_{f:04d}.exr", m)
-                    cd = run_dir / "core" / seg.seg_id
-                    cd.mkdir(parents=True, exist_ok=True)
-                    cv2.imwrite(str(cd / f"c_{f:04d}.png"), (cc > 0.5).astype(np.uint8) * 255)
+        # 2026-11-30: the guides of the next segment are made and the results of the previous one written while
+        # ComfyUI computes (engine/comfy_io.pipelined); the frames of a segment are written side by side – the same
+        # calls per frame -> the same files
+        from concurrent.futures import ThreadPoolExecutor
+        from engine.comfy_io import pipelined
+        from engine.qa import default_workers
+        items = [(seg, chunk) for seg in segs
+                 for chunk in contiguous_chunks([f for f in frames if seg.first <= f <= seg.last]) if chunk]
+
+        def prepare(it):
+            seg, chunk = it
+            return gen.prepare([lambda f=f: self.ltx_guide(f, seg, core2, others, s["guide"]) for f in chunk],
+                               size=(seg.side, seg.side))
+
+        def run(it, prep):
+            seg, chunk = it
+            k = items.index(it)
+            job_progress(f"LTX-2.5: kadr {seg.seg_id} ({k + 1}/{len(items)})", k, len(items))
+            return gen.run_prepared(f"{name}_{seg.seg_id}_{chunk[0]}", prep)
+
+        def frame(seg, f, ent):
+            m = gen.assemble(ent, (seg.side, seg.side))
+            cc = extract_crop(core2[f].astype(np.float32), seg)
+            a = finish(m, cc, s, crop_pts(f, seg))
+            write_alpha_exr(run_dir / "alpha" / seg.seg_id / f"a_{f:04d}.exr", a)
+            job_thumb(f, a, seg.crop)
+            write_alpha_exr(run_dir / "alpha_base" / seg.seg_id / f"a_{f:04d}.exr", a)
+            write_alpha_exr(run_dir / "ltx_raw" / seg.seg_id / f"a_{f:04d}.exr", m)
+            cd = run_dir / "core" / seg.seg_id
+            cd.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(cd / f"c_{f:04d}.png"), (cc > 0.5).astype(np.uint8) * 255)
+
+        def finish_seg(it, ents):
+            seg, chunk = it
+            list(pool.map(lambda a: frame(seg, a[0], a[1]), list(zip(chunk, ents))))
+        with ThreadPoolExecutor(max_workers=max(1, min(8, default_workers()))) as pool:
+            pipelined(items, prepare, run, finish_seg)
         rj = {"schema": "matte_desk/run@1.0", "run": run_dir.name, "edge_mode": "ltx", "stage": "ltx",
               "frames": [int(frames[0]), int(frames[-1])], "segments_def": [sg.to_dict() for sg in segs],
               "core_stabilize": core_stabilize_on(obj), "core_fix_sig": mask_sig(self.store, name),
@@ -1293,7 +1330,7 @@ class ObjectPipeline:
         if members:
             rj.update(group=members, group_seam_px=seam_px(obj),
                       group_outside_crop_px=self._crop_outside(segs, frames, core2))
-        if object_life(obj) is not None:
+        if self._life(name) is not None:
             rj["coverage"] = intervals_from_frames(frames)
         write_run_json(run_dir, rj)
         self.store.update(name, tool={"stage_runs": {**(self.store.get(name)["tool"].get("stage_runs") or {}),
@@ -1347,7 +1384,7 @@ class ObjectPipeline:
         from engine.ltx_alpha import finish, object_settings, settings_sig as ltx_sig
         from engine.refine import write_alpha_exr
         from engine.stages import mask_sig, settings_sig
-        from engine.workarea import intervals_from_frames, object_life
+        from engine.workarea import intervals_from_frames
         t0 = time.time()
         obj = self.store.get(name)
         s = settings or object_settings(obj)
@@ -1393,7 +1430,7 @@ class ObjectPipeline:
         for k in ("group", "group_seam_px", "group_outside_crop_px", "coverage"):
             if k in srj:
                 rj[k] = srj[k]
-        if "coverage" not in rj and object_life(obj) is not None:
+        if "coverage" not in rj and self._life(name) is not None:
             rj["coverage"] = intervals_from_frames(frames)
         write_run_json(run_dir, rj)
         self.store.update(name, tool={"stage_runs": {**(self.store.get(name)["tool"].get("stage_runs") or {}),
@@ -1402,14 +1439,16 @@ class ObjectPipeline:
             progress_cb("LTX-2.5: suwaki na wynik", len(frames), len(frames))
         return run_dir.name
 
-    def ltx_frame_preview(self, name: str, f: int, s: Dict[str, Any]) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    def ltx_frame_preview(self, name: str, f: int, s: Dict[str, Any],
+                          span: Optional[Sequence[int]] = None) -> Tuple[np.ndarray, Optional[np.ndarray]]:
         """LTX-2.5 palette, live (2026-10-16): (band u8 – 128 kept region / 255 forced 1, the LTX-2.5 alpha of the current LTX-2.5
         version re-limited with `s` or None without one). Mask 1+2 = the members' masks + seam (fast, as the zone
-        previews), or the stage 3 / 4 result (mask_source)."""
+        previews), or the stage 3 / 4 result (mask_source). `span` = the frames the band points are tracked over (the
+        run's span: the points as the run places them, 2026-11-24); None = this frame only (no tracking)."""
         from engine.export import run_alpha_loader
         from engine.ltx_alpha import band_u8, finish
         mask = self.ltx_mask(name, [f], s, self.preview_core(name, [f]))[f]
-        pf = self.band_points_fn(name, s["band"], [f], only=[f])
+        pf = self.band_points_fn(name, s["band"], list(span) if span else [f], only=[f])
         pts = pf(f) if pf else None
         alpha = None
         src = (self.store.get(name).get("tool") or {}).get("stage_runs", {}).get("ltx")
@@ -1486,7 +1525,7 @@ class ObjectPipeline:
         import time
         from engine.stages import mask_sig, settings_sig
         from engine.videomama import model_sig, settings_sig as vmm_sig
-        from engine.workarea import intervals_from_frames, object_life
+        from engine.workarea import intervals_from_frames
         rj = {"schema": "matte_desk/run@1.0", "run": run_dir.name, "edge_mode": "videomama", "stage": "videomama",
               "frames": [int(frames[0]), int(frames[-1])], "segments_def": [sg.to_dict() for sg in segs],
               "core_stabilize": core_stabilize_on(obj), "core_fix_sig": mask_sig(self.store, name),
@@ -1499,7 +1538,7 @@ class ObjectPipeline:
             rj.update(group=members, group_seam_px=seam_px(obj))
             if core2 is not None:
                 rj["group_outside_crop_px"] = self._crop_outside(segs, frames, core2)
-        if object_life(obj) is not None and "coverage" not in rj:
+        if self._life(name) is not None and "coverage" not in rj:
             rj["coverage"] = intervals_from_frames(frames)
         write_run_json(run_dir, rj)
         self.store.update(name, tool={"stage_runs": {**(self.store.get(name)["tool"].get("stage_runs") or {}),
@@ -1541,26 +1580,41 @@ class ObjectPipeline:
         gen = VideoMaMa(self.client, self.work / "comfy_io", s, models_dir, progress=lambda t, d, n: job_progress(t, d, n))
         run_dir = next_run_dir(self.store.dir(name))
         steps: Dict[str, float] = {}
-        with ThreadPoolExecutor(max_workers=default_workers()) as pool:
-            for seg in segs:
-                sf = [f for f in frames if seg.first <= f <= seg.last]
-                for chunk in contiguous_chunks(sf):
-                    if not chunk:
-                        continue
-                    job_progress(f"VideoMaMa: kadry {seg.seg_id}", 0, len(chunk))
-                    tq = time.perf_counter()
-                    imgs = [self.loader.crop(f, seg, 1.0) for f in chunk]
-                    guides = [extract_crop(core2[f].astype(np.float32), seg) for f in chunk]
-                    tq = _tick(tm, "model_inputs", tq)    # plate crops + guides (the model writes / reads its own files)
-                    mattes = gen.run(f"{name}_{seg.seg_id}_{chunk[0]}", imgs, guides)
-                    tq = _tick(tm, "model", tq)
-                    # the frames of a batch are independent: composed + written in a thread pool (plan
-                    # docs/PLAN_EDGE_SPEED.md section 11); the same calls per frame -> the same files
-                    for st in pool.map(lambda a, sg=seg: self._vmm_frame(run_dir, sg, a[0], lambda: a[1], lambda: base[a[0]], lambda: a[2],
-                                                                         s, pts_at),
-                                       list(zip(chunk, mattes, guides))):
-                        _merge_times(steps, st)
-                    tq = _tick(tm, "write_frames", tq)
+        from engine.comfy_io import pipelined
+        from engine.videomama import assemble
+        items = [(seg, chunk) for seg in segs
+                 for chunk in contiguous_chunks([f for f in frames if seg.first <= f <= seg.last]) if chunk]
+        guide = lambda f, sg: extract_crop(core2[f].astype(np.uint8), sg)   # > 0.5 = the mask (no float32 copy)
+
+        def prepare(it):        # helper thread, one segment ahead: plate crops + guides at the model's size
+            seg, chunk = it
+            t = time.perf_counter()
+            p = gen.prepare([lambda f=f: self.loader.crop(f, seg, 1.0) for f in chunk],
+                            [lambda f=f: guide(f, seg) for f in chunk], size=(seg.side, seg.side))
+            _tick(tm, "model_inputs_threads", t)
+            return p
+
+        def run(it, prep):      # this thread: the ComfyUI prompt(s) of the segment
+            seg, chunk = it
+            k = items.index(it)
+            job_progress(f"VideoMaMa: kadr {seg.seg_id} ({k + 1}/{len(items)})", k, len(items))
+            t = time.perf_counter()
+            r = gen.run_prepared(f"{name}_{seg.seg_id}_{chunk[0]}", prep)
+            _tick(tm, "model", t)
+            return r
+
+        def finish(it, ent):    # helper thread, while the next prompt computes: the frames of the segment are independent
+            seg, chunk = it     # -> matte at the crop size, band, writes in a thread pool (plan PLAN_EDGE_SPEED.md 11)
+            t = time.perf_counter()
+            for st in pool.map(lambda a: self._vmm_frame(run_dir, seg, a[0], lambda: assemble(a[1], seg.side, seg.side),
+                                                         lambda: base[a[0]], lambda: guide(a[0], seg), s, pts_at),
+                               list(zip(chunk, ent))):
+                _merge_times(steps, st)
+            _tick(tm, "write_frames_threads", t)
+        # at most 8 frames composed at once: a 6832 px crop holds ~1.3 GB of arrays per frame, and one segment can have
+        # 59 frames (SD160_170 stworek, 2026-12-01: ComfyUI ran out of RAM next to MatteDesk, Nuke)
+        with ThreadPoolExecutor(max_workers=max(1, min(8, default_workers()))) as pool:
+            pipelined(items, prepare, run, finish, timings=tm)
         tq = time.perf_counter()
         self._vmm_run_json(run_dir, name, obj, frames, segs, s, base_run, gen.log, t0, members, core2)
         _tick(tm, "run_json_state", tq)
@@ -1635,14 +1689,16 @@ class ObjectPipeline:
             progress_cb("VideoMaMa: suwaki na wynik", len(frames), len(frames))
         return run_dir.name
 
-    def vmm_frame_preview(self, name: str, f: int, s: Dict[str, Any]) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    def vmm_frame_preview(self, name: str, f: int, s: Dict[str, Any],
+                          span: Optional[Sequence[int]] = None) -> Tuple[np.ndarray, Optional[np.ndarray]]:
         """VideoMaMa palette, live: (band u8 – 128 = the band, 255 = the base deeper inside, the current VideoMaMa version's
-        raw matte put over the base with `s`, or None without one)."""
+        raw matte put over the base with `s`, or None without one). `span` = the frames the band points are tracked
+        over (as ltx_frame_preview)."""
         from engine.export import run_alpha_loader
         from engine.videomama import band_u8, compose, inset_w
         core = self.preview_core(name, [f])
         base = self.vmm_base(name, [f], s, core)[0][f]
-        pf = self.band_points_fn(name, s["band"], [f], only=[f])
+        pf = self.band_points_fn(name, s["band"], list(span) if span else [f], only=[f])
         pts = pf(f) if pf else None
         alpha = None
         src = (self.store.get(name).get("tool") or {}).get("stage_runs", {}).get("videomama")
@@ -1943,8 +1999,8 @@ class ObjectPipeline:
         if timings is not None:
             timings["_qa_steps"] = qa_t
         qa.hygiene = rep.hygiene
-        from engine.workarea import intervals_from_frames, object_life
-        life = object_life(obj)
+        from engine.workarea import intervals_from_frames
+        life = self._life(name)
         if life is not None:      # life range: the version computed only the visible pieces (run_coverage reads it)
             rj = run_dir / "run.json"
             d = json.loads(rj.read_text(encoding="utf-8"))
@@ -2423,7 +2479,7 @@ class ObjectPipeline:
 
     def zone_regions(self, name: str, z, frames: Sequence[int], core: Dict[int, np.ndarray],
                      only: Optional[Sequence[int]] = None, band_core: Optional[Dict[int, np.ndarray]] = None,
-                     timings: Optional[Dict[str, float]] = None):
+                     timings: Optional[Dict[str, float]] = None, band_span: Optional[Sequence[int]] = None):
         """Regions + forced-BG masks of a zone in every frame from its keys (zones.propagate_regions); the propagation
         transforms are cached per (keys, core signature) in zones_cache/<zone>/transforms_<hash>.npz.
         `timings` (plan docs/PLAN_EDGE_SPEED.md A6b): filled with wall seconds per step ("region_<step>")."""
@@ -2465,7 +2521,8 @@ class ObjectPipeline:
             bgs = {f: np.zeros(shape, bool) for f in frames}
             tm["region_propagate"] = tm.get("region_propagate", 0.0) + time.perf_counter() - t0
             return self._zone_regions_finish(name, z, frames, {**core, **(band_core or {})}, only, regions, bgs,
-                                             {"keys": sorted(zone_keys(z)), "tracked": False}, fg_fn, fg_names, matte, tm)
+                                             {"keys": sorted(zone_keys(z)), "tracked": False}, fg_fn, fg_names, matte, tm,
+                                             band_span=band_span)
         tracker = self._zone_tracker()
         if tracker is not None:
             tracker = _ReleaseOnUse(tracker, lambda: self.release_comfy_gpu("obszar strefy: śledzenie CoTracker3"))
@@ -2496,9 +2553,10 @@ class ObjectPipeline:
             info = {**info, "point_exclude": excl_names}
         tm["region_propagate"] = tm.get("region_propagate", 0.0) + time.perf_counter() - t0
         return self._zone_regions_finish(name, z, frames, {**core, **(band_core or {})}, only, regions, bgs, info, fg_fn,
-                                         fg_names, matte, tm)
+                                         fg_names, matte, tm, band_span=band_span)
 
-    def _zone_regions_finish(self, name: str, z, frames, core, only, regions, bgs, info, fg_fn, fg_names, matte, tm=None):
+    def _zone_regions_finish(self, name: str, z, frames, core, only, regions, bgs, info, fg_fn, fg_names, matte, tm=None,
+                             band_span=None):
         """The outline band and the part subtraction on top of the (propagated or empty) drawing."""
         import time
         from engine.zones import outline_regions, region_mode
@@ -2533,7 +2591,10 @@ class ObjectPipeline:
                     band_core = {f: np.logical_or.reduce([ld(f) for ld in lds]) for f in out_frames}
             t0 = time.perf_counter()
             excl = self.zone_exclude(name, z, out_frames)
-            band_at = self.band_points_fn(name, self.zone_band(name, z), frames, only=only)
+            # band_span (previews): the run's frames, so the points are the tracked ones even when only one frame's
+            # region is built (2026-11-24: a one-frame span had no keys inside -> no CoTracker3 positions)
+            band_at = self.band_points_fn(name, self.zone_band(name, z), list(band_span) if band_span else frames,
+                                          only=only)
             tm["region_band_points"] = tm.get("region_band_points", 0.0) + time.perf_counter() - t0
             t0 = time.perf_counter()
             before = tm.get("region_points_at", 0.0) + tm.get("region_exclude", 0.0)
@@ -2907,6 +2968,7 @@ class ObjectPipeline:
         if z is None:
             raise ValueError(f"Brak strefy {zone_id}")
         frames = list(frames)
+        span = list(frames)              # the band points are tracked over the whole span (as „Zastosuj”)
         from engine.zones import outline_without_drawing
         if outline_without_drawing(z):   # nothing to propagate: only this frame's core (fast, no CoTracker)
             frames = [f]
@@ -2918,7 +2980,7 @@ class ObjectPipeline:
         # stage 5 unloaded them (~0.15 s + a 10-30 s reload on the next Comfy run, 2026-10-22)
         # only this frame: the band points resolved here, their tracking never awaited (background; 2026-10-21)
         approx = self.last_mask12_approx   # the shown frame's mask: the one-frame stand-in until the work-area batch
-        regions, bgs, info = self.zone_regions(name, z, frames, core, only=[f], band_core=exact)
+        regions, bgs, info = self.zone_regions(name, z, frames, core, only=[f], band_core=exact, band_span=span)
         core = {**core, **exact}   # the feather lines below: the same mask as the band
         reg = regions.get(f)
         out: Dict[str, Any] = {"zone_id": zone_id, "frame": f, "keys": info["keys"], "is_key": f in zone_keys(z), "contours": [],

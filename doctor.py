@@ -1059,7 +1059,9 @@ class EnvironmentDoctor:
             )
 
         comfy_dir = Path(self.config.get("comfy_dir", "ComfyUI"))
-        nodes_file = comfy_dir / "custom_nodes" / "ComfyUI-MatAnyone2" / "nodes.py"
+        from engine.stage_models import pack_dir   # folder found by its node class (Manager: comfy-matanyone2, issue 13)
+        pack = pack_dir({"comfy_dir": str(comfy_dir)}, "ComfyUI-MatAnyone2")
+        nodes_file = (pack or comfy_dir / "custom_nodes" / "ComfyUI-MatAnyone2") / "nodes.py"
 
         if not nodes_file.exists():
             return CheckItem(
@@ -1632,29 +1634,55 @@ class EnvironmentDoctor:
                          message=f"Wyrównanie na GPU niedostępne: {why} – wyrównanie, motion blur i odszumianie liczą się na CPU",
                          details=details, fix_suggestion=need)
 
+    # role -> minimum free GB on its drive. Downloads land in models_dir (LTX-2.5 ~40 GB, VideoMaMa 7.6 GB) and node
+    # packs / pip in ComfyUI; the project holds caches and exports; the program itself needs little (issue 13: the old
+    # check measured only the program's drive, the report then could not say where the models were).
+    DISK_ROLES = (("models_dir", "modele ComfyUI", 50.0), ("comfy_dir", "ComfyUI", 20.0),
+                  ("last_work_dir", "projekt", 50.0), (None, "MatteDesk", 5.0))
+
+    def _disk_usage(self, root: str):
+        if "disk_free_gb" in self.simulation:   # tests: {drive: free GB}
+            gb = self.simulation["disk_free_gb"].get(root)
+            if gb is None:
+                raise OSError(f"no drive {root}")
+            return None, None, gb * 1024**3
+        return shutil.disk_usage(root)
+
     def check_disk_space(self) -> CheckItem:
-        work_drive = self.repo_dir.drive or "D:"
-        try:
-            total, used, free = shutil.disk_usage(work_drive)
-            free_gb = free / (1024**3)
-            status = "ok" if free_gb >= 50 else "warning"
-            msg = f"Wolne miejsce na dysku {work_drive}: {free_gb:.1f} GB"
-            if free_gb < 50:
-                msg += " (Ostrzeżenie: zalecane co najmniej 50 GB wolnego miejsca)"
-            return CheckItem(
-                name="Disk Space",
-                category="Storage",
-                status=status,
-                message=msg,
-                details={"drive": work_drive, "free_gb": round(free_gb, 2)}
-            )
-        except Exception as e:
-            return CheckItem(
-                name="Disk Space",
-                category="Storage",
-                status="info",
-                message=f"Nie można sprawdzić dysku {work_drive}: {e}"
-            )
+        """Free space per drive that MatteDesk uses: models, ComfyUI, the last project and the program. The message
+        names only drive letters and roles (no paths), so it survives the report's anonymisation."""
+        drives: Dict[str, Dict[str, Any]] = {}
+        for key, role, need in self.DISK_ROLES:
+            p = Path(str(self.config.get(key) or "")) if key else self.repo_dir
+            if key and not self.config.get(key):
+                continue
+            anchor = (p.drive or p.anchor or "").rstrip("\\/")
+            if not anchor:
+                continue
+            d = drives.setdefault(anchor, {"roles": [], "need": 0.0})
+            d["roles"].append(role)
+            d["need"] = max(d["need"], need)
+        parts, low, details = [], [], {}
+        for drv, d in drives.items():
+            try:
+                free_gb = self._disk_usage(drv + "\\")[2] / (1024**3)
+            except Exception as e:  # noqa: BLE001
+                parts.append(f"{drv} ({', '.join(d['roles'])}): nie można sprawdzić ({type(e).__name__})")
+                continue
+            details[drv] = {"free_gb": round(free_gb, 2), "roles": d["roles"], "need_gb": d["need"]}
+            parts.append(f"{drv} {free_gb:.1f} GB wolne ({', '.join(d['roles'])})")
+            if free_gb < d["need"]:
+                low.append(f"{drv} – {', '.join(d['roles'])}: zalecane co najmniej {d['need']:.0f} GB")
+        if not details and not parts:
+            return CheckItem(name="Disk Space", category="Storage", status="info", message="Nie można ustalić dysków")
+        msg = "Wolne miejsce: " + " · ".join(parts)
+        if low:
+            msg += ". Za mało miejsca: " + "; ".join(low)
+        return CheckItem(
+            name="Disk Space", category="Storage", status="warning" if low else "ok", message=msg,
+            details={"drives": details},
+            fix_suggestion=("Zwolnij miejsce na tym dysku albo przenieś folder modeli ComfyUI na większy dysk – pobieranie "
+                            "modeli (VideoMaMa 7,6 GB, LTX-2.5 ~40 GB) przerwie się przy braku miejsca.") if low else None)
 
     def generate_install_markdown(self, report: DoctorReport) -> Optional[Path]:
         errors_or_warnings = [

@@ -27,7 +27,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -182,16 +182,19 @@ def compose(base: np.ndarray, vmm: np.ndarray, reach: float, inset: float, feath
     """Base (0..1, the mask 1+2 or the stage-3 alpha) + VideoMaMa matte -> the stage alpha through the one band of every
     stage (engine/bandsys.compose): VideoMaMa in the band `reach` px outside .. `inset` px inside the base edge, blended
     into the base over `feather` px from the inner band edge and `outer_feather` px from the outer one; band points
-    (x, y, out, in in the crop's pixels) shape the band; beyond the band = the base."""
-    from engine.bandsys import band_widths
+    (x, y, out, in in the crop's pixels) shape the band; beyond the band = the base. Composed in the box the band can
+    reach (engine/bandsys.in_band_box – the same values as on the whole crop)."""
+    from engine.bandsys import band_widths, in_band_box
     from engine.bandsys import compose as band_compose
-    b = np.clip(base.astype(np.float32), 0, 1)
-    v = np.clip(vmm.astype(np.float32), 0, 1)
-    o, i = band_widths(b, reach, inset, pts)
-    if np.isinf(i).all():   # „cały rdzeń”: the points' inner whiskers shape the feather (in_unit = the inset slider)
-        from engine.bandsys import whole_feather
-        feather = whole_feather(b, feather, pts, in_unit)
-    return band_compose(b, v, sdf_px(b), o, i, feather, outer_feather)
+    def one(box, p):            # clip(base) > 0 where base > 0: the box is found on the base as given, clipped inside it
+        bb = np.clip(base[box].astype(np.float32), 0, 1)
+        o, i = band_widths(bb, reach, inset, p)
+        fe = feather
+        if np.isinf(i).all():   # „cały rdzeń”: the points' inner whiskers shape the feather (in_unit = the inset slider)
+            from engine.bandsys import whole_feather
+            fe = whole_feather(bb, feather, p, in_unit)
+        return band_compose(bb, np.clip(vmm[box].astype(np.float32), 0, 1), sdf_px(bb), o, i, fe, outer_feather)
+    return in_band_box(base, one, reach, inset, feather, outer_feather, pts, in_unit)
 
 
 def band_u8(base: np.ndarray, s: Dict[str, Any], pts=None) -> np.ndarray:
@@ -232,8 +235,108 @@ def vmm_graph(img_pattern: str, mask_pattern: str, n_frames: int, max_res: int, 
     }
 
 
+# ----------------------------------------------------------------------------- the ComfyUI side, at the model's size
+# Until 2026-11-30 the graph got the whole crop (float32 EXR, a 6880 px group crop = 2 x 570 MB per frame) and the node
+# itself shrank it to max_resolution and blew its matte back up to the crop (16-bit PNG of the crop): ~45 s of ComfyUI
+# I/O and ~2 min of MatteDesk writing / reading per segment around a 17 s model pass (SD160_170 pajak_grupa). Now the
+# node's own resampling is done here, step for step (ComfyUI-VideoMaMa nodes.py VideoMaMaSampler, read 2026-11-30):
+#   in:  (x * 255).astype(uint8) per frame, PIL LANCZOS to the target size (long side = max_resolution, multiples of 8);
+#        the mask the same way from its red channel (0 / 255);
+#   out: the model's grey frame (uint8 at the target size), PIL LANCZOS back to the input size, / 255, mean of the three
+#        identical channels; MaskToImage + SaveImageAdvanced png 16-bit = (v * 65535) truncated.
+# The graph gets the frames already at the target size (the node's resize is then a copy) as float32 (k + 0.5) / 255
+# (its uint8 cast gives k back), returns the matte at that size, and the resampling back + the 16-bit quantisation run
+# here – the same values bit for bit (tests/test_vmm_model_size.py with tests/vmm_node_sim.py, a copy of the node).
+def node_target(w: int, h: int, max_res: int) -> Tuple[int, int]:
+    """(tw, th): VideoMaMaSampler._compute_target_size (long side = max_res, aspect kept, multiples of 8)."""
+    if w >= h:
+        nw, nh = max_res, int(h * max_res / w)
+    else:
+        nh, nw = max_res, int(w * max_res / h)
+    return max((nw // 8) * 8, 8), max((nh // 8) * 8, 8)
+
+
+def node_image_u8(img: np.ndarray, tw: int, th: int) -> np.ndarray:
+    """A plate-to-mask crop (float BGR 0..1) as the node sees it at the target size: RGB uint8 (th, tw, 3)."""
+    from PIL import Image
+    rgb = np.ascontiguousarray(np.clip(img, 0, 1), np.float32)[..., 2::-1]
+    u8 = np.ascontiguousarray((rgb * 255).astype(np.uint8))
+    return np.asarray(Image.fromarray(u8, mode="RGB").resize((tw, th), Image.LANCZOS))
+
+
+def node_mask_u8(mask: np.ndarray, tw: int, th: int) -> np.ndarray:
+    """A guide mask (> 0.5 = 1) as the node sees it at the target size: uint8 (th, tw)."""
+    from PIL import Image
+    u8 = ((np.asarray(mask) > 0.5).astype(np.float32) * 255).astype(np.uint8)
+    return np.asarray(Image.fromarray(u8, mode="L").resize((tw, th), Image.LANCZOS))
+
+
+def u8_to_node(u8: np.ndarray) -> np.ndarray:
+    """uint8 -> the float32 that the node's `(x * 255).astype(uint8)` turns back into the same uint8: (k + 0.5) / 255."""
+    return ((u8.astype(np.float32) + np.float32(0.5)) / np.float32(255.0)).astype(np.float32)
+
+
+def _out_tables() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(png16, value, level_of): for every uint8 level k of the model's grey frame – the 16-bit PNG value the graph
+    saves (node: / 255, mean of 3 channels; SaveImageAdvanced: * 65535 truncated), the float32 decode_matte gives for
+    that PNG, and the inverse map PNG value -> k (-1 = never saved)."""
+    k = np.arange(256)
+    v = (np.repeat(k.astype(np.uint8)[:, None], 3, axis=1).astype(np.float32) / 255.0).mean(axis=-1)
+    png = np.clip(v.astype(np.float32) * np.float32(65535.0), 0, 65535).astype(np.int32).astype(np.uint16)
+    val = (np.repeat(png[:, None], 3, axis=1).astype(np.float32) / 65535.0).mean(axis=1).astype(np.float32)
+    inv = np.full(65536, -1, np.int32)
+    inv[png] = k
+    return png, val, inv
+
+
+_PNG16, _VAL, _LEVEL = _out_tables()
+
+
+def node_levels(png_bytes: bytes) -> Tuple[np.ndarray, int]:
+    """The graph's 16-bit PNG at the target size -> (the model's uint8 levels, pixels whose value no level saves – 0
+    with the node as read 2026-11-30; those take the nearest level)."""
+    a = cv2.imdecode(np.frombuffer(png_bytes, np.uint8), cv2.IMREAD_UNCHANGED)
+    if a is None:
+        raise ValueError("VideoMaMa: nieczytelny PNG wyniku")
+    if a.ndim == 3:
+        a = a[..., 0]
+    if a.dtype != np.uint16:   # an 8-bit PNG: the levels as they are
+        return a.astype(np.uint8), 0
+    k = _LEVEL[a]
+    bad = k < 0
+    nbad = int(bad.sum())
+    if nbad:
+        k = np.where(bad, np.clip(np.rint(a.astype(np.float32) / 257.0), 0, 255), k)
+    return k.astype(np.uint8), nbad
+
+
+def node_upsample(levels: np.ndarray, w: int, h: int) -> np.ndarray:
+    """The model's uint8 levels (target size) -> the matte at the crop size (w, h) exactly as the old graph returned it
+    (node: PIL LANCZOS up; then the 16-bit PNG of the crop decoded by decode_matte)."""
+    from PIL import Image
+    if levels.shape != (h, w):
+        levels = np.asarray(Image.fromarray(np.ascontiguousarray(levels), mode="L").resize((w, h), Image.LANCZOS))
+    return _VAL[levels]
+
+
+def assemble(entries: Sequence[Tuple[np.ndarray, float]], w: int, h: int) -> np.ndarray:
+    """One frame's matte from its batches [(levels, crossfade weight), …] in batch order – the arithmetic of the former
+    accumulation (acc += m · w; acc / max(Σw, 1e-6))."""
+    acc = np.zeros((h, w), np.float32)
+    wsum = 0.0
+    for lv, wgt in entries:
+        acc += node_upsample(lv, w, h) * wgt
+        wsum += wgt
+    return acc / max(wsum, 1e-6)
+
+
 class VideoMaMa:
-    """Runs VideoMaMa on one crop segment. `client` = ComfyClient (queue_prompt / wait_for_prompt / download_output)."""
+    """Runs VideoMaMa on one crop segment. `client` = ComfyClient (queue_prompt / wait_for_prompt / download_output).
+    Three steps, so a stage can overlap them (engine/comfy_io.pipelined): `prepare` (CPU: the frames at the model's
+    size), `run_prepared` (the ComfyUI prompts = the GPU), `assemble` (CPU: one frame's matte at the crop size);
+    `run` = the three in a row."""
+
+    PREP_WORKERS = 4   # frames resampled at once (PIL releases the GIL; a 6880 px crop is ~570 MB of float32)
 
     def __init__(self, client: Any, io_dir: Path, settings: Dict[str, Any], models_dir: Optional[Path],
                  progress: Optional[Callable[[str, int, int], None]] = None):
@@ -263,24 +366,43 @@ class VideoMaMa:
             raise RuntimeError(f"VideoMaMa nie powiódł się: {res.get('error')}")
         return res
 
-    def run(self, tag: str, images: Sequence[np.ndarray], masks: Sequence[np.ndarray]) -> List[np.ndarray]:
-        """images: plate-to-mask crops (float32 HxWx3 BGR 0..1), masks: guide masks (HxW 0/1), one per frame ->
-        mattes at the crop size, same order (batches crossfaded over the overlap)."""
-        import time
+    def prepare(self, images: Sequence[Any], masks: Sequence[Any], size: Optional[Tuple[int, int]] = None
+                ) -> Dict[str, Any]:
+        """images: plate-to-mask crops (float32 HxWx3 BGR 0..1), masks: guide masks (HxW 0/1), one per frame – arrays or
+        callables returning them (called in the worker threads); `size` = (w, h) of the crops (read from the first
+        image when None) -> the node's inputs at the target size (uint8)."""
+        from concurrent.futures import ThreadPoolExecutor
         n = len(images)
-        H, W = images[0].shape[:2]
+        get = lambda x: x() if callable(x) else x
+        if size is None:
+            H, W = get(images[0]).shape[:2]
+        else:
+            W, H = size
         res = work_side(W, H, self.s["max_side"])
-        acc = [np.zeros((H, W), np.float32) for _ in range(n)]
-        wsum = [0.0] * n
+        tw, th = node_target(W, H, res)
+
+        def one(i):
+            return node_image_u8(get(images[i]), tw, th), node_mask_u8(get(masks[i]), tw, th)
+        with ThreadPoolExecutor(max_workers=max(1, min(self.PREP_WORKERS, n))) as ex:
+            pairs = list(ex.map(one, range(n)))
+        return {"n": n, "W": W, "H": H, "res": res, "tw": tw, "th": th,
+                "img": [p[0] for p in pairs], "msk": [p[1] for p in pairs]}
+
+    def run_prepared(self, tag: str, prep: Dict[str, Any]) -> List[List[Tuple[np.ndarray, float]]]:
+        """The ComfyUI prompts (batches crossfaded over the overlap) -> per frame [(model levels uint8, weight), …]."""
+        import time
+        from engine.comfy_io import write_input_exr
+        n, res, tw, th = prep["n"], prep["res"], prep["tw"], prep["th"]
+        out: List[List[Tuple[np.ndarray, float]]] = [[] for _ in range(n)]
         bl = batches(n, self.s["batch"], self.s["overlap"])
         for bi, (a, b) in enumerate(bl):
             nb = b - a + 1
             job = (self.io / f"vmm_{tag}_{bi:02d}").resolve()   # Comfy reads it: absolute path (other cwd)
             job.mkdir(parents=True, exist_ok=True)
             for i in range(nb):
-                cv2.imwrite(str(job / f"g_{i:04d}.exr"), np.ascontiguousarray(np.clip(images[a + i], 0, 1), np.float32))
-                m = (np.asarray(masks[a + i]) > 0.5).astype(np.float32)
-                cv2.imwrite(str(job / f"m_{i:04d}.exr"), np.ascontiguousarray(np.dstack([m, m, m]), np.float32))
+                write_input_exr(job / f"g_{i:04d}.exr", u8_to_node(prep["img"][a + i])[..., ::-1])
+                m = u8_to_node(prep["msk"][a + i])
+                write_input_exr(job / f"m_{i:04d}.exr", np.dstack([m, m, m]))
             self.progress(f"VideoMaMa: paczka {bi + 1}/{len(bl)} ({nb} kl., {res} px)", bi, len(bl))
             t0 = time.time()
             prefix = f"matte_desk_vmm/{tag}_{bi:02d}_{int(t0)}"
@@ -289,14 +411,21 @@ class VideoMaMa:
             files = sorted(r.get("outputs", {}).get("7", {}).get("images", []), key=lambda i: i["filename"])
             if len(files) < nb:
                 raise RuntimeError(f"VideoMaMa: paczka {bi + 1} zwróciła {len(files)} klatek z {nb}")
-            self.log.append({"batch": bi, "frames": [a, b], "side": res, "offload": self.offload,
-                             "seconds": round(time.time() - t0, 1)})
+            bad = 0
             for i in range(nb):
-                m = decode_matte(self.client.download_output(files[i]))
-                if m.shape != (H, W):
-                    m = cv2.resize(m, (W, H), interpolation=cv2.INTER_LINEAR)
-                wgt = crossfade_weight(i, nb, bi == 0, bi == len(bl) - 1, self.s["overlap"])
-                acc[a + i] += m * wgt
-                wsum[a + i] += wgt
+                lv, nbad = node_levels(self.client.download_output(files[i]))
+                bad += nbad
+                if lv.shape != (th, tw):   # a node that answers at another size: back to the target size
+                    lv = cv2.resize(lv, (tw, th), interpolation=cv2.INTER_AREA)
+                out[a + i].append((lv, crossfade_weight(i, nb, bi == 0, bi == len(bl) - 1, self.s["overlap"])))
+            self.log.append({"batch": bi, "frames": [a, b], "side": res, "size": [tw, th], "offload": self.offload,
+                             "seconds": round(time.time() - t0, 1), **({"levels_off": bad} if bad else {})})
             shutil.rmtree(job, ignore_errors=True)    # Comfy's input only (a failed batch keeps it for diagnosis)
-        return [acc[i] / max(wsum[i], 1e-6) for i in range(n)]
+        return out
+
+    def run(self, tag: str, images: Sequence[np.ndarray], masks: Sequence[np.ndarray]) -> List[np.ndarray]:
+        """images: plate-to-mask crops (float32 HxWx3 BGR 0..1), masks: guide masks (HxW 0/1), one per frame ->
+        mattes at the crop size, same order (batches crossfaded over the overlap)."""
+        prep = self.prepare(images, masks)
+        ent = self.run_prepared(tag, prep)
+        return [assemble(e, prep["W"], prep["H"]) for e in ent]

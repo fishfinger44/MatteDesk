@@ -262,7 +262,8 @@ class ComfyClient:
             from engine.sysinfo import SpillSampler, comfy_shared_reader
             if self._spill_reader is None:
                 self._spill_reader = comfy_shared_reader(self) or False
-            return SpillSampler(self._spill_reader, interval_s=SPILL_SAMPLE_S, base=0.0) if self._spill_reader else None
+            return (SpillSampler(self._spill_reader, interval_s=SPILL_SAMPLE_S, base=0.0, final=False)   # read in the loop only
+                    if self._spill_reader else None)
         except Exception:
             return None
 

@@ -113,3 +113,21 @@ def test_stabilize_core_only_one_frame_is_bitwise_the_full_window():
         assert all(np.array_equal(one[f], win[f]) for f in win if f != 5)
         if pr is not None:
             assert np.array_equal(po_one[5], po_full[5])
+
+
+def test_stabilize_core_parallel_flows_bitwise_the_sequential_path():
+    """2026-11-24: DIS flows / plate reads on thread pools ahead of the vote – the same cores and soft maps as the old
+    sequential path (workers=1), with keys, with and without probabilities, any lookahead."""
+    cores, truth, grays = _pan()
+    probs = {f: (cv2.GaussianBlur(cores[f].astype(np.float32), (0, 0), 1.5) * 255).astype(np.uint8) for f in cores}
+    for pr in (None, probs):
+        po1 = {}
+        seq, st1 = stabilize_core(cores, lambda f: grays[f], radius=2, band_px=8, probs=pr, probs_out=po1,
+                                  keys=[4], workers=1)
+        for wk, la in ((4, 2), (8, 0), (3, 5)):
+            po = {}
+            par, st = stabilize_core(cores, lambda f: grays[f], radius=2, band_px=8, probs=pr, probs_out=po,
+                                     keys=[4], workers=wk, lookahead=la)
+            assert st == st1
+            assert all(np.array_equal(par[f], seq[f]) for f in cores)
+            assert po.keys() == po1.keys() and all(np.array_equal(po[f], po1[f]) for f in po1)

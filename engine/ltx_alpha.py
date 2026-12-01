@@ -304,14 +304,19 @@ def finish(alpha: np.ndarray, core: np.ndarray, s: Dict[str, Any], pts=None) -> 
     a = np.clip(alpha.astype(np.float32), 0, 1)
     if s["combine"] == "raw":
         return a
-    from engine.bandsys import band_widths, compose
+    from engine.bandsys import band_widths, compose, in_band_box
     c = (np.asarray(core) > 0.5).astype(np.float32)
-    o, i = band_widths(c, s["region_px"], inset_w(s), pts)
-    fe = s.get("feather_px", 0.0)
-    if s.get("whole_core"):   # „cały rdzeń”: the points' inner whiskers shape the feather
-        from engine.bandsys import whole_feather
-        fe = whole_feather(c, fe, pts, s["core_erode_px"])
-    return compose(c, a, sdf_px(core), o, i, fe, s["region_soft_px"])
+
+    def one(box, p):   # the box the band can reach (engine/bandsys.in_band_box – the same values as the whole crop)
+        cc = c[box]
+        o, i = band_widths(cc, s["region_px"], inset_w(s), p)
+        fe = s.get("feather_px", 0.0)
+        if s.get("whole_core"):   # „cały rdzeń”: the points' inner whiskers shape the feather
+            from engine.bandsys import whole_feather
+            fe = whole_feather(cc, fe, p, s["core_erode_px"])
+        return compose(cc, a[box], sdf_px(cc), o, i, fe, s["region_soft_px"])
+    return in_band_box(c, one, s["region_px"], inset_w(s), s.get("feather_px", 0.0), s["region_soft_px"], pts,
+                       s["core_erode_px"] if s.get("whole_core") else 0.0)
 
 
 # ----------------------------------------------------------------------------- Comfy graph
@@ -411,14 +416,54 @@ class AlphaGen:
             raise RuntimeError(f"LTX-2.5 Alpha-Gen nie powiódł się: {res.get('error')}")
         return res
 
+    PREP_WORKERS = 4   # guides resized at once (cv2 releases the GIL; a 6880 px crop is ~570 MB of float32)
+
+    def prepare(self, guides: Sequence[Any], size: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
+        """guides: display crops (float32 HxWx3 BGR 0..1) or callables returning them (called in the worker threads);
+        `size` = (w, h) of the crops (read from the first one when None) -> each guide at the model's size (scaled DOWN,
+        mirror-padded to multiples of 32) – the work `run` did per batch, once per frame (2026-11-30: one segment is
+        prepared while ComfyUI computes the previous one, engine/comfy_io.pipelined)."""
+        from concurrent.futures import ThreadPoolExecutor
+        get = lambda x: x() if callable(x) else x   # noqa: E731
+        if size is None:
+            H, W = get(guides[0]).shape[:2]
+        else:
+            W, H = size
+        (sw, sh), (side_w, side_h) = work_size(W, H, self.s["max_side"])
+
+        def one(g):
+            img = get(g)
+            if (sw, sh) != (W, H):
+                img = cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA)
+            return np.ascontiguousarray(cv2.copyMakeBorder(img, 0, side_h - sh, 0, side_w - sw, cv2.BORDER_REFLECT_101),
+                                        np.float32)
+        with ThreadPoolExecutor(max_workers=max(1, min(self.PREP_WORKERS, len(guides)))) as ex:
+            imgs = list(ex.map(one, guides))
+        return {"n": len(guides), "W": W, "H": H, "sw": sw, "sh": sh, "side_w": side_w, "side_h": side_h, "img": imgs}
+
+    @staticmethod
+    def assemble(entries: Sequence[Tuple[np.ndarray, float]], out_size: Tuple[int, int]) -> np.ndarray:
+        """One frame's matte at `out_size` (w, h) from its batches [(matte at the model's size, weight), …] in batch
+        order – the arithmetic `run` always used (resize, acc += m · w, acc / max(Σw, 1e-6))."""
+        acc = np.zeros((out_size[1], out_size[0]), np.float32)
+        wsum = 0.0
+        for m, wgt in entries:
+            acc += cv2.resize(m, out_size, interpolation=cv2.INTER_LINEAR) * wgt
+            wsum += wgt
+        return acc / max(wsum, 1e-6)
+
     def run(self, tag: str, guides: Sequence[np.ndarray], out_size: Tuple[int, int]) -> List[np.ndarray]:
         """guides: display crops (float32 HxWx3 BGR 0..1, one per frame) -> mattes at `out_size` (w, h), same order."""
+        ent = self.run_prepared(tag, self.prepare(guides))
+        return [self.assemble(e, out_size) for e in ent]
+
+    def run_prepared(self, tag: str, prep: Dict[str, Any]) -> List[List[Tuple[np.ndarray, float]]]:
+        """The ComfyUI prompts (batches crossfaded over the overlap) -> per frame [(matte at the model's size without the
+        padding, weight), …]."""
         import time
-        n = len(guides)
-        H, W = guides[0].shape[:2]
-        (sw, sh), (side_w, side_h) = work_size(W, H, self.s["max_side"])
-        acc = [np.zeros((out_size[1], out_size[0]), np.float32) for _ in range(n)]
-        wsum = [0.0] * n
+        from engine.comfy_io import write_input_exr
+        n, sw, sh, side_w, side_h = prep["n"], prep["sw"], prep["sh"], prep["side_w"], prep["side_h"]
+        out: List[List[Tuple[np.ndarray, float]]] = [[] for _ in range(n)]
         bl = batches(n, self.s["max_frames"], self.s["overlap"])
         for bi, (a, b) in enumerate(bl):
             nb = b - a + 1
@@ -426,11 +471,7 @@ class AlphaGen:
             job = (self.io / f"ltx_{tag}_{bi:02d}").resolve()   # Comfy reads it: absolute path (other cwd)
             job.mkdir(parents=True, exist_ok=True)
             for i in range(length):
-                img = guides[a + min(i, nb - 1)]
-                if (sw, sh) != (W, H):
-                    img = cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA)
-                img = cv2.copyMakeBorder(img, 0, side_h - sh, 0, side_w - sw, cv2.BORDER_REFLECT_101)
-                cv2.imwrite(str(job / f"g_{i:04d}.exr"), np.ascontiguousarray(img, np.float32))
+                write_input_exr(job / f"g_{i:04d}.exr", prep["img"][a + min(i, nb - 1)])
             self.progress(f"LTX-2.5: paczka {bi + 1}/{len(bl)} ({nb} kl., {side_w}×{side_h})", bi, len(bl))
             t0 = time.time()
             prefix = f"matte_desk_ltx/{tag}_{bi:02d}_{int(t0)}"
@@ -447,11 +488,9 @@ class AlphaGen:
                              "prompt": "file" if have else ("gemma+save" if cond else "gemma")})
             for i in range(nb):
                 m = decode_matte(self.client.download_output(files[i]))[:sh, :sw]   # padding off
-                m = cv2.resize(m, out_size, interpolation=cv2.INTER_LINEAR)
-                wgt = crossfade_weight(i, nb, bi == 0, bi == len(bl) - 1, self.s["overlap"])
-                acc[a + i] += m * wgt
-                wsum[a + i] += wgt
+                out[a + i].append((np.ascontiguousarray(m), crossfade_weight(i, nb, bi == 0, bi == len(bl) - 1,
+                                                                             self.s["overlap"])))
             # the batch's guide EXRs (up to ~1 GB at 97 x 1280 x 736 float32) are only Comfy's input: removed after a
             # successful batch (a failed one keeps them for diagnosis)
             shutil.rmtree(job, ignore_errors=True)
-        return [acc[i] / max(wsum[i], 1e-6) for i in range(n)]
+        return out

@@ -37,7 +37,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from engine.comfy_io import job_progress, job_thumb
+from engine.comfy_io import job_progress, job_thumb, write_input_exr
 from engine.crop import CropSegment, extract_crop, paste_crop
 from engine.depth import frame_path
 from engine.jsonio import write_json
@@ -941,13 +941,13 @@ class Finalizer:
         if use_wall:
             from engine.backlit_wall import wall_full_frame
         for i, f in enumerate(frames):
-            cv2.imwrite(str(job / f"b_{i:04d}.exr"), np.ascontiguousarray(self.load_backlit(f, seg), np.float32))
+            write_input_exr(job / f"b_{i:04d}.exr", self.load_backlit(f, seg))
             cv2.imwrite(str(job / f"c_{i:04d}.png"),
                         (extract_crop(core[f].astype(np.float32), seg) > 0.5).astype(np.uint8) * 255)
             if use_wall:
                 wall = wall_full_frame(self.load_backlit_full(f), self.backlit_params)
                 wc = extract_crop(wall, seg)
-                cv2.imwrite(str(job / f"w_{i:04d}.exr"), np.ascontiguousarray(np.repeat(wc[..., None], 3, axis=2), np.float32))
+                write_input_exr(job / f"w_{i:04d}.exr", np.repeat(wc[..., None], 3, axis=2))
             job_progress("Backlit: zapis klatek do Comfy", i + 1, len(frames))
         out = str(job / "a_####.exr").replace("\\", "/")
         self._run_graph(backlit_graph(str(job / "b_####.exr").replace("\\", "/"), len(frames),
@@ -971,7 +971,7 @@ class Finalizer:
             job = _mk(self.io / f"ltx_{seg.seg_id}_{bi:02d}")
             for i, f in enumerate(frames[a:b + 1]):
                 img = cv2.resize(self.load(f, seg, 1.0), (ls, ls), interpolation=cv2.INTER_AREA)
-                cv2.imwrite(str(job / f"f_{i:04d}.exr"), np.ascontiguousarray(img, np.float32))
+                write_input_exr(job / f"f_{i:04d}.exr", img)
                 job_progress("LTX-2.5: zapis klatek do Comfy", i + 1, b - a + 1)
             g = ui_to_api(self.ltx_workflow)
             _, ld = one_node(g, "PlateLoadEXR")
@@ -1066,19 +1066,27 @@ class Finalizer:
                                soft: Optional[Dict[int, np.ndarray]] = None) -> Dict[int, np.ndarray]:
         """`soft` (frame -> SAM 3.1 probability map, full frame, consistent with `core`): soft start of the band – those
         frames' core files carry the probabilities and CoreCombine runs with core_mode=soft (the caller checks the
-        installed node). Without it: the old graph and files bit for bit."""
+        installed node). Without it: the old graph and files bit for bit. = _ma_prepare + _ma_execute + _ma_read (the
+        stage overlaps them across segments, 2026-11-30)."""
+        return self._ma_read(self._ma_execute(self._ma_prepare(seg, frames, core, keys, start, scale, tag, soft)))
+
+    def _ma_prepare(self, seg: CropSegment, frames: List[int], core: Dict[int, np.ndarray], keys: Dict[int, np.ndarray],
+                    start: int, scale: float, tag: str, soft: Optional[Dict[int, np.ndarray]] = None) -> Dict[str, Any]:
+        """Writes the MatAnyone2 inputs of one piece of a segment (frames, core / soft maps, keys; job folder
+        ma_<seg>_<tag>) -> the job: the graph and how to read its result. CPU only – runs while ComfyUI computes the
+        previous segment."""
         job = _mk(self.io / f"ma_{seg.seg_id}_{tag}")
         side = seg.side
         ss = max(16, int(round(side * scale)))
         if self.io_mode == "png8":
             from engine.comfy_io import require_vhs
             require_vhs(self.client)
-            return self._matanyone_segment_png8(job, seg, frames, core, keys, start, scale, ss, soft)
+            return self._ma_prepare_png8(job, seg, frames, core, keys, start, scale, ss, soft)
         from engine.comfy_io import write_soft_png
         n_soft = 0
         for i, f in enumerate(frames):
             img = self.load(f, seg, scale)
-            cv2.imwrite(str(job / f"f_{i:04d}.exr"), np.ascontiguousarray(img, np.float32))
+            write_input_exr(job / f"f_{i:04d}.exr", img)
             pc = self._soft_crop(soft, f, seg, ss)
             if pc is not None:
                 write_soft_png(job / f"c_{i:04d}.png", pc)
@@ -1087,7 +1095,6 @@ class Finalizer:
                 c = cv2.resize(extract_crop(core[f].astype(np.float32), seg), (ss, ss), interpolation=cv2.INTER_LINEAR)
                 cv2.imwrite(str(job / f"c_{i:04d}.png"), ((c > 0.5) * 255).astype(np.uint8))
             job_progress("MatAnyone2: zapis klatek do Comfy", i + 1, len(frames))
-        self._last_soft = n_soft
         keys = {**(self.extra_anchors or {}), **keys}   # brush-correction frames anchor MatAnyone too (keys win)
         seg_keys = [k for k in keys if k in frames]
         if start not in seg_keys:  # segment without the start key: its first frame's core acts as the key
@@ -1105,25 +1112,42 @@ class Finalizer:
                             str(job / "k_####.png").replace("\\", "/"), idx, frames.index(start),
                             str(job / "c_####.png").replace("\\", "/"), out_pat, self.ma_ckpt,
                             combine={"core_mode": "soft"} if n_soft else None, ma_extra=self.ma_extra())
-        self._run_graph(g)
+        return {"graph": g, "frames": list(frames), "side": side, "out_pat": out_pat, "png8": False, "n_soft": n_soft,
+                "keys": kf}
+
+    def _ma_execute(self, prep: Dict[str, Any]) -> Dict[str, Any]:
+        """The prompt of a prepared job (this thread holds the ComfyUI lease) -> the job with its result."""
+        self._last_soft = prep["n_soft"]
+        res = self._run_graph(prep["graph"])
+        if prep["png8"]:
+            prep["alphas"] = self._download_masks(res, "10")
         self._release_comfy_cache()
+        if prep["png8"]:
+            if len(prep["alphas"]) != len(prep["frames"]):
+                raise RuntimeError(f"MatAnyone2 zwrócił {len(prep['alphas'])} klatek zamiast {len(prep['frames'])}")
+        self._last_keys = prep["keys"]
+        return prep
+
+    @staticmethod
+    def _ma_read(prep: Dict[str, Any]) -> Dict[int, np.ndarray]:
+        """The alphas of an executed job at the crop size (ma_scale < 1: back up, bilinear; core / band stay full
+        resolution)."""
+        side, frames = prep["side"], prep["frames"]
         res = {}
         for i, f in enumerate(frames):
-            a = read_alpha(frame_path(out_pat, i))
-            if a.shape[0] != side:  # ma_scale < 1: alpha back up (bilinear); core/band stay full resolution
+            a = prep["alphas"][i] if prep["png8"] else read_alpha(frame_path(prep["out_pat"], i))
+            if a.shape[0] != side:
                 a = cv2.resize(a, (side, side), interpolation=cv2.INTER_LINEAR)
             res[f] = a
-        self._last_keys = kf
         return res
 
-    def _matanyone_segment_png8(self, job: Path, seg: CropSegment, frames: List[int], core: Dict[int, np.ndarray],
-                                keys: Dict[int, np.ndarray], start: int, scale: float, ss: int,
-                                soft: Optional[Dict[int, np.ndarray]] = None) -> Dict[int, np.ndarray]:
+    def _ma_prepare_png8(self, job: Path, seg: CropSegment, frames: List[int], core: Dict[int, np.ndarray],
+                         keys: Dict[int, np.ndarray], start: int, scale: float, ss: int,
+                         soft: Optional[Dict[int, np.ndarray]] = None) -> Dict[str, Any]:
         """8-bit sources: frames / keys / core in separate PNG folders (VHS reads a whole folder), alpha back as PNG."""
         import shutil
         import uuid
         from engine.comfy_io import write_mask_png, write_png8, write_soft_png
-        side = seg.side
         for sub in ("frames", "keys", "core"):   # VHS reads the whole folder: no frames of an earlier job may stay
             shutil.rmtree(job / sub, ignore_errors=True)
         n_soft = 0
@@ -1153,18 +1177,7 @@ class Finalizer:
                                  frames.index(start), str(job / "core").replace("\\", "/"),
                                  f"matte_desk/{job.name}_{uuid.uuid4().hex[:8]}/a", self.ma_ckpt,
                                  combine={"core_mode": "soft"} if n_soft else None, ma_extra=self.ma_extra())
-        self._last_soft = n_soft
-        alphas = self._download_masks(self._run_graph(g), "10")
-        self._release_comfy_cache()
-        if len(alphas) != len(frames):
-            raise RuntimeError(f"MatAnyone2 zwrócił {len(alphas)} klatek zamiast {len(frames)}")
-        res = {}
-        for f, a in zip(frames, alphas):
-            if a.shape[0] != side:  # ma_scale < 1: alpha back up (bilinear); core/band stay full resolution
-                a = cv2.resize(a, (side, side), interpolation=cv2.INTER_LINEAR)
-            res[f] = a
-        self._last_keys = kf
-        return res
+        return {"graph": g, "frames": list(frames), "side": seg.side, "png8": True, "n_soft": n_soft, "keys": kf}
 
     def probe_scale(self, seg: CropSegment, frames: List[int], core: Dict[int, np.ndarray],
                     keys: Dict[int, np.ndarray], start: int, rep: FinalizeReport) -> float:
@@ -1263,44 +1276,82 @@ class Finalizer:
             rep.soft_start = {"frames": 0, "maps": len(soft_in), "node": True}
 
         per_seg: Dict[str, Dict[int, np.ndarray]] = {}
-        for n, seg in enumerate(segs):
-            sf = [f for f in frames if seg.first <= f <= seg.last]
+
+        def seg_frames(seg: CropSegment) -> List[int]:
+            return [f for f in frames if seg.first <= f <= seg.last]
+
+        def model_other(seg: CropSegment) -> Dict[int, np.ndarray]:
+            """The engines other than MatAnyone2 (backlit / LTX-2.5 / core), one contiguous piece after another."""
+            sf = seg_frames(seg)
             # object life range: frames with a gap (object invisible) -> one video per contiguous piece (one piece =
             # the segment's frames, as before)
             chunks = contiguous_chunks(sf)
-            t_model = time.perf_counter()
-            if edge_mode == "matanyone":
-                t_seg = time.time()
-                soft = {}
-                peak = vram_peak_sampler(self.client)
-                with peak:
-                    for ch in chunks:
-                        soft.update(self._matanyone_segment(seg, ch, core, keys, start, scale, "final", soft=soft_in))
-                        if soft_in is not None:
-                            rep.soft_start["frames"] += int(getattr(self, "_last_soft", 0))
-                        rep.keys_used = sorted(set(rep.keys_used) | set(self._last_keys))
-                used = peak.peak
-                if smode == "auto" and used is not None:   # the full pass's peak next to the trial's (NEXT_STEPS pt 2)
-                    rep.vram_log.append(f"ma_scale {scale} {seg.seg_id}: przebieg – VRAM (szczyt karty) {round(used, 2)} GB, "
-                                        f"{time.time() - t_seg:.1f} s / {len(sf)} kl.")
-                    rep.vram_gb = max(rep.vram_gb or 0.0, used)
-                if smode != "auto":   # fixed scale: no probe, VRAM still logged (peak of the segment)
-                    rep.vram_log.append(f"ma_scale {scale} (wybrana, bez próby) {seg.seg_id}: VRAM (szczyt karty) "
-                                        f"{used if used is None else round(used, 2)} GB, {time.time() - t_seg:.1f} s / "
-                                        f"{len(sf)} kl.")
-                    if used is not None:
-                        rep.vram_gb = max(rep.vram_gb or 0.0, used)
-            elif edge_mode == "backlit":
-                soft = {}
+            soft: Dict[int, np.ndarray] = {}
+            if edge_mode == "backlit":
                 for ch in chunks:
                     soft.update(self._backlit_segment(seg, ch, core, band_px))
             elif edge_mode == "ltx":
-                soft = {}
                 for ch in chunks:
                     soft.update(self._ltx_segment(seg, ch, core))
             else:  # core: antialiased SAM3 core
                 soft = {f: antialiased_core(extract_crop(core[f].astype(np.float32), seg)) for f in sf}
-            _tick(tm, "model", t_model)   # the whole engine call (inputs for Comfy, the prompt "model_comfy", outputs)
+            return soft
+
+        # MatAnyone2 (2026-11-30): the segment's inputs are written one segment AHEAD and its band / median / hygiene /
+        # writes run while ComfyUI computes the NEXT one (engine/comfy_io.pipelined) – the same files and calls per
+        # segment as one after another, so the alphas are unchanged; "model" = the prompts, "model_inputs_threads" /
+        # "model_read_threads" = the inputs / outputs in the helper threads
+        def ma_prepare(item):
+            _n, seg = item
+            t = time.perf_counter()
+            out = [self._ma_prepare(seg, ch, core, keys, start, scale, "final" if ci == 0 else f"final{ci}", soft=soft_in)
+                   for ci, ch in enumerate(contiguous_chunks(seg_frames(seg)))]
+            _tick(tm, "model_inputs_threads", t)
+            return out
+
+        def ma_run(item, preps):
+            _n, seg = item
+            t_model = time.perf_counter()
+            t_seg = time.time()
+            sf = seg_frames(seg)
+            peak = vram_peak_sampler(self.client)
+            with peak:
+                for pr in preps:
+                    try:
+                        self._ma_execute(pr)
+                    except RuntimeError as e:   # Comfy down / out of memory -> the error names the crop and the scale
+                        hint = comfy_failure_hint(str(e), seg.side, scale)
+                        if not hint:
+                            raise
+                        raise RuntimeError(f"{e}{hint}") from e
+                    if soft_in is not None:
+                        rep.soft_start["frames"] += int(pr["n_soft"])
+                    rep.keys_used = sorted(set(rep.keys_used) | set(pr["keys"]))
+            used = peak.peak
+            if smode == "auto" and used is not None:   # the full pass's peak next to the trial's (NEXT_STEPS pt 2)
+                rep.vram_log.append(f"ma_scale {scale} {seg.seg_id}: przebieg – VRAM (szczyt karty) {round(used, 2)} GB, "
+                                    f"{time.time() - t_seg:.1f} s / {len(sf)} kl.")
+                rep.vram_gb = max(rep.vram_gb or 0.0, used)
+            if smode != "auto":   # fixed scale: no probe, VRAM still logged (peak of the segment)
+                rep.vram_log.append(f"ma_scale {scale} (wybrana, bez próby) {seg.seg_id}: VRAM (szczyt karty) "
+                                    f"{used if used is None else round(used, 2)} GB, {time.time() - t_seg:.1f} s / "
+                                    f"{len(sf)} kl.")
+                if used is not None:
+                    rep.vram_gb = max(rep.vram_gb or 0.0, used)
+            _tick(tm, "model", t_model)
+            return preps
+
+        def ma_finish(item, preps):
+            n, seg = item
+            t = time.perf_counter()
+            soft: Dict[int, np.ndarray] = {}
+            for pr in preps:
+                soft.update(self._ma_read(pr))
+            _tick(tm, "model_read_threads", t)
+            post_segment(n, seg, soft)
+
+        def post_segment(n: int, seg: CropSegment, soft: Dict[int, np.ndarray]) -> None:
+            sf = seg_frames(seg)
             # band limit: outside the band the result is the core (MatAnyone cannot add/remove regions);
             # key frames: the same band as every frame (object option key_band_same, user decision 2026-10-15: the
             # spec's +-3 px on keys made the edge jump hard for one frame at every key – CLIP2_A F50 had half the soft
@@ -1464,6 +1515,16 @@ class Finalizer:
             per_seg[seg.seg_id] = {f: done[f] for f in sf}
             if progress_cb:
                 progress_cb("Przelicz finalnie", n + 1, len(segs))
+
+        if edge_mode == "matanyone":
+            from engine.comfy_io import pipelined
+            pipelined(list(enumerate(segs)), ma_prepare, ma_run, ma_finish, timings=tm)
+        else:
+            for n, seg in enumerate(segs):
+                t_model = time.perf_counter()
+                soft = model_other(seg)
+                _tick(tm, "model", t_model)   # the whole engine call (inputs for Comfy, the prompt "model_comfy", outputs)
+                post_segment(n, seg, soft)
 
         t = time.perf_counter()
         full = assemble_full(per_seg, segs, frames, self.w, self.h)

@@ -221,7 +221,13 @@ class FrameAlphas:
         # object life range (engine/workarea.py): outside it the object's matte is empty (black frames, nothing
         # subtracted from the objects behind)
         from engine.workarea import object_life
-        self.life = {o["name"]: object_life(o) for o in self.objs}
+        if any(o.get("kind") == "group" for o in self.objs):   # a group layer: the union of its members' ranges (2026-11-30)
+            from engine.groups import life_of
+            from engine.objects import ObjectStore
+            st = ObjectStore(self.work_dir)
+            self.life = {o["name"]: life_of(st, o["name"]) if o.get("kind") == "group" else object_life(o) for o in self.objs}
+        else:
+            self.life = {o["name"]: object_life(o) for o in self.objs}
         self.w, self.h = w, h
         self.fronts: Dict[str, Optional[np.ndarray]] = {}   # of the last frame(): max of the raw layers each one is cut by
 

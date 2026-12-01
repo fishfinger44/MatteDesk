@@ -41,25 +41,80 @@ def _cotracker(cfg: Dict[str, Any]) -> List[str]:
 
 # node packs the MatAnyone2 graph needs (LoadMatAnyone2Model / MatAnyone2RunKeyframes): weights alone are not enough
 # (MatteDesk-dev issue 12: the weights were there, the nodes were not – the run failed in ComfyUI)
-MATANYONE_NODE_PACKS = ("ComfyUI-MatAnyone2", "ComfyUI-MatAnyone2-Keyframes")
+# pack -> the node class it registers. The folder is found by that class, not only by its name (MatteDesk-dev issue 13:
+# ComfyUI-Manager clones spiritform/comfy-matanyone2 as `comfy-matanyone2` – the name gate of 0.63 locked stage 3
+# although ComfyUI had the node).
+MATANYONE_NODE_PACKS = {"ComfyUI-MatAnyone2": "LoadMatAnyone2Model",
+                        "ComfyUI-MatAnyone2-Keyframes": "MatAnyone2RunKeyframes"}
+PACK_ALIASES = {"ComfyUI-MatAnyone2": ("comfy-matanyone2",)}
+_SCAN_CACHE: Dict[tuple, Optional[str]] = {}
 
 
 def _pack_key(name: str) -> str:
     return name.lower().replace("_", "-")
 
 
-def _missing_packs(cfg: Dict[str, Any], packs) -> List[str]:
-    """Node packs of `packs` not in custom_nodes (name compared case- and -/_-insensitively, as ComfyUI-Manager may
-    name the folder); [] when comfy_dir is unknown (no verdict – ComfyUI's own rejection then names the node)."""
+def _custom_nodes(cfg: Dict[str, Any]) -> Optional[Path]:
     from engine.config import safe_is_dir
     cn = Path(cfg.get("comfy_dir") or "") / "custom_nodes"
-    if not cfg.get("comfy_dir") or not safe_is_dir(cn):
-        return []
+    return cn if cfg.get("comfy_dir") and safe_is_dir(cn) else None
+
+
+def _registers(folder: Path, node_class: str) -> bool:
+    """A top-level .py of `folder` defines or maps `node_class` (cheap: small files, no import)."""
+    import re
+    pat = re.compile(rf"class\s+{re.escape(node_class)}\b|[\"']{re.escape(node_class)}[\"']\s*:")
     try:
-        have = {_pack_key(p.name) for p in cn.iterdir() if p.is_dir()}
+        files = [f for f in folder.glob("*.py") if f.is_file() and f.stat().st_size < 2_000_000]
     except OSError:
+        return False
+    for f in files:
+        try:
+            if pat.search(f.read_text(encoding="utf-8", errors="ignore")):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def find_pack(cn: Path, pack: str, node_class: Optional[str] = None) -> Optional[Path]:
+    """The folder of node pack `pack` in custom_nodes `cn`: by name (case- and -/_-insensitive, + known aliases) or,
+    given `node_class`, by the class one of its top-level .py files registers. Disabled packs (ComfyUI-Manager's
+    `.disabled`) do not count. Content scans are cached per set of pack folders (names + mtimes)."""
+    try:
+        dirs = [p for p in cn.iterdir() if p.is_dir() and not p.name.startswith(".")
+                and not p.name.lower().endswith(".disabled")]
+        # The scan cache key is the pack folders themselves (name + mtime), not custom_nodes' mtime alone: a pack
+        # cloned in the same filesystem time tick left that mtime unchanged and the gate kept saying "missing".
+        stamp = tuple(sorted((p.name, p.stat().st_mtime_ns) for p in dirs))
+    except OSError:
+        return None
+    names = {_pack_key(pack), *(_pack_key(a) for a in PACK_ALIASES.get(pack, ()))}
+    for p in dirs:
+        if _pack_key(p.name) in names:
+            return p
+    if not node_class:
+        return None
+    key = (str(cn), node_class, stamp)
+    if key not in _SCAN_CACHE:
+        _SCAN_CACHE[key] = next((p.name for p in sorted(dirs) if _registers(p, node_class)), None)
+    hit = _SCAN_CACHE[key]
+    return cn / hit if hit else None
+
+
+def pack_dir(cfg: Dict[str, Any], pack: str) -> Optional[Path]:
+    """Folder of a MatAnyone2 node pack under cfg's ComfyUI (None = not found / comfy_dir unknown)."""
+    cn = _custom_nodes(cfg)
+    return find_pack(cn, pack, MATANYONE_NODE_PACKS.get(pack)) if cn else None
+
+
+def _missing_packs(cfg: Dict[str, Any], packs: Dict[str, Optional[str]]) -> List[str]:
+    """Node packs of `packs` (name -> node class) not in custom_nodes; [] when comfy_dir is unknown (no verdict –
+    ComfyUI's own rejection then names the node)."""
+    cn = _custom_nodes(cfg)
+    if cn is None:
         return []
-    return [p for p in packs if _pack_key(p) not in have]
+    return [p for p, cls in packs.items() if find_pack(cn, p, cls) is None]
 
 
 def _matanyone(cfg: Dict[str, Any]) -> List[str]:

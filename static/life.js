@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const V = () => window.viewer;
-  const L = { obj: null, life: null, shot: null, hints: [], hidden: [], drag: null, layer: null, asked: {} };
+  const L = { obj: null, life: null, shot: null, hints: [], hidden: [], drag: null, layer: null, asked: {}, group: false };
   const eff = () => L.life || (L.shot ? [L.shot.slice()] : []);
   window.MD_LIFE = {
     get life() { return L.life; },
@@ -94,6 +94,11 @@
     if (prev <= v.lastFrame) mk('life-dim', `left:${pc(prev)}%;right:0`, `Obiekt niewidoczny F${prev}–${v.lastFrame} (poza zakresem życia)`);
     iv.forEach(([a, b], i) => {
       for (const side of [0, 1]) {
+        if (L.group) {   // the group's range = the union of its members' (2026-11-30): shown, not draggable
+          mk(`life-handle ${side ? 'life-right' : 'life-left'}${whole ? ' whole' : ''} readonly`, `left:${side ? pc(b + 1) : pc(a)}%`,
+            `${side ? 'Koniec' : 'Początek'} widoczności grupy (F${side ? b : a}) – suma zakresów życia członków; zmień go na członkach grupy`);
+          continue;
+        }
         const h = mk(`life-handle ${side ? 'life-right' : 'life-left'}${whole ? ' whole' : ''}`, `left:${side ? pc(b + 1) : pc(a)}%`,
           `${side ? 'Koniec' : 'Początek'} widoczności obiektu (F${side ? b : a}) – ${tip}`);
         h.addEventListener('mousedown', (e) => {
@@ -113,6 +118,11 @@
     const life = L.life ? `<b class="life-on">${fmt(L.life)}</b>` : 'całe ujęcie';
     const hid = L.hidden.length ? ` · <span class="warn" title="Klucze poza zakresem życia nie są używane w liczeniu">klucze poza: ${L.hidden.join(', ')}</span>` : '';
     const hints = L.hints.map((h, i) => `<div class="life-hint">💡 ${esc(hintText(h))} <button class="btn btn-secondary btn-sm" data-hint="${i}">Ustaw</button></div>`).join('');
+    if (L.group) {   // user decision 2026-11-30: a group lives where any of its members lives – read only, set on the members
+      return `<div class="sec-title">Zakres życia grupy</div>
+      <div class="muted">Widoczna: ${life}${f != null && !vis ? ` · <span class="warn">F${f}: poza zakresem (alpha 0)</span>` : ''}</div>
+      <div class="muted">Suma zakresów członków grupy – zmień go na członkach.</div>`;
+    }
     return `<div class="sec-title">Zakres życia obiektu</div>
       <div class="muted">Widoczny: ${life}${f != null && !vis ? ` · <span class="warn">F${f}: poza zakresem (alpha 0)</span>` : ''}${hid}</div>
       <div class="row"><button class="btn btn-ghost btn-sm" data-life="start" title="Obiekt widoczny od bieżącej klatki (w przerwie = obiekt wraca: nowy przedział)">⟦ od tej klatki</button><button class="btn btn-ghost btn-sm" data-life="end" title="Obiekt widoczny do bieżącej klatki (dalej wychodzi z kadru / znika)">⟧ do tej klatki</button><button class="btn btn-ghost btn-sm" data-life="all" title="Obiekt w całym ujęciu" ${L.life ? '' : 'disabled'}>↺ całe ujęcie</button></div>${hints}`;
@@ -151,13 +161,13 @@
 
   async function load(name) {
     L.obj = name || null;
-    if (!L.obj) { L.life = null; L.hints = []; L.hidden = []; render(); return; }
+    if (!L.obj) { L.life = null; L.hints = []; L.hidden = []; L.group = false; render(); return; }
     try {
       const r = await fetch(`/api/object/${encodeURIComponent(L.obj)}/life`);
       if (!r.ok) { L.life = null; L.hints = []; render(); return; }
       const d = await r.json();
       if (name !== L.obj) return;
-      L.life = d.life; L.shot = d.shot; L.hints = d.hints || []; L.hidden = d.hidden_keys || [];
+      L.life = d.life; L.shot = d.shot; L.hints = d.hints || []; L.hidden = d.hidden_keys || []; L.group = !!d.group;
     } catch (e) { return; }
     render();
     ask();
@@ -173,7 +183,7 @@
     try { const a = JSON.parse(localStorage.getItem(ASKED) || '[]'); a.push(sig); localStorage.setItem(ASKED, JSON.stringify(a.slice(-200))); } catch (e) { /* no storage */ }
   }
   async function ask() {
-    const v = V(); if (!v || !v.uiConfirm || !L.hints.length || document.querySelector('.md-dialog')) return;
+    const v = V(); if (!v || !v.uiConfirm || L.group || !L.hints.length || document.querySelector('.md-dialog')) return;
     const h = L.hints[0]; const sig = `${(v.projectData && v.projectData.manifest_path) || ''}:${L.obj}:${h.kind}:${h.frame}`;
     if (wasAsked(sig)) return;
     markAsked(sig);

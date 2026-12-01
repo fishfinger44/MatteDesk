@@ -64,6 +64,44 @@ def test_gate_per_stage(env):
     assert G.model_gate(cfg) == {}
 
 
+def test_matanyone_pack_found_by_node_class(env):
+    """MatteDesk-dev issue 13: ComfyUI-Manager clones spiritform/comfy-matanyone2 as `comfy-matanyone2` (or any name) –
+    the pack counts when its .py registers the node class; a disabled pack or a mere mention does not."""
+    tmp, cfg = env
+    _touch(Path(cfg["models_dir"]) / "matanyone2" / "matanyone2.pth")
+    cn = tmp / "comfy" / "custom_nodes"
+    (cn / "ComfyUI-MatAnyone2-Keyframes").mkdir()
+    (cn / "other-pack").mkdir()
+    (cn / "other-pack" / "x.py").write_text("# uses LoadMatAnyone2Model in a workflow\n", encoding="utf-8")
+    (cn / "matanyone2.disabled").mkdir()
+    (cn / "matanyone2.disabled" / "nodes.py").write_text("class LoadMatAnyone2Model:\n    pass\n", encoding="utf-8")
+    assert G._matanyone(cfg) == ["węzeł ComfyUI-MatAnyone2"]
+    (cn / "my_matanyone").mkdir()
+    (cn / "my_matanyone" / "nodes.py").write_text(
+        "class LoadMatAnyone2Model:\n    pass\nNODE_CLASS_MAPPINGS = {'LoadMatAnyone2Model': LoadMatAnyone2Model}\n",
+        encoding="utf-8")
+    assert G._matanyone(cfg) == []
+    assert G.pack_dir(cfg, "ComfyUI-MatAnyone2") == cn / "my_matanyone"
+    import shutil
+    shutil.rmtree(cn / "my_matanyone")
+    (cn / "comfy-matanyone2").mkdir()                         # Manager's folder name, by name alone
+    assert G._matanyone(cfg) == []
+
+
+def test_pack_scan_sees_a_pack_added_in_the_same_mtime_tick(tmp_path):
+    """The scan cache must not hide a pack cloned while custom_nodes' own mtime stays the same (fast install / coarse
+    filesystem clock): the cache key is the pack folders, not the parent's mtime."""
+    import os
+    cn = tmp_path / "custom_nodes"
+    (cn / "other-pack").mkdir(parents=True)
+    st = cn.stat()
+    assert G.find_pack(cn, "ComfyUI-MatAnyone2", "LoadMatAnyone2Model") is None
+    (cn / "my_matanyone").mkdir()
+    (cn / "my_matanyone" / "nodes.py").write_text("class LoadMatAnyone2Model:\n    pass\n", encoding="utf-8")
+    os.utime(cn, ns=(st.st_atime_ns, st.st_mtime_ns))         # parent mtime as before the clone
+    assert G.find_pack(cn, "ComfyUI-MatAnyone2", "LoadMatAnyone2Model") == cn / "my_matanyone"
+
+
 def test_gate_off_and_no_models_dir(env, monkeypatch):
     _tmp, cfg = env
     g = G.model_gate({"comfy_dir": cfg["comfy_dir"]})

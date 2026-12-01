@@ -73,6 +73,9 @@ def test_points_are_the_key(tmp_path, monkeypatch):
     r = api.post(f"/api/object/puppet/points/{f}", json={"positive": [[2.0, 2.0]]})
     assert r.status_code == 200 and r.json()["empty"] and r.json()["deleted"]
     assert all(x["frame"] != f for x in api.get("/api/object/puppet/keys").json()["keys"])
+    # only negative points, no prompt: a clear 400, not SAM3_Detect's ValueError -> 500 (MatteDesk-dev issue 13 log)
+    r = api.post(f"/api/object/puppet/points/{f}", json={"positive": [], "negative": [[px, py]]})
+    assert r.status_code == 400 and "pozytywny" in r.json()["detail"]
 
     # points again, then none -> key deleted; undo brings it back (history.json)
     assert api.post(f"/api/object/puppet/points/{f}", json={"positive": [[px, py]]}).json()["key"]["kind"] == "points"

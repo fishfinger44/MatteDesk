@@ -1306,6 +1306,8 @@ canvas.edge-hot { cursor: pointer !important; }
 .key-mark.points::after { content: ''; position: absolute; left: 1.5px; top: 2px; width: 4px; height: 4px; border-radius: 50%; background: #fff; }
 .key-mark.cur { box-shadow: 0 0 6px #fff; background: #f2bb66; }
 .key-mark:hover { transform: scaleX(1.4); }
+/* the key in the key clipboard (Ctrl+C / RMB „Kopiuj”, 2026-11-24): what Ctrl+V pastes */
+.key-mark.clip-src, .zone-key.clip-src, .band-key.clip-src { outline: 1.5px dashed #fff; outline-offset: 2px; }
 .timeline-track .qa-cell { position: absolute; bottom: 0; height: 5px; pointer-events: none; }
 .counter-key { font-size: 11px; color: #f8ddb0; margin-left: 6px; }
 .ctrl-btn[id$="Key"] { width: auto; padding: 0 6px; font-size: 11px; }
@@ -1362,6 +1364,22 @@ canvas.edge-hot { cursor: pointer !important; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Project dialog: MatteDesk data found without a shot manifest (moved folder) – static/project_scan.js */
+.project-scan { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--accent-warning); border-radius: 6px;
+  background-color: var(--bg-darkest); font-size: 12px; }
+.project-scan h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--accent-warning); }
+.project-scan .ps-meta { color: var(--text-dim); margin-bottom: 6px; }
+.project-scan table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.project-scan td { padding: 2px 6px 2px 0; vertical-align: top; }
+.project-scan td.ps-name { font-family: monospace; white-space: nowrap; }
+.project-scan .ps-chip { display: inline-block; padding: 0 5px; margin: 0 3px 2px 0; border-radius: 3px;
+  background-color: var(--bg-dark, #222); color: var(--text-main, #ddd); font-size: 11px; }
+.project-scan .ps-dim { color: var(--text-dim); }
+.project-scan .ps-cands { display: flex; flex-direction: column; gap: 3px; margin: 4px 0; }
+.project-scan .ps-cands button { text-align: left; font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-scan .ps-row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.project-scan .ps-row input { flex: 1; }
 
 /* Overlay look (colour / opacity / outline) next to the view tabs */
 .overlay-style { display: flex; align-items: center; gap: 6px; margin-left: 8px; padding: 3px 8px; background-color: var(--bg-darkest);
@@ -1526,6 +1544,7 @@ canvas.edge-hot { cursor: pointer !important; }
 .other-layers .ol-drag { color: var(--text-dim); cursor: grab; font-size: 10px; letter-spacing: -2px; }
 .other-layers .ol-sub { color: var(--text-muted); }
 .other-layers .ol-status { grid-column: span 3; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.other-layers .ol-status .ol-gmask { max-width: 150px; font-size: 11px; padding: 0 2px; margin-left: 4px; background: var(--bg-secondary, #1f2026); color: var(--text-primary, #e5e7eb); border: 1px solid var(--border, #3a3b42); border-radius: 3px; }   /* the group's mask (2026-11-30) */
 .other-layers .ol-eye-off { border-color: transparent !important; display: flex; align-items: center; justify-content: center; color: #f5cc8a; cursor: default; }
 .other-layers .ol-del { background: none; border: none; padding: 0; cursor: pointer; font-size: 11px; opacity: 0; }
 .other-layers .ol-row:hover .ol-del { opacity: .7; }
@@ -1727,6 +1746,8 @@ canvas.edge-hot { cursor: pointer !important; }
 .timeline-life .life-handle.life-right { margin-left: -6px; border-left: none; border-radius: 0 2px 2px 0; }
 .timeline-life .life-handle.whole { border-color: rgba(52,211,153,.35); }
 .timeline-life .life-handle:hover { background: rgba(52,211,153,.3); }
+.timeline-life .life-handle.readonly { cursor: default; border-style: dashed; }   /* a group's range (union of its members', 2026-11-30): shown, not dragged */
+.timeline-life .life-handle.readonly:hover { background: none; }
 .key-mark.life-hidden { opacity: .35; background: var(--text-dim); }
 .life-row .life-on { color: #34d399; }
 .life-row .life-hint { margin-top: 4px; padding: 4px 6px; border-left: 3px solid var(--accent-warning); background: rgba(240,112,58,.08); font-size: 12px; }

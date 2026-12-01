@@ -122,6 +122,29 @@ def core_fix_sig(store: Any, name: str) -> str:
     return _sha({"core": cj, "zones": zone_dicts(od, ("brush",)), "stab": obj.get("core_stabilize", True)})
 
 
+def crops_outside_life(store: Any, name: str) -> Optional[str]:
+    """Why the object's crops are stale against its life range (user decision 2026-11-30): crops reaching outside the
+    life span (computed before the range was set – SD160_170 pajak_noga: 34 sliding 6880-px windows chasing the spikes)
+    lock the stages after the core until „▶▶ Przelicz nieaktualne” recomputes them. Cheap (crops.json only): the stage
+    bar asks often; a key outside the crops already makes the core stale through the keys signature."""
+    from engine.crop import load_crops
+    from engine.workarea import object_life
+    life = object_life(store.get(name))
+    p = store.dir(name) / "crops.json"
+    if not life or not p.exists():
+        return None
+    try:
+        segs = load_crops(p)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not segs:
+        return None
+    lo, hi = min(a for a, _ in life), max(b for _, b in life)
+    if min(s.first for s in segs) < lo or max(s.last for s in segs) > hi:
+        return f"kadry poza zakresem życia F{lo}–{hi}"
+    return None
+
+
 def group_members(store: Any, name: str) -> Optional[List[str]]:
     """Members of the group entity `name` that make its composition (switched on, engine/groups.is_on) in depth
     order, None for an object."""
@@ -428,10 +451,11 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
     final stage is "done" only when its result covers the work area (else "stale" with the missing frames); a result
     covering the work area but not the whole shot stays "done" with `scope: "range"` and `missing_shot` – it never
     passes for the whole shot (export "całość" -> 409)."""
-    from engine.workarea import core_coverage, fmt_intervals, need_missing, object_life, run_coverage, union
+    from engine.groups import life_of
+    from engine.workarea import core_coverage, fmt_intervals, need_missing, run_coverage, union
     od = store.dir(name)
     obj = store.get(name)
-    life = object_life(obj)
+    life = life_of(store, name)      # a group: the union of its members' ranges (user decision 2026-11-30)
     tool = obj.get("tool", {})
     keys = store.keys(name)
     key_t = max((_mtime(od / "keys" / f"k_{f:04d}.json") or 0.0 for f in keys), default=0.0)
@@ -468,6 +492,8 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
     dn_changed = denoise_changed(store, name, mplate) and not imported
     plate_ch = None if imported else _beauty_change_after(od, Path(work_dir))   # Z26: beauty repaired after this core
     core_ok = core_ok and not plate_ch
+    crops_bad = None if (imported or obj.get("kind") == "group") else crops_outside_life(store, name)
+    core_ok = core_ok and not crops_bad
     need = tuple(work_range) if work_range else (tuple(frame_range) if frame_range else None)
     core_cov = core_coverage(od) if core_t else None
     core_miss = need_missing(need, core_cov, life) if (need and core_cov is not None) else []
@@ -480,6 +506,7 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
                        f"{'wł.' if not mplate else 'wył.'}) – przelicz rdzeń" if dn_changed else
                        f"zakres życia obiektu zmieniony po ostatnim liczeniu ({fmt_intervals(life_diff)}) – „Przelicz zmienione "
                        "przedziały”" if life_diff else
+                       f"{crops_bad} – „▶▶ Przelicz nieaktualne” przelicza kadry i rdzeń" if crops_bad else
                        "klucze lub kadry zmienione po ostatnim liczeniu – „Przelicz zmienione przedziały”" if not core_ok else
                        f"rdzeń nie obejmuje zakresu pracy – brak {fmt_intervals(core_miss)}: „▶▶ Przelicz nieaktualne”")
         if imported:
@@ -582,8 +609,12 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
         for k in ("detect", "crops"):
             st[k] = "done" if ms else "todo"
             why[k] = "" if ms else "dodaj obiekty do grupy (paleta Obiekty)"
-        st["core"] = "done" if group_ready else "todo"
+        # a member with stale crops (outside its life range, 2026-11-30) would make every group stage run in them
+        bad_crops = [(m, r) for m in ms for r in [crops_outside_life(store, m)] if r]
+        st["core"] = "done" if group_ready and not bad_crops else ("stale" if group_ready else "todo")
         why["core"] = ("dodaj obiekty do grupy (paleta Obiekty)" if not ms else
+                       "; ".join(f"„{m}”: {r} – „▶▶ Przelicz nieaktualne” na członku" for m, r in bad_crops)
+                       if group_ready and bad_crops else
                        "; ".join(f"„{r['member']}” – {r['why']}" for r in missing) if missing else
                        ("złożenie członków; nieaktualne źródła (↻): " + ", ".join(r["member"] for r in stale_m)) if stale_m
                        else "złożenie członków (Do grupy z:) ze szwami")

@@ -253,7 +253,9 @@ GIT_NODE_PACKS = {
     "gguf_node": ("https://github.com/city96/ComfyUI-GGUF", "ComfyUI-GGUF"),
 }
 # Other folder names of the same pack (ComfyUI Manager clones under the registry id) – never clone a second copy
-GIT_NODE_ALIASES = {"vhs_nodes": ("comfyui-videohelpersuite",), "gguf_node": ("comfyui-gguf",)}
+GIT_NODE_ALIASES = {"vhs_nodes": ("comfyui-videohelpersuite",), "gguf_node": ("comfyui-gguf",),
+                    # ComfyUI-Manager's folder of spiritform/comfy-matanyone2 (MatteDesk-dev issue 13): no second clone
+                    "matanyone2_node": ("comfy-matanyone2", "comfyui-matanyone2", "comfyui_matanyone2")}
 
 # Multi-file weights: key -> (Hugging Face repo, [files], folder in models_dir)
 HF_FOLDERS: Dict[str, Tuple[str, List[str], str]] = {}   # (MiniMax-Remover weights until 2026-11-09)
@@ -903,7 +905,9 @@ def install_git_node(cfg: Dict[str, Any], key: str, run: Callable[..., Any] = su
     if not git:
         raise RuntimeError("Brak Gita – kliknij „Zainstaluj” przy pozycji „Git” w Doktorze (albo winget install Git.Git), potem spróbuj ponownie.")
     url, name = GIT_NODE_PACKS[key]
-    dst = next((cn / n for n in GIT_NODE_ALIASES.get(key, ()) if (cn / n).is_dir()), cn / name)
+    # an existing folder under its real spelling (Windows matches names case-insensitively): own name, then aliases
+    real = {p.name.lower(): p for p in cn.iterdir() if p.is_dir()}
+    dst = next((real[n.lower()] for n in (name, *GIT_NODE_ALIASES.get(key, ())) if n.lower() in real), cn / name)
     name = dst.name
     log: List[str] = []
     if dst.exists():

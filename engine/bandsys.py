@@ -41,7 +41,7 @@ solid side + the ramp of the inset feather) and where the outer feather ends –
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import cv2
 import numpy as np
@@ -333,6 +333,61 @@ def compose(core: np.ndarray, model: np.ndarray, d: np.ndarray, out_w: Width, in
     m = np.clip(np.asarray(model, np.float32), 0, 1)
     return compose_area(np.asarray(d) > 0, m, band_area(d, out_w, in_w), inner_px, outer_px, outside=c, partner=c,
                         whole=is_whole(in_w))
+
+
+# ----------------------------------------------------------------------------- the box the band can reach (2026-11-30)
+# A crop holds the object with a margin – a group crop (SD160_170 pajak_grupa, 6880 px) had its mask on 0.4–20 % of the
+# square, and the band of stages 4 / 7 was measured on all 47 Mpx of it (2.3 s a frame alone, ~14 s in the busy pool).
+# Outside the base and beyond the band the result IS the base (0 there), so the band is composed in the box of the base
+# grown by everything the band can reach; every distance inside the box is the same as on the whole crop (the box keeps a
+# ring of background around the base, and a distance to a pixel beyond the ring is never shorter than to the ring – the
+# norms of the distance transforms grow with |dx| and |dy|), the band points shifted into the box.
+# Bit-identical to the whole crop (tests/test_band_box.py).
+BOX_SLACK_PX = 16
+
+
+def band_box(base: np.ndarray, out_px: float, in_px: float, inner_px: Any, outer_px: float, pts=None,
+             in_unit: float = 0.0) -> Optional[Tuple[slice, slice]]:
+    """(rows, cols) of the box of `base` > 0 grown by the reach of its band (widths, band points, both feathers, the
+    „cały rdzeń” depth window), clipped to the array; None = no gain (empty base, or the box covers most of it)."""
+    b = np.asarray(base)
+    nz = b > 0
+    rows = np.flatnonzero(nz.any(axis=1))
+    if not len(rows):
+        return None
+    cols = np.flatnonzero(nz.any(axis=0))
+    ws = [float(out_px)] + ([float(in_px)] if np.isfinite(float(in_px)) else [])
+    fi = max(0.0, float(np.max(inner_px)))
+    for p in pts or []:
+        ws += [abs(float(p[2])), abs(float(p[3]))]
+        if float(in_unit) > 0:   # whole_feather scales the inset feather by the points' inner whiskers
+            fi = max(fi, max(0.0, float(np.max(inner_px))) * abs(float(p[3])) / float(in_unit))
+    m = int(np.ceil(max(ws))) + int(np.ceil(2.0 * fi + max(0.0, float(outer_px)))) + deficit_reach(fi) + BOX_SLACK_PX
+    h, w = b.shape[:2]
+    y0, y1 = max(0, int(rows[0]) - m), min(h, int(rows[-1]) + 1 + m)
+    x0, x1 = max(0, int(cols[0]) - m), min(w, int(cols[-1]) + 1 + m)
+    if (y1 - y0) * (x1 - x0) >= 0.8 * h * w:
+        return None
+    return slice(y0, y1), slice(x0, x1)
+
+
+def shift_points(pts, x0: int, y0: int):
+    """Band points (x, y, out, in[, angle]) moved into a box whose corner is (x0, y0)."""
+    if not pts:
+        return pts
+    return [(float(p[0]) - x0, float(p[1]) - y0) + tuple(p[2:]) for p in pts]
+
+
+def in_band_box(base: np.ndarray, fn: Callable[[Tuple[slice, slice], Any], np.ndarray], out_px: float, in_px: float,
+                inner_px: Any, outer_px: float, pts=None, in_unit: float = 0.0) -> np.ndarray:
+    """fn(box, points in the box) -> the band composition of the box; the whole result = 0 outside it. Only for a
+    composition that is the base (0 there) beyond the band – compose / videomama.compose / ltx_alpha.finish."""
+    box = band_box(base, out_px, in_px, inner_px, outer_px, pts, in_unit)
+    if box is None:
+        return fn((slice(None), slice(None)), pts)
+    out = np.zeros(np.asarray(base).shape[:2], np.float32)
+    out[box] = fn(box, shift_points(pts, box[1].start, box[0].start))
+    return out
 
 
 def feather_lines(d: np.ndarray, out_w: Width, in_w: Width, inner_px: float, outer_px: float):

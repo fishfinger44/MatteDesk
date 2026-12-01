@@ -999,10 +999,18 @@
           : '<span></span>';
         if (isGroup(o)) {   // the group entry: its stages open on click; seam under its last member; 🗑 = ungroup
           const gi = o.group_info || {}, n = (gi.members || []).length;
-          const whole = (gi.whole_results || []).length ? ` · całość: ${gi.whole_results.join(', ')}` : '';
+          // the group's mask (user request 2026-11-30): its members' composition + seams, or a result computed on the
+          // whole group – offered only when one exists; it is what exports take for the group
+          const wr = gi.whole_results || [], sr = gi.stage_runs || {};
+          const GM = { matanyone: 'MatAnyone2', videomama: 'VideoMaMa', vitmatte: edgeResultLabel(), ltx: 'LTX-2.5', final_touch: 'Final Touch' };
+          const whole = wr.length ? `<select class="ol-gmask" title="Maska grupy „${esc(o.name)}”: suma członków ze szwami albo wersja policzona na całej grupie – tę bierze eksport">`
+            + `<option value=""${gi.mask ? '' : ' selected'}>maska: wg eksportu</option>`
+            + `<option value="core"${gi.mask === 'core' ? ' selected' : ''}>suma członków + szwy</option>`
+            + wr.map((k) => `<option value="${esc(k)}"${gi.mask === k ? ' selected' : ''}>całość: ${esc(GM[k] || k)}${sr[k] ? ` · ${esc(sr[k])}` : ''}</option>`).join('')
+            + '</select>' : '';
           const fold = grpFolded(o.name);
           return `<div class="ol-row grp grp-head ${cur ? 'cur' : ''} ${cuOn}" data-o="${esc(o.name)}" data-group="1" title="Grupa „${esc(o.name)}”: klik = jej etapy (przeliczenie całości, pas, Final Touch) · przeciągnij obiekt na ten wiersz = dodaj do grupy">
-            <button type="button" class="ol-gfold" title="${fold ? 'Rozwiń grupę (pokaż członków)' : 'Zwiń grupę (ukryj członków)'}">${fold ? '▸' : '▾'}</button>${exp}<input type="color" class="ol-color" value="${otherStyle(o).c}" title="Kolor nakładki grupy „${esc(o.name)}” (gdy grupa jest wybrana)"><span class="ol-name">${cleanMark(o)}🔗 ${esc(o.name)}</span><span class="ol-status">członkowie: ${n}${esc(whole)}</span>
+            <button type="button" class="ol-gfold" title="${fold ? 'Rozwiń grupę (pokaż członków)' : 'Zwiń grupę (ukryj członków)'}">${fold ? '▸' : '▾'}</button>${exp}<input type="color" class="ol-color" value="${otherStyle(o).c}" title="Kolor nakładki grupy „${esc(o.name)}” (gdy grupa jest wybrana)"><span class="ol-name">${cleanMark(o)}🔗 ${esc(o.name)}</span><span class="ol-status">członkowie: ${n}${whole ? ' ' : ''}${whole}</span>
             <button type="button" class="ol-del" title="Rozgrupuj „${esc(o.name)}” (członkowie zostają z wynikami; folder grupy z wynikiem całości – usunięty z dysku na stałe, z ostrzeżeniem)">🗑</button></div>` + (n && !fold ? '' : seamRow(o.name));
         }
         const g = o.group || null;
@@ -1051,6 +1059,17 @@
         await refreshList(S.obj);   // the group's payload (members on) is in its overlay key: the composition reloads
         status(`„${n}” ${cb.checked ? 'z powrotem w' : 'wyłączony z'} grupy „${o.group}” – alpha grupy bez / z nim; przeliczenie całości (jeśli jest) ↻`, 'ok');
         if (V()) { preloadOverlays(V().currentFrame, 0); V().render(); }
+      }));
+    });
+    box.querySelectorAll('.ol-gmask').forEach((sel) => {   // the group's mask (2026-11-30)
+      sel.addEventListener('mousedown', (e) => e.stopPropagation());
+      sel.addEventListener('click', (e) => e.stopPropagation());
+      sel.addEventListener('change', () => run('olGmask', async () => {
+        const g = sel.closest('.ol-row').dataset.o;
+        await api('PUT', `/api/group/${encodeURIComponent(g)}`, { mask: sel.value });
+        await refreshList(S.obj);
+        if (S.obj === g) renderExportSource();
+        status(`Grupa „${g}”: ${sel.value ? `maska = ${sel.options[sel.selectedIndex].text}` : 'maska wg źródła eksportu'} – tę bierze eksport`, 'ok');
       }));
     });
     box.querySelectorAll('.ol-src').forEach((sel) => {
@@ -2072,6 +2091,80 @@
     if (m === window.MD_FT && m) return m.deleteKeysAt(f);
     return deleteKeyAt(f);
   }
+  // ---- copy / paste of keys (user decision 2026-11-24): Ctrl+C = the key of the current stage in this frame, Ctrl+V =
+  // paste it in the current frame (Shift+Ctrl+V = add to the key there, where a key can be merged); RMB on any key mark =
+  // menu Kopiuj / Wklej / Usuń (RMB used to delete at once). A clip = {kind, obj, owner, from, label, merge, data} from the
+  // stage module's copyKeyAt; the module's pasteKeyAt writes it with its own endpoints and its own Ctrl+Z.
+  const sam3KeyMod = {
+    copyKeyAt(f) {
+      const pts = (S.points[f] || []).map((p) => p.slice());
+      if (!pts.length) {
+        const k = S.keys.find((x) => x.frame === f);
+        if (k) status(`F${f}: klucz SAM 3.1 bez punktów (${k.kind || 'maska'}) – kopiowane są tylko klucze z punktów`, 'warn');
+        return null;
+      }
+      return { kind: 'sam3', owner: 'sam3', label: `punkty SAM 3.1 (${pts.length})`, merge: true, data: pts };
+    },
+    hasKeyAt: (f) => (S.points[f] || []).length > 0 || S.keys.some((k) => k.frame === f),
+    async pasteKeyAt(f, clip, merge) {
+      S.points[f] = (merge ? (S.points[f] || []) : []).concat(clip.data.map((p) => p.slice()));
+      markPoints(f); computePoints(f);   // SAM 3.1 makes the key (the server's undo: Ctrl+Z)
+      return true;
+    },
+  };
+  const keyMod = () => (S.stage === ST.SAM3 ? sam3KeyMod : stageKeyMod());
+  const KIND_NAME = { sam3: 'SAM 3.1', brush: 'poprawki (etap 2)', zone: 'strefy', band: 'pasa', ft: 'Final Touch' };
+  function copyStageKey(f, pref) {
+    const m = keyMod();
+    if (!S.obj || S.auxMode || cleanMode() || !m || !m.copyKeyAt) { status('W tym etapie nie ma kluczy do kopiowania', 'warn'); return false; }
+    const c = m.copyKeyAt(f, pref);
+    if (!c) { if (!m.hasKeyAt || !m.hasKeyAt(f)) status(`F${f}: brak klucza do skopiowania`, 'warn'); return false; }
+    S.keyClip = { ...c, obj: S.obj, from: f };
+    toast(`Skopiowano klucz F${f}: ${c.label} – Ctrl+V wkleja w bieżącej klatce`, 2500);
+    status(`Klucz F${f} w schowku (${c.label})`, 'ok');
+    renderKeysLane();
+    return true;
+  }
+  // why the clip cannot go to frame f in this stage ('' = it can)
+  function pasteBlock(f) {
+    const c = S.keyClip; const m = keyMod();
+    if (!c) return 'schowek kluczy pusty – najpierw Ctrl+C na kluczu';
+    if (!m || !m.pasteKeyAt || cleanMode() || S.auxMode) return 'w tym etapie nie ma kluczy';
+    if (c.obj !== S.obj) return `klucz skopiowany z obiektu „${c.obj}”`;
+    const kinds = m === sam3KeyMod ? ['sam3'] : (m.keyKinds ? m.keyKinds() : []);
+    if (!kinds.includes(c.kind)) return `w schowku klucz ${KIND_NAME[c.kind] || c.kind}, nie tego etapu`;
+    if (m.ownerOf && c.owner !== m.ownerOf(c.kind)) return `w schowku klucz innej warstwy / strefy / pasa (${c.label})`;
+    if (c.from === f) return `to ta sama klatka (F${f})`;
+    return '';
+  }
+  async function pasteStageKey(f, merge) {
+    const why = pasteBlock(f);
+    if (why) { status(`Nie wklejono: ${why}`, 'warn'); toast(`Nie wklejono: ${why}`, 3500); return false; }
+    const c = S.keyClip; const m = keyMod();
+    merge = !!(merge && c.merge);
+    if (!merge && m.hasKeyAt && m.hasKeyAt(f)
+        && !(await V().uiConfirm(`F${f} ma już klucz ${KIND_NAME[c.kind] || ''}.\nZastąpić go kluczem z F${c.from} (${c.label})?${c.merge ? '\nShift+Ctrl+V = dołącz zamiast zastąpić.' : ''}\nCtrl+Z cofa.`, { ok: 'Zastąp' }))) return false;
+    const ok = await m.pasteKeyAt(f, c, merge);
+    if (ok) {
+      toast(`Wklejono klucz F${c.from} → F${f} (${c.label})${merge ? ' – dołączony' : ''}`, 2500);
+      renderKeysLane(); loadStages().catch(() => {}); V().render();
+    }
+    return ok;
+  }
+  // RMB on a key mark (every key lane): Kopiuj / Wklej tutaj / Dołącz / Usuń; `del` = the lane's own delete of frame f
+  function keyMenu(anchor, f, del, pref) {   // pref: which key kind this lane holds (stage 5: 'zone' / 'band')
+    const m = keyMod(); const why = pasteBlock(f); const c = S.keyClip;
+    const items = [
+      { label: `⧉ Kopiuj klucz F${f}   Ctrl+C`, disabled: !m || !m.copyKeyAt, run: () => copyStageKey(f, pref) },
+      { label: c ? `📋 Wklej tutaj klucz F${c.from}   Ctrl+V` : '📋 Wklej   Ctrl+V', title: why || `Zastępuje klucz F${f} kluczem z F${c && c.from}`, disabled: !!why, run: () => run('btnDelKey', () => pasteStageKey(f, false)) },
+    ];
+    if (c && c.merge) items.push({ label: `＋ Dołącz klucz F${c.from}   Shift+Ctrl+V`, title: why || `Dodaje ${c.label} do klucza F${f}`, disabled: !!why, run: () => run('btnDelKey', () => pasteStageKey(f, true)) });
+    items.push({ label: `🗑 Usuń klucz F${f}   Del`, run: () => (del ? del() : run('btnDelKey', () => deleteStageKey(f))) });
+    window.UI.menu(anchor, items);   // placed at the mark first: the frame jump redraws the lanes (the mark is replaced)
+    if (V().currentFrame !== f) V().goToFrame(f);
+  }
+  // the clip's source frame on the lanes (dashed outline) – so it is clear what Ctrl+V pastes
+  const clipFrame = () => (S.keyClip && S.keyClip.obj === S.obj ? S.keyClip.from : null);
   // 🔑✕ follows the keys of the current stage right after any change (user report 2026-10-22: a new brush / zone /
   // Final Touch key could not be deleted until the playhead moved – the lane was redrawn only on a frame change)
   function updateDelKeyBtn() {
@@ -2093,9 +2186,11 @@
       const hid = window.MD_LIFE && !window.MD_LIFE.visible(k.frame);   // outside the object's life: not used
       m.className = `key-mark ${k.author} ${k.kind || ''} ${k.frame === v.currentFrame ? 'cur' : ''}${hid ? ' life-hidden' : ''}`;
       m.style.left = `${100 * (k.frame - v.firstFrame) / range}%`;
-      m.title = `${hid ? 'POZA ZAKRESEM ŻYCIA (nieużywany) · ' : ''}Klucz F${k.frame} · ${k.author === 'user' ? 'użytkownik' : 'automatyczny'} · ${{ points: 'punkty', brush: 'pędzel', polygon: 'wielokąt', mask: 'maska', correction: 'korekta' }[k.kind] || k.kind || ''} · klik = skok · dwuklik = usuń klucz`;
+      m.title = `${hid ? 'POZA ZAKRESEM ŻYCIA (nieużywany) · ' : ''}Klucz F${k.frame} · ${k.author === 'user' ? 'użytkownik' : 'automatyczny'} · ${{ points: 'punkty', brush: 'pędzel', polygon: 'wielokąt', mask: 'maska', correction: 'korekta' }[k.kind] || k.kind || ''} · klik = skok · dwuklik = usuń klucz · PPM = kopiuj / wklej / usuń`;
       m.addEventListener('click', (e) => { e.stopPropagation(); v.goToFrame(k.frame); });
       m.addEventListener('dblclick', (e) => { e.stopPropagation(); e.preventDefault(); v.goToFrame(k.frame); run('btnDelKey', () => deleteKeyAt(k.frame)); });   // Z6
+      if (S.stage === ST.SAM3) m.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); keyMenu(m, k.frame, () => run('btnDelKey', () => deleteKeyAt(k.frame))); });
+      if (k.frame === clipFrame() && S.keyClip.kind === 'sam3') m.classList.add('clip-src');
       lane.appendChild(m);
     }
     updateDelKeyBtn();
@@ -3711,13 +3806,30 @@
     };
     // the shared mask chooser (same names / order as every stage); export needs CURRENT stage results (avail)
     const none = ` ${T('– brak wyniku')}`;
-    const extra = `<option value="version"${avail.version ? '' : ' disabled'}>${esc(T(`Wersja z listy (etap ${ST.EXPERIMENTS})`))}${avail.version ? '' : esc(none)}</option>`
-      + `<option value="active"${avail.active ? '' : ' disabled'}>${esc(T('Aktywna wersja'))}${avail.active ? '' : esc(none)}</option>`
-      + `<option value="final_touch"${avail.final_touch ? '' : ' disabled'}>${esc(T(`Final Touch (etap ${ST.FINAL_TOUCH})`))}${avail.final_touch ? '' : esc(none)}</option>`;
-    fillMaskSelect(sel, ['core', 'matanyone', 'videomama', 'vitmatte', 'ltx'], { avail: (k) => avail[k], extra });
+    const grp = isGroup(objByName(S.obj)) ? S.obj : null;
+    if (grp) {
+      // user request 2026-11-30: with a group selected only ITS masks, each named after the group – the whole-group
+      // results of stages 3–7 („całość grupy”) and the composition of its members; nothing without a result
+      const cur = sel.value;
+      const opt = (v, label) => `<option value="${esc(v)}">🔗 ${esc(grp)} – ${esc(T(label))}</option>`;
+      const html = maskSources().filter((m) => avail[m.k]).map((m) => (m.k === 'core' ? opt('core', 'złożenie członków (Do grupy z:)')
+        : opt(m.k, `${m.label}${m.run ? ` · ${m.run}` : ''} – całość grupy`))).join('')
+        + (avail.version ? opt('version', `wersja z listy (etap ${ST.EXPERIMENTS})`) : '')
+        + (avail.active ? opt('active', 'aktywna wersja') : '')
+        + (avail.final_touch ? opt('final_touch', `Final Touch (etap ${ST.FINAL_TOUCH})`) : '');
+      if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+      if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
+    } else {
+      const extra = `<option value="version"${avail.version ? '' : ' disabled'}>${esc(T(`Wersja z listy (etap ${ST.EXPERIMENTS})`))}${avail.version ? '' : esc(none)}</option>`
+        + `<option value="active"${avail.active ? '' : ' disabled'}>${esc(T('Aktywna wersja'))}${avail.active ? '' : esc(none)}</option>`
+        + `<option value="final_touch"${avail.final_touch ? '' : ' disabled'}>${esc(T(`Final Touch (etap ${ST.FINAL_TOUCH})`))}${avail.final_touch ? '' : esc(none)}</option>`;
+      fillMaskSelect(sel, ['core', 'matanyone', 'videomama', 'vitmatte', 'ltx'], { avail: (k) => avail[k], extra });
+    }
     // DECYZJA (PLAN_FINAL_TOUCH.md): an object with hand corrections exports base + corrections by default
     const hasFt = !!(S.info.final_touch && (S.info.final_touch.frames || []).length);
-    if (!S.exportSourceUser || !avail[sel.value]) sel.value = (hasFt && avail.final_touch ? 'final_touch' : null)
+    const gMask = grp ? ((objByName(grp) || {}).group_info || {}).mask : null;   // the group's picked mask (2026-11-30)
+    if (!S.exportSourceUser && gMask && avail[gMask]) sel.value = gMask;
+    else if (!S.exportSourceUser || !avail[sel.value]) sel.value = (hasFt && avail.final_touch ? 'final_touch' : null)
       || ['vitmatte', 'videomama', 'matanyone', 'active', 'core'].find((k) => avail[k]) || 'core';
     const runSel = $('e6Run');
     $('e6RunL').style.display = sel.value === 'version' ? '' : 'none';
@@ -3733,6 +3845,12 @@
       ltx: runs.ltx ? `Wersja ${runs.ltx} (LTX-2.5)` : '', videomama: runs.videomama ? `Wersja ${runs.videomama} (VideoMaMa)` : '',
       version: 'Przy eksporcie wszystkich obiektów: aktywne wersje', active: runs.active ? `Wersja ${runs.active}` : '',
       final_touch: S.info.final_touch ? `Baza + korekty w ${(S.info.final_touch.frames || []).length} klatkach (bazę wybierasz w etapie ${ST.FINAL_TOUCH})` : '' }[sel.value] || '';
+    if (grp) {   // whose mask it is (user request 2026-11-30): the group's own result vs its members' composition
+      const memb = ((objByName(grp) || {}).members || []).join(', ');
+      $('e6SrcInfo').textContent = sel.value === 'core'
+        ? `Grupa „${grp}” = złożenie członków (${memb}) – każdy ze swojego źródła „Do grupy z:”, sklejone szwem; eksport = jedna warstwa`
+        : `Wynik całej grupy „${grp}” (jedna maska z członków ${memb}) – ${$('e6SrcInfo').textContent}; eksport = jedna warstwa`;
+    }
     renderFtNuke();
   }
   // „Final Touch w Nuke'u” (engine/ft_nuke, 2026-11-16): per object, shown with the source Final Touch
@@ -4485,6 +4603,10 @@
         if (S.stage === ST.SAM3) scheduleBrushKey(pf);
         else if (S.stage === ST.VITMATTE && window.MD_ZONES && window.MD_ZONES.ready && window.MD_ZONES.wantsDraw()) window.MD_ZONES.onDraw(pf);
       } else if (e.code === 'Escape' && S.poly) { S.poly = null; V().render(); }
+      else if ((e.code === 'KeyC' || e.code === 'KeyV') && (e.ctrlKey || e.metaKey) && !e.altKey && !(window.getSelection && String(window.getSelection()))) {
+        e.preventDefault();   // key copy / paste (2026-11-24); selected text keeps the browser's own Ctrl+C
+        if (e.code === 'KeyC') copyStageKey(f); else run('btnDelKey', () => pasteStageKey(f, e.shiftKey));
+      }
       else if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         const su = window.MD_SLIDER_UNDO;   // a slider change newer than the last edit on the image goes first (static/slider_undo.js)
@@ -4574,6 +4696,7 @@
                     // stage 5: the active whole-outline zone's band („zone:<id>”) – static/bandpoints.js edits it (2026-10-24)
                     zoneBand: () => (window.MD_ZONES && window.MD_ZONES.activeBandKey ? window.MD_ZONES.activeBandKey() : null),
                     updateDelKey: () => updateDelKeyBtn(),
+                    keyMenu, clipFrame,   // RMB key menu + the copied key's frame on every key lane (2026-11-24)
                     // the ACTIVE version (★, user decision 2026-10-25) at frame f for the „zone alpha” tint when the frame has
                     // no zone preview; the stage preview of a few frames draws itself (drawStagePreview)
                     stageRunAlpha: (f) => {

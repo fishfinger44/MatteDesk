@@ -43,6 +43,7 @@ os.environ.setdefault("MD_C3D_DEPTH_GPU", "0")   # depth cards force the GPU wor
 os.environ.setdefault("MD_LAMA_FULL", "0")       # LaMa at full resolution (engine/lama_full.py): off – no worker in synthetic tests      # model gate of the stages (engine/stage_models.py): off – synthetic tests have no models
 os.environ.setdefault("MD_MB_DEVICE", "cpu")      # motion blur of the alpha: the same (tests/test_motion_blur.py asks for gpu)
 os.environ.setdefault("MD_DENOISE_DEVICE", "cpu")  # plate denoise of stage 0: the CPU code (tests/test_denoise_gpu.py asks for gpu)
+os.environ.setdefault("MD_COMFY_IO_CLEANUP", "0")  # no background comfy_io sweeps (engine/comfy_scratch.py; tested directly)
 os.environ.setdefault("MD_DOCTOR_PREWARM", "0")  # app start: no background ComfyUI-Python checks of the Doctor in tests
 os.environ.setdefault("MD_SHARED_PROBE", "0")   # spilled-GPU-memory counter in the MatAnyone2 probe (engine/refine.py): off, no PowerShell in tests
 

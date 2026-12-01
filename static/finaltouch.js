@@ -60,7 +60,7 @@
           Widok Alpha pokazuje bazę + korekty + wykończenie – to samo idzie do eksportu (źródło „Final Touch”, domyślne dla obiektu z korektami).
           Skróty: [ ] rozmiar pędzla, Shift + przeciągnij = rozmiar, Ctrl+Z cofa kreskę, Delete / 🔑✕ usuwa korekty klatki.</div>
       </div>
-      <div class="pane-section"><div class="sec-title">Klatki z korektą <span class="muted">(kwadraty na osi czasu; PPM = usuń)</span></div><div id="ftList" class="muted"></div></div>
+      <div class="pane-section"><div class="sec-title">Klatki z korektą <span class="muted">(kwadraty na osi czasu; PPM = kopiuj / wklej / usuń, Ctrl+C / Ctrl+V)</span></div><div id="ftList" class="muted"></div></div>
       <div class="row"><button type="button" class="btn btn-ghost btn-xs" id="ftDelFrame" title="Usuń wszystkie korekty tej klatki [Delete] (Ctrl+Z cofa)">🗑 Usuń korekty (ta klatka)</button></div>`;
   }
   // floating palette on the canvas (left, draggable – as „Punkty SAM3” / „Krawędź” / „VideoMaMa”): the stage's tools
@@ -386,6 +386,22 @@
     H.loadStages().catch(() => {}); renderList(); V().render();
     return true;
   }
+  // key copy / paste (objects.js keyMenu / Ctrl+C / Ctrl+V, 2026-11-24): the strokes of a frame, pasted in the same image
+  // coordinates (no tracking – as a stroke); merge = added to the strokes there
+  function copyKeyAt(f) {
+    const s = strokesAt(f); if (!s.length) return null;
+    return { kind: 'ft', owner: 'ft', label: `korekty Final Touch (${s.length} kresek)`, merge: true, data: JSON.parse(JSON.stringify(s)) };
+  }
+  async function pasteKeyAt(f, clip, merge) {
+    await flush();
+    const prev = strokesAt(f).slice();
+    try {
+      await putFrame(f, (merge ? prev : []).concat(JSON.parse(JSON.stringify(clip.data))));
+      F.undo.push({ f, prev });
+      status(`F${f}: wklejono korekty z F${clip.from} (kreski w tych samych miejscach obrazu – sprawdź, czy obiekt się nie przesunął). Ctrl+Z cofa`, 'ok');
+      return true;
+    } catch (e) { status(`Nie wklejono korekt F${f}: ${e.message}`, 'err'); return false; }
+  }
   async function setBase(source, run) {
     F.info = await api('PUT', `/api/object/${obj()}/final_touch`, { source: source || null, run: run || null });
     F.rev = {}; renderAll(); H.loadStages().catch(() => {}); V().render();
@@ -413,7 +429,7 @@
   function laneEl() {
     let lane = $('timelineFT'); if (lane) return lane;
     const keys = $('timelineKeys'); if (!keys) return null;
-    lane = H.el('<div class="timeline-zones" id="timelineFT" title="Klatki z korektą Final Touch: klik = skok, PPM = usuń korekty klatki"></div>');
+    lane = H.el('<div class="timeline-zones" id="timelineFT" title="Klatki z korektą Final Touch: klik = skok, PPM = kopiuj / wklej / usuń korekty klatki"></div>');
     keys.parentNode.insertBefore(lane, keys);
     return lane;
   }
@@ -429,9 +445,10 @@
       const d = document.createElement('div');
       d.className = `zone-key ft-key ${f === v.currentFrame ? 'cur' : ''}`;
       d.style.left = `${100 * (f - v.firstFrame) / range}%`; d.style.background = '#f0c419'; d.style.transform = 'none';
-      d.title = `Korekta Final Touch F${f} (${strokesAt(f).length} kresek) · klik = skok · PPM = usuń korekty klatki`;
+      d.title = `Korekta Final Touch F${f} (${strokesAt(f).length} kresek) · klik = skok · PPM = kopiuj / wklej / usuń · Ctrl+C / Ctrl+V`;
       d.addEventListener('click', (e) => { e.stopPropagation(); v.goToFrame(f); });
-      d.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); v.goToFrame(f); deleteKeysAt(f); });
+      d.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); H.keyMenu(d, f, () => H.run('btnDelKey', () => deleteKeysAt(f))); });
+      if (H.clipFrame && f === H.clipFrame() && H.S.keyClip.kind === 'ft') d.classList.add('clip-src');
       lane.appendChild(d);
     }
   }
@@ -497,6 +514,7 @@
   }
   window.MD_FT = {
     init, load, reset, draw, onDraw, undo, flush, deleteKeysAt, renderLane, matteRef, liveMatte,
+    copyKeyAt, pasteKeyAt, keyKinds: () => ['ft'],
     gpuLive: (f) => !!F.gpuShown[f],
     hasKeyAt: (f) => strokesAt(f).length > 0,
     onShow() { load(); renderPalette(); },

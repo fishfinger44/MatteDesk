@@ -234,6 +234,9 @@ def _clip(s: Any, n: int = MAX_TEXT) -> str:
     return s if len(s) <= n else s[:n] + " …[obcięte]"
 
 
+ALWAYS_DOCTOR_ITEMS = ("Disk Space",)
+
+
 def _doctor_items(run_doctor: Optional[Callable[[], Dict[str, Any]]]) -> Dict[str, Any]:
     if run_doctor is None:
         return {}
@@ -241,8 +244,9 @@ def _doctor_items(run_doctor: Optional[Callable[[], Dict[str, Any]]]) -> Dict[st
         rep = run_doctor() or {}
     except Exception as e:   # the report must work exactly when something is broken
         return {"error": f"{type(e).__name__}: {e}"}
+    # + always the disks (drive letters and roles only: where the models / ComfyUI / project are, issue 13)
     items = [{k: it.get(k) for k in ("name", "status", "message")} for it in rep.get("items", [])
-             if it.get("status") not in ("ok", "info")]
+             if it.get("status") not in ("ok", "info") or it.get("name") in ALWAYS_DOCTOR_ITEMS]
     return {"summary": rep.get("summary"), "comfy_flavor": rep.get("comfy_flavor"), "items": items}
 
 

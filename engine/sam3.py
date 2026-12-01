@@ -31,8 +31,8 @@ def default_checkpoint() -> str:
 
 
 def _write_exr(path: Path, img: np.ndarray) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(path), np.ascontiguousarray(img, dtype=np.float32))
+    from engine.comfy_io import write_input_exr   # uncompressed (2026-11-30): the same values, 10x faster
+    write_input_exr(path, img)
 
 
 def detect_graph(image_pattern: str, frame: int, prompt: Optional[str], positive: Optional[List[Dict[str, int]]],
@@ -209,23 +209,20 @@ class Sam3Runner:
                          individual, f"matte_desk/{job.name}/m", self.ckpt, threshold)
         return self._run(g)
 
-    def track(self, frames: Sequence[np.ndarray], init_mask: np.ndarray, soft: bool = False):
-        """frames: list of HxWx3 display images (constant crop!), init_mask for frames[0]. Returns len(frames) masks;
-        with `soft=True` (node SAM3_VideoTrackSoft available) a tuple (masks, soft probabilities 0..1) – the masks
-        are bit-identical to the plain run (same track_data, same SAM3_TrackToMask)."""
+    def prepare_frames(self, frames: Sequence[np.ndarray]) -> Optional[Dict[str, Any]]:
+        """The frames of a track written for ComfyUI (EXR, downscaled to SAM_RES) – CPU only, so the next crop's frames
+        can be written while ComfyUI tracks the current one (2026-11-30, CorePropagator._track_run); `track(...,
+        prepared=)` takes it. None for 8-bit sources (track writes those itself).
+        SAM 3.1 resizes every frame to SAM_RES² itself (bicubic, comfy/ldm/sam3/tracker.py), so a larger crop only costs
+        time: 96 frames of a 2688 px crop were 4 GB of float EXR and ~8 GB in Comfy, which froze it (SH010 2026-10-21).
+        Frames are downscaled here with the SAME filter (bicubic: A/B on SH010 20 fr IoU 0.9988, 19/20 frames >= 0.998;
+        INTER_AREA gave 0.9947), the key mask with INTER_AREA, the masks come back to the input size (INTER_LINEAR).
+        MatAnyone2 still gets full resolution."""
+        if self.io_mode == "png8":
+            return None
         from engine.comfy_io import fit_sam_res, job_progress
         job = self.scratch / f"track_{uuid.uuid4().hex[:8]}"
         n = len(frames)
-        soft = bool(soft) and self.soft_available()
-        if self.io_mode == "png8":
-            from engine.comfy_io import require_vhs
-            require_vhs(self.client)
-            return self._track_png8(job, frames, init_mask, soft)
-        # SAM 3.1 resizes every frame to SAM_RES² itself (bicubic, comfy/ldm/sam3/tracker.py), so a larger crop only costs
-        # time: 96 frames of a 2688 px crop were 4 GB of float EXR and ~8 GB in Comfy, which froze it (SH010 2026-10-21).
-        # Frames are downscaled here with the SAME filter (bicubic: A/B on SH010 20 fr IoU 0.9988, 19/20 frames >= 0.998;
-        # INTER_AREA gave 0.9947), the key mask with INTER_AREA, the masks come back to the input size (INTER_LINEAR).
-        # MatAnyone2 still gets full resolution.
         in_hw, down = (0, 0), False
         for i, f in enumerate(frames):                       # each frame read once (lazy sequences load on access)
             f = np.asarray(f)
@@ -234,6 +231,23 @@ class Sam3Runner:
                 down = self.sam_downscale and max(in_hw) > SAM_RES
             _write_exr(job / f"f_{i:04d}.exr", fit_sam_res(f, SAM_RES, cv2.INTER_CUBIC) if down else f)
             job_progress("SAM 3.1: zapis klatek do Comfy", i + 1, n)
+        return {"job": job, "n": n, "in_hw": in_hw, "down": down}
+
+    def track(self, frames: Sequence[np.ndarray], init_mask: np.ndarray, soft: bool = False,
+              prepared: Optional[Dict[str, Any]] = None):
+        """frames: list of HxWx3 display images (constant crop!), init_mask for frames[0]. Returns len(frames) masks;
+        with `soft=True` (node SAM3_VideoTrackSoft available) a tuple (masks, soft probabilities 0..1) – the masks
+        are bit-identical to the plain run (same track_data, same SAM3_TrackToMask). `prepared` = prepare_frames(frames)
+        done before (then `frames` is not read)."""
+        from engine.comfy_io import fit_sam_res
+        soft = bool(soft) and self.soft_available()
+        if self.io_mode == "png8":
+            from engine.comfy_io import require_vhs
+            require_vhs(self.client)
+            return self._track_png8(self.scratch / f"track_{uuid.uuid4().hex[:8]}", frames, init_mask, soft)
+        p = prepared if prepared is not None else self.prepare_frames(frames)
+        job, n, in_hw, down = p["job"], p["n"], p["in_hw"], p["down"]
+        frames = range(n)
         job.mkdir(parents=True, exist_ok=True)
         k0 = np.clip(np.asarray(init_mask, np.float32), 0, 1)
         k0 = fit_sam_res(k0, SAM_RES) if down else k0

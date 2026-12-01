@@ -394,9 +394,27 @@ def test_letter_shortcuts_ignore_ctrl_2026_11_02():
     """Audit 2026-11-02 #19: single-letter tool shortcuts never fire with Ctrl/Meta (Ctrl+P = print, Ctrl+V = paste)."""
     js = (STATIC / "objects.js").read_text(encoding="utf-8")
     for key in ("KeyG", "KeyK", "KeyL", "KeyP", "KeyV", "KeyN"):
-        hits = [l for l in js.splitlines() if f"e.code === '{key}'" in l and "else if" in l]
+        # a deliberate Ctrl shortcut (key copy / paste Ctrl+C / Ctrl+V, 2026-11-24) requires the modifier – not a letter shortcut
+        hits = [l for l in js.splitlines() if f"e.code === '{key}'" in l and "else if" in l and "&& (e.ctrlKey || e.metaKey)" not in l]
         assert hits, key
         assert all("plain" in l or "!e.ctrlKey" in l for l in hits), (key, hits)
+
+
+def test_key_copy_paste_2026_11_24():
+    """Key copy / paste (user decision 2026-11-24): Ctrl+C / Ctrl+V (Shift = merge) and RMB menu Kopiuj / Wklej / Usuń on
+    every key lane (SAM 3.1, brush, zones, band, Final Touch); each stage module copies / pastes with its own endpoints."""
+    objs = (STATIC / "objects.js").read_text(encoding="utf-8")
+    assert "function copyStageKey(f, pref)" in objs and "async function pasteStageKey(f, merge)" in objs
+    assert "function keyMenu(anchor, f, del, pref)" in objs and "window.UI.menu(anchor, items)" in objs
+    assert "keyMenu, clipFrame," in objs                                    # hooks for the stage modules
+    assert "copyStageKey(f); else run('btnDelKey', () => pasteStageKey(f, e.shiftKey))" in objs
+    assert "!(window.getSelection && String(window.getSelection()))" in objs   # selected text keeps the browser's Ctrl+C
+    for mod, kind in (("finaltouch.js", "ft"), ("brush.js", "brush"), ("zones.js", "zone"), ("bandpoints.js", "band")):
+        js = (STATIC / mod).read_text(encoding="utf-8")
+        assert "function copyKeyAt(f" in js and "async function pasteKeyAt(f, clip" in js, mod
+        assert f"kind: '{kind}'" in js and "H.keyMenu(" in js, mod
+        assert "PPM = usuń klucz`" not in js, mod                           # RMB is a menu now, not an instant delete
+    assert ".clip-src" in (STATIC / "index.css").read_text(encoding="utf-8")
 
 
 def test_other_objects_layers_wired():

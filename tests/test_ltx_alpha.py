@@ -385,3 +385,51 @@ def test_stage_ltx_api_export_and_edge_modes(proj, tmp_path, monkeypatch):
     r = api.get(f"/api/object/obj/ltx_preview/{start}?what=band")
     assert r.status_code == 404 and "ViTMatte" in r.json()["detail"]
     assert L.ltx_settings({"ltx": {"mask_source": "zzz"}})["mask_source"] == "core"
+
+
+def _old_alphagen_run(gen, tag, guides, out_size):
+    """AlphaGen.run as it was until 2026-11-30 (resize per batch, accumulate at once)."""
+    import shutil
+    n = len(guides)
+    H, W = guides[0].shape[:2]
+    (sw, sh), (side_w, side_h) = L.work_size(W, H, gen.s["max_side"])
+    acc = [np.zeros((out_size[1], out_size[0]), np.float32) for _ in range(n)]
+    wsum = [0.0] * n
+    bl = L.batches(n, gen.s["max_frames"], gen.s["overlap"])
+    for bi, (a, b) in enumerate(bl):
+        nb = b - a + 1
+        length = L.batch_length(nb)
+        job = (gen.io / f"old_{tag}_{bi:02d}").resolve()
+        job.mkdir(parents=True, exist_ok=True)
+        for i in range(length):
+            img = guides[a + min(i, nb - 1)]
+            if (sw, sh) != (W, H):
+                img = cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA)
+            img = cv2.copyMakeBorder(img, 0, side_h - sh, 0, side_w - sw, cv2.BORDER_REFLECT_101)
+            cv2.imwrite(str(job / f"g_{i:04d}.exr"), np.ascontiguousarray(img, np.float32))
+        res = gen._run(L.alphagen_graph(str(job / "g_####.exr").replace("\\", "/"), length, side_w, side_h,
+                                        f"old/{tag}_{bi:02d}", gen.s["seed"], gen.models))
+        files = sorted(res["outputs"]["50"]["images"], key=lambda i: i["filename"])
+        for i in range(nb):
+            m = L.decode_matte(gen.client.download_output(files[i]))[:sh, :sw]
+            m = cv2.resize(m, out_size, interpolation=cv2.INTER_LINEAR)
+            wgt = L.crossfade_weight(i, nb, bi == 0, bi == len(bl) - 1, gen.s["overlap"])
+            acc[a + i] += m * wgt
+            wsum[a + i] += wgt
+        shutil.rmtree(job, ignore_errors=True)
+    return [acc[i] / max(wsum[i], 1e-6) for i in range(n)]
+
+
+def test_alphagen_prepared_steps_bit_identical(tmp_path):
+    """prepare / run_prepared / assemble (2026-11-30, stage 7 pipelined) = the former run, bit for bit."""
+    from mock_comfy import MockComfyClient
+    cl = MockComfyClient(handlers={"SaveImageAdvanced": _alphagen_handler(tmp_path / "out", [])})
+    cl.output_root = tmp_path / "out"
+    s = L.ltx_settings({"ltx": {"max_frames": 17, "overlap": 4, "max_side": 96}})
+    rs = np.random.RandomState(3)
+    guides = [np.clip(rs.normal(0.5, 0.25, (150, 150, 3)), 0, 1).astype(np.float32) for _ in range(30)]
+    gen = L.AlphaGen(cl, tmp_path / "io", s)
+    old = _old_alphagen_run(gen, "t", guides, (150, 150))
+    prep = gen.prepare([lambda g=g: g for g in guides], size=(150, 150))
+    new = [gen.assemble(e, (150, 150)) for e in gen.run_prepared("t", prep)]
+    assert len(old) == len(new) == 30 and all(np.array_equal(a, b) for a, b in zip(old, new))

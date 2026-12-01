@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import contextvars
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -27,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from engine.comfy_io import LazySeq
 from engine.crop import CropSegment, extract_crop, paste_crop
 
 IOU_UNCERTAIN = 0.90
@@ -177,36 +180,72 @@ class CorePropagator:
         out: Dict[int, List[np.ndarray]] = {}
         self._soft_run: Dict[int, List[np.ndarray]] = {}
         f, mask = start, init_full
-        while True:
+
+        def plan(f: int) -> Optional[Tuple[CropSegment, int, List[int]]]:
             seg = self._seg_for(f, d)
             if seg is None:
-                return out
+                return None
             stop = min(end, seg.last) if d > 0 else max(end, seg.first)
-            frames = list(range(f, stop + d, d))
-            imgs = [self.load(x, seg) for x in frames]
-            init_crop = extract_crop(mask.astype(np.float32), seg)
-            soft_res = None
-            if seg.tiles:
-                res = self._track_tiled(imgs, init_crop, seg.tiles)
-            elif self.soft:
-                r = self.runner.track(imgs, init_crop, soft=True)
-                res, soft_res = (r if isinstance(r, tuple) else (r, None))
-            else:
-                res = self.runner.track(imgs, init_crop)
-            for i, (x, m) in enumerate(zip(frames, res)):
-                out.setdefault(x, []).append(paste_crop(m, seg, self.w, self.h))
-                if soft_res is not None:
-                    self._soft_run.setdefault(x, []).append(paste_crop(np.asarray(soft_res[i], np.float32), seg, self.w, self.h))
+            return seg, stop, list(range(f, stop + d, d))
+
+        def handoff(seg: CropSegment, stop: int) -> Optional[int]:
+            """The next crop's first frame: the first frame of the overlap, so both crops compute it; None = the run
+            ends here (end reached / object absent beyond this crop – outside its presence range)."""
             if stop == end:
-                return out
-            # hand-off: the next crop starts at the first frame of the overlap, so both crops compute it
+                return None
             nxt = [s for s in self.segs if s is not seg and (s.first <= stop <= s.last)]
             nxt = [s for s in nxt if (s.last > seg.last if d > 0 else s.first < seg.first)]
-            if not nxt:  # object absent beyond this crop (outside its presence range)
-                return out
-            ns = nxt[0]
-            f = ns.first if d > 0 else ns.last
-            mask = out[f][0]
+            if not nxt:
+                return None
+            return nxt[0].first if d > 0 else nxt[0].last
+
+        # the next crop's frames are read and written for ComfyUI while SAM 3.1 tracks the current one (2026-11-30): the
+        # hand-off frame and the crop follow from the geometry alone, only the initial mask waits for the result
+        prep_ok = callable(getattr(self.runner, "prepare_frames", None))
+        pool = ThreadPoolExecutor(1, thread_name_prefix="md-sam-frames") if prep_ok else None
+        ahead: Optional[Tuple[Tuple[str, Tuple[int, ...]], Any]] = None
+        try:
+            while True:
+                p = plan(f)
+                if p is None:
+                    return out
+                seg, stop, frames = p
+                init_crop = extract_crop(mask.astype(np.float32), seg)
+                prepared = None
+                if ahead is not None:
+                    key, fut = ahead
+                    ahead = None
+                    prepared = fut.result() if key == (seg.seg_id, tuple(frames)) else None
+                if pool is not None:
+                    f2 = handoff(seg, stop)
+                    p2 = plan(f2) if f2 is not None else None
+                    if p2 is not None and not p2[0].tiles:
+                        seg2, _s2, frames2 = p2
+                        ahead = ((seg2.seg_id, tuple(frames2)),
+                                 pool.submit(contextvars.copy_context().run, self.runner.prepare_frames,
+                                             LazySeq(lambda x, sg=seg2: self.load(x, sg), frames2)))
+                imgs = LazySeq(lambda x, sg=seg: self.load(x, sg), frames) if prepared is not None or not seg.tiles \
+                    else [self.load(x, seg) for x in frames]
+                soft_res = None
+                if seg.tiles:
+                    res = self._track_tiled(list(imgs), init_crop, seg.tiles)
+                elif self.soft:
+                    r = self.runner.track(imgs, init_crop, soft=True, **({"prepared": prepared} if prepared else {}))
+                    res, soft_res = (r if isinstance(r, tuple) else (r, None))
+                else:
+                    res = self.runner.track(imgs, init_crop, **({"prepared": prepared} if prepared else {}))
+                for i, (x, m) in enumerate(zip(frames, res)):
+                    out.setdefault(x, []).append(paste_crop(m, seg, self.w, self.h))
+                    if soft_res is not None:
+                        self._soft_run.setdefault(x, []).append(paste_crop(np.asarray(soft_res[i], np.float32), seg, self.w, self.h))
+                f2 = handoff(seg, stop)
+                if f2 is None:
+                    return out
+                f = f2
+                mask = out[f][0]
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
 
     def _track_tiled(self, imgs: List[np.ndarray], init: np.ndarray, tiles: Sequence[Sequence[int]]) -> List[np.ndarray]:
         """SPEC 5.2 pkt 5: SAM 3.1 per 1008-px tile (25 % overlap), composed with a cos^2 window; tiles without the

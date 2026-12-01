@@ -164,3 +164,25 @@ def test_shared_staging_without_vram_pressure_is_not_a_spill():
         s._sample()
     assert abs(s.spill_gb - 2.4) < 1e-9
     assert spill_view(2.0, {}, []) == 2.0          # nvidia-smi missing: the reading itself
+
+
+def test_spill_sampler_without_final_reading_does_not_block():
+    """comfy_client's per-prompt watch (final=False, 2026-11-30): the end of a prompt neither waits for a reading in
+    progress nor takes one more (Get-Counter ~1.8 s after every prompt, its value never read)."""
+    import time
+    calls = []
+
+    def slow():
+        calls.append(1)
+        time.sleep(0.5)
+        return 1.0
+    s = SpillSampler(slow, interval_s=0.01, base=0.0, final=False)
+    with s:
+        time.sleep(0.05)
+    t = time.perf_counter()
+    s.__exit__(None, None, None)
+    assert time.perf_counter() - t < 0.1 and len(calls) <= 1
+    t = time.perf_counter()
+    with SpillSampler(slow, interval_s=10.0, base=0.0):    # the default still reads once at the end
+        pass
+    assert time.perf_counter() - t >= 0.45

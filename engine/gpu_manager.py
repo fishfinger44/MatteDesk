@@ -273,6 +273,11 @@ class GpuManager:
         self._reaper.start()
 
     # ------------------------------------------------------------------ status (GET /api/jobs -> gpu)
+    def held(self) -> bool:
+        """Someone holds the lease (a model / Comfy prompt is running) – engine/comfy_scratch.py waits for it."""
+        with self._cond:
+            return self._holder is not None or bool(self._waiting)
+
     def snapshot(self) -> Dict[str, Any]:
         now = self._clock()
         with self._cond:

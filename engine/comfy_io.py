@@ -17,7 +17,7 @@ import contextlib
 import contextvars
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -36,6 +36,20 @@ def io_mode_for(manifest: Optional[Dict[str, Any]]) -> str:
         except (TypeError, ValueError):
             pass
     return PNG8 if m.get("source_type") == "video" else EXR
+
+
+# Inputs for ComfyUI are written UNcompressed (2026-11-30): cv2's default ZIP on float32 images (plate crops, masks)
+# saved nothing (12 MB either way at 1008 px) and cost 10x the time (1008 px 0.29 -> 0.03 s, 3088 px 3.5 -> 0.3 s a
+# frame; the loader reads them ~2x faster too). The pixel values are the same; only our temporary files change.
+EXR_RAW = [cv2.IMWRITE_EXR_COMPRESSION, cv2.IMWRITE_EXR_COMPRESSION_NO]
+
+
+def write_input_exr(path: Path, img: np.ndarray) -> None:
+    """A float32 EXR that a ComfyUI loader (PlateLoadEXR) reads: the values as given, no compression."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not cv2.imwrite(str(path), np.ascontiguousarray(img, np.float32), EXR_RAW):
+        raise RuntimeError(f"Nie udało się zapisać {path}")
 
 
 def write_png8(path: Path, img: np.ndarray) -> None:
@@ -164,6 +178,66 @@ def job_thumb(frame: int, mask: Any, crop: Optional[Any] = None) -> None:
             JOBS.thumb(frame, mask, crop)
     except Exception:   # a thumbnail must never fail the computation
         pass
+
+
+def pipelined(items: List[Any], prepare: Callable[[Any], Any], run: Callable[[Any, Any], Any],
+              finish: Optional[Callable[[Any, Any], Any]] = None,
+              timings: Optional[Dict[str, float]] = None) -> List[Any]:
+    """The segment loop of the stages computed in ComfyUI with the CPU work overlapped with the GPU (2026-11-30: on
+    SD160_170 the RTX 4090 stood idle ~90 % of a VideoMaMa run while MatteDesk read plates and wrote results between the
+    prompts). `prepare(item)` – the inputs (plate crops, masks, files for Comfy) – runs in a helper thread one item
+    AHEAD; `run(item, prepared)` – the prompt, under its comfy_lease (engine/gpu_manager) – runs in the calling thread in
+    item order; `finish(item, result)` – the outputs (resampling, band, writes) – runs in another helper thread while the
+    NEXT prompt computes. At most one item is prepared ahead and one finished behind (memory), the helpers see the
+    caller's context (job, progress prefix). Returns finish's results (run's without `finish`). An error anywhere
+    stops the loop once the helpers are idle (nothing keeps writing after the caller gave up) and is raised.
+    `timings` += "wait_prepare" / "wait_finish": the calling thread's seconds waiting for the helpers."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    items = list(items)
+    out: List[Any] = [None] * len(items)
+    if not items:
+        return out
+    tm = timings if timings is not None else {}
+
+    def sub(pool, fn, *a):
+        return pool.submit(contextvars.copy_context().run, fn, *a)
+
+    def waited(key, fut):
+        t = time.perf_counter()
+        try:
+            return fut.result()
+        finally:
+            tm[key] = tm.get(key, 0.0) + time.perf_counter() - t
+    with ThreadPoolExecutor(1, thread_name_prefix="md-prepare") as pp, \
+            ThreadPoolExecutor(1, thread_name_prefix="md-finish") as fp:
+        nxt = sub(pp, prepare, items[0])
+        fin = None
+        try:
+            for i, it in enumerate(items):
+                prep = waited("wait_prepare", nxt)
+                nxt = sub(pp, prepare, items[i + 1]) if i + 1 < len(items) else None
+                r = run(it, prep)
+                del prep
+                if fin is not None:
+                    out[i - 1] = waited("wait_finish", fin)
+                    fin = None
+                if finish is not None:
+                    fin = sub(fp, finish, it, r)
+                else:
+                    out[i] = r
+            if fin is not None:
+                out[-1] = waited("wait_finish", fin)
+                fin = None
+        except BaseException:
+            for f in (nxt, fin):
+                if f is not None and not f.cancel():
+                    try:
+                        f.result()
+                    except BaseException:
+                        pass
+            raise
+    return out
 
 
 class LazySeq:

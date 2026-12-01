@@ -1356,7 +1356,7 @@
   function laneEl() {
     let lane = $('timelineZones'); if (lane) return lane;
     const keys = $('timelineKeys'); if (!keys) return null;
-    lane = H.el('<div class="timeline-zones" id="timelineZones" title="Klucze aktywnej strefy (romby w kolorze strefy): klik = skok, PPM = usuń klucz; pasek = zakres między kluczami"></div>');
+    lane = H.el('<div class="timeline-zones" id="timelineZones" title="Klucze aktywnej strefy (romby w kolorze strefy): klik = skok, PPM = kopiuj / wklej / usuń klucz (Ctrl+C / Ctrl+V); pasek = zakres między kluczami"></div>');
     keys.parentNode.insertBefore(lane, keys);
     return lane;
   }
@@ -1378,9 +1378,10 @@
       m.className = `zone-key ${f === v.currentFrame ? 'cur' : ''} ${f === +z.frame ? 'base' : ''}`;
       m.style.left = `${100 * (f - v.firstFrame) / range}%`; m.style.background = col;
       const kn = keysOf(z)[f].prompt;
-      m.title = `Klucz strefy ${z.zone_id} F${f}${f === +z.frame ? ' (bazowy)' : ''}${kn ? ` · uwaga: ${kn}` : ''} · klik = skok · PPM = usuń klucz`;
+      m.title = `Klucz strefy ${z.zone_id} F${f}${f === +z.frame ? ' (bazowy)' : ''}${kn ? ` · uwaga: ${kn}` : ''} · klik = skok · PPM = kopiuj / wklej / usuń · Ctrl+C / Ctrl+V`;
       m.addEventListener('click', (e) => { e.stopPropagation(); v.goToFrame(f); });
-      m.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); deleteKey(z.zone_id, f); });
+      m.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); H.keyMenu(m, f, () => deleteKey(z.zone_id, f), 'zone'); });
+      if (H.clipFrame && f === H.clipFrame() && H.S.keyClip.kind === 'zone' && H.S.keyClip.owner === z.zone_id) m.classList.add('clip-src');
       lane.appendChild(m);
     }
     if (Z.preview && Z.preview.zid === z.zone_id) {
@@ -1691,8 +1692,34 @@
     const z = zoneWithKeyAt(f); if (!z) { toast(`F${f}: brak klucza strefy`); return false; }
     await deleteKey(z.zone_id, f); return true;
   }
+  // key copy / paste (objects.js keyMenu / Ctrl+C / Ctrl+V, 2026-11-24): the band key (band points, static/bandpoints.js)
+  // or the drawn key of a zone; pref = the lane the menu came from ('band' / 'zone'), none = the band first (as 🔑✕)
+  const zoneKeyCopy = (k) => JSON.parse(JSON.stringify({ polygon: k.polygon || [], strokes: k.strokes || [], bg_strokes: k.bg_strokes || [], prompt: k.prompt || '' }));
+  function copyKeyAt(f, pref) {
+    const B = window.MD_BANDPTS;
+    if (pref !== 'zone' && bandKeyAt(f)) return B.copyKeyAt(f);
+    const z = pref === 'band' ? null : zoneWithKeyAt(f); if (!z) return null;
+    return { kind: 'zone', owner: z.zone_id, label: `klucz strefy ${z.zone_id}`, merge: false, data: zoneKeyCopy(keysOf(z)[f]) };
+  }
+  async function pasteKeyAt(f, clip, merge) {
+    if (clip.kind === 'band') return window.MD_BANDPTS.pasteKeyAt(f, clip, merge);
+    const z = Z.list.find((x) => x.zone_id === clip.owner);
+    if (!z) { status(`Nie wklejono: strefy ${clip.owner} już nie ma`, 'warn'); return false; }
+    const prev = keysOf(z)[f] && laneKeys(z).includes(f) ? zoneKeyCopy(keysOf(z)[f]) : null;
+    try {
+      const d = await api('PUT', `/api/object/${obj()}/zones/${z.zone_id}/keys/${f}`, zoneKeyCopy(clip.data));
+      Z.undo.push({ zid: z.zone_id, f, prev }); replaceZone(d.zone);
+      if (Z.preview && Z.preview.f === f) Z.preview = null;
+      renderList(); onFrame();
+      status(`F${f}: wklejono klucz strefy ${z.zone_id} z F${clip.from} – obszar śledzony od nowego klucza. Ctrl+Z cofa`, 'ok');
+      return true;
+    } catch (e) { status(`Nie wklejono klucza strefy F${f}: ${e.message}`, 'err'); return false; }
+  }
+  const keyKinds = () => (activeBandKey() ? ['zone', 'band'] : ['zone']);
+  const ownerOf = (kind) => (kind === 'band' ? window.MD_BANDPTS.ownerOf('band') : (activeMatte() || {}).zone_id);
   window.MD_ZONES = {
-    hasKeyAt, deleteKeyAt, previewMatte, refreshPreview, onTool,
+    hasKeyAt, deleteKeyAt,
+    copyKeyAt, pasteKeyAt, keyKinds, ownerOf, previewMatte, refreshPreview, onTool,
     activeBandKey, pushBandUndo, reloadBand,   // the zone's band for static/bandpoints.js (one band editor, 2026-10-24)
     get alphaPvOn() { return Z.ov !== 'none'; },   // „👁 alfa strefy” – objects.js hides the stage preview tint with it (2026-10-22)
     // instant band from a mask (dashed band edges, no fill): objects.js uses it for the stage 3 / 4 band while a slider

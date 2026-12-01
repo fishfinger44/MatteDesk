@@ -77,6 +77,49 @@ def is_on(obj: Dict[str, Any]) -> bool:
     return obj.get("group_on", True) is not False
 
 
+GROUP_MASK_SOURCES = ("core", "matanyone", "videomama", "vitmatte", "ltx", "final_touch")
+
+
+def group_mask(s: StoreLike, group: str) -> Optional[str]:
+    """The group's mask picked in its row of the Objects palette (`export_source`, user request 2026-11-30): "core" =
+    the composition of its members + seams, else a result computed on the whole group (stage key / "final_touch").
+    None = not picked (or the picked whole result no longer exists): exports follow their source with fallbacks."""
+    store = _store(s)
+    src = get_group(store, group).get("export_source")
+    if not src:
+        return None
+    return src if src == "core" or src in whole_results(store, group) else None
+
+
+def set_group_mask(s: StoreLike, group: str, source: Optional[str]) -> None:
+    """Pick the group's mask (None / "" = not picked). Only the composition or a whole result the group has."""
+    store = _store(s)
+    get_group(store, group)
+    if not source:
+        store.update(group, export_source=None)
+        return
+    if source not in GROUP_MASK_SOURCES:
+        raise ValueError(f"nieznane źródło maski grupy: {source}")
+    if source != "core" and source not in whole_results(store, group):
+        raise ValueError(f"grupa „{group}” nie ma policzonego wyniku całości „{source}”")
+    store.update(group, export_source=source)
+
+
+def life_of(s: StoreLike, name: str) -> Optional[List[List[int]]]:
+    """Life range of an object or a group entity (user decision 2026-11-30: a group lives where any of its active
+    members lives = the union of their life ranges; a member without one lives in the whole shot -> None = whole shot).
+    A plain object: its own `life` (engine.workarea.object_life)."""
+    from engine.workarea import object_life, union
+    store = _store(s)
+    obj = store.get(name)
+    if obj.get("kind") != "group":
+        return object_life(obj)
+    lives = [object_life(store.get(m)) for m in active_members(store, name)]
+    if not lives or any(lv is None for lv in lives):
+        return None
+    return union(*lives) or None
+
+
 def active_members(s: StoreLike, group: str) -> List[str]:
     """Members that make the composition (switched on), depth order."""
     store = _store(s)

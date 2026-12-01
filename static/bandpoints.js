@@ -231,6 +231,28 @@
     renderLane(); info();
     return true;
   }
+  // key copy / paste (objects.js keyMenu / Ctrl+C / Ctrl+V, 2026-11-24): the whiskers (out / in / tilt) of the points
+  // keyed in frame f; pasted as keys of the same points in another frame at the position CoTracker3 tracks there (a
+  // position from another frame would pin the point where the object was)
+  function copyKeyAt(f) {
+    const ks = pts(f).filter((p) => p.key || (p.keys || []).includes(f));
+    if (!ks.length) return null;
+    return { kind: 'band', owner: owner(), label: `klucz pasa (${ks.length} pkt: ${ks.map((p) => p.id).join(', ')})`, merge: false,
+             data: ks.map((p) => ({ id: p.id, out: p.out, in: p.in, ang: p.ang || 0 })) };
+  }
+  async function pasteKeyAt(f, clip) {
+    const here = new Set(pts(f).map((p) => p.id));
+    const go = clip.data.filter((d) => here.size === 0 || here.has(d.id));
+    if (!go.length) { H.status('Nie wklejono: punktów pasa z kopii już nie ma', 'warn'); return false; }
+    await snap(f, `klucz pasa wklejony z F${clip.from}`);
+    let n = 0;
+    try {
+      for (const d of go) { await H.api('PUT', `${base()}/${f}`, d); n++; }
+      H.status(`Pas ${STAGE_OF()} F${f}: wklejono klucz z F${clip.from} (${n} pkt – wąsy z kopii, położenie ze śledzenia). Ctrl+Z cofa`, 'ok');
+    } catch (e) { H.toast(`Wklejanie klucza pasa: ${e.message || e}${n ? ` (wklejono ${n} z ${go.length} – Ctrl+Z cofa)` : ''}`, 6000); if (!n) B.undo.pop(); }
+    dirty(); await reloadStage(); renderLane(); info(); V().render();
+    return n > 0;
+  }
   async function copyFrom(source, label) {
     await snap(V().currentFrame, `punkty pasa skopiowane z ${label}`);
     try {
@@ -582,9 +604,10 @@
       m.style.left = `${100 * (f - v.firstFrame) / range}%`;
       const sv = sliderKeys()[String(f)]; const hp = pointKeys().includes(f);
       if (sv && !hp) m.classList.add('slider');
-      m.title = `Klucz pasa F${f}${sv ? ` · suwaki: ${Object.entries(sv).map(([n, x]) => `${(sk().names || {})[n] || n} ${x}`).join(', ')}` : ''}${hp ? ' · punkty pasa' : ''} · klik = skok · PPM = usuń klucz pasa`;
+      m.title = `Klucz pasa F${f}${sv ? ` · suwaki: ${Object.entries(sv).map(([n, x]) => `${(sk().names || {})[n] || n} ${x}`).join(', ')}` : ''}${hp ? ' · punkty pasa' : ''} · klik = skok · ${isC3d() ? 'PPM = usuń klucz pasa' : 'PPM = kopiuj / wklej / usuń · Ctrl+C / Ctrl+V'}`;
       m.addEventListener('click', (e) => { e.stopPropagation(); v.goToFrame(f); });
-      m.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); v.goToFrame(f); deleteKeyAt(f); });
+      m.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); if (H.keyMenu && !isC3d()) H.keyMenu(m, f, () => deleteKeyAt(f), 'band'); else { v.goToFrame(f); deleteKeyAt(f); } });
+      if (!isC3d() && H.clipFrame && f === H.clipFrame() && H.S.keyClip.kind === 'band' && H.S.keyClip.owner === owner()) m.classList.add('clip-src');
       lane.appendChild(m);
     }
     // the band keys of a frame arrive asynchronously (load): 🔑✕ / Delete must follow them (user report 2026-10-26: the key of
@@ -659,7 +682,7 @@
              num: `type="number" min="0" max="${nmax}" step="1" class="form-input edge-num" title="${nt}"` };
   }
   const setSliderKeys = (stage, o) => { SK[stage] = o; };
-  window.MD_BANDPTS = { init, draw, drawLines, strokeLines, lineNote, onTool, slider, SLIDER_ORDER, pointsAt: (f) => pts(f), watchMask12, onFrame, reset, dirty, undo, hasKeyAt, deleteKeyAt, copyFrom, setLive,
+  window.MD_BANDPTS = { init, draw, drawLines, strokeLines, lineNote, onTool, slider, SLIDER_ORDER, pointsAt: (f) => pts(f), watchMask12, onFrame, reset, dirty, undo, hasKeyAt, deleteKeyAt, copyFrom, copyKeyAt, pasteKeyAt, keyKinds: () => (isC3d() ? [] : ['band']), ownerOf: () => owner(), setLive,
                         keyedAt, setSliderKeys, setSliderKey, hasSliderKey,
                         renderLane, info, stage: STAGE_OF, renderMode, renderModeInto, exportMenu, ready: false };
 })();

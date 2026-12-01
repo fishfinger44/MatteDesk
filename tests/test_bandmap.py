@@ -239,9 +239,30 @@ def test_points_are_tracked_from_inside_the_object(tmp_path):
     d = np.clip(T.TRACK_INSET_FRAC * np.sqrt(core.sum()), *T.TRACK_INSET_PX)
     assert abs(qx - (159 - d)) < 1.5                       # tracked from inside, not from the edge pixel
     assert pos[0]["p1"][:2] == (160.0, 100.0)              # the key frame keeps the key position
-    assert abs(pos[2]["p1"][0] - qx) < 1e-3
+    assert abs(pos[2]["p1"][0] - 160.0) < 1e-3             # the key position + the track's displacement (0 here)
     o, _ = B.width_maps(core, B.points_at(pts, 2, pos[2]), 10, 4)
-    assert abs(o[100, 165] - 30) < 1e-3                    # snapped back: the width still lands on the right side
+    assert abs(o[100, 165] - 30) < 1e-3                    # the width still lands on the right side
+
+
+def test_tracked_point_keeps_its_key_offset_not_the_inset_query(tmp_path):
+    """SD160_150 F24 (2026-11-24): the raw track of an inset query lies inside the object; snapped to the nearest outline
+    it landed on another part of it (a concave side) and the band cut VideoMaMa's soft edge in that one frame. The
+    point = its key position moved by the track's displacement from the query."""
+    from types import SimpleNamespace
+    from engine import bandtrack as T
+    core = _disk()                                         # centre (100, 100), r 60
+
+    class Move:                                            # the object part moves +7, -3 px in frame 2
+        def track(self, imgs, q):
+            t = np.repeat(q[None, :, 1:], len(imgs), axis=0).copy()
+            t[2] += (7.0, -3.0)
+            return SimpleNamespace(tracks=t, visible=np.ones(t.shape[:2], bool))
+
+    pts = [{"id": "p1", "keys": {"0": {"x": 160.0, "y": 100.0, "out": 30, "in": 4}}}]
+    pos = T.track_positions(pts, [0, 1, 2], Move(), lambda fs: ([np.zeros((4, 4, 3), np.uint8)] * len(fs), 1.0),
+                            tmp_path, core_at=lambda k: core)
+    assert np.allclose(pos[1]["p1"][:2], (160.0, 100.0), atol=1e-3)
+    assert np.allclose(pos[2]["p1"][:2], (167.0, 97.0), atol=1e-3)
 
 
 def test_lost_track_follows_the_object_and_front_object_occludes(tmp_path):

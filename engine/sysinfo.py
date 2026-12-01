@@ -202,7 +202,12 @@ class SpillSampler:
     starts – pass the value read before a series of runs so memory kept from an earlier run is not taken as idle);
     None when the counter gave nothing. Never raises."""
 
-    def __init__(self, read: Callable[[], Optional[float]], interval_s: float = 3.0, base: Optional[float] = None):
+    def __init__(self, read: Callable[[], Optional[float]], interval_s: float = 3.0, base: Optional[float] = None,
+                 final: bool = True):
+        """`final=False`: the block's end neither waits for a reading in progress nor takes one more – for a caller
+        that reads `spill_gb` only INSIDE the block (comfy_client's per-prompt watch: the extra Get-Counter run after
+        every prompt cost ~1.8 s and nobody saw its value; 2026-11-30, 6 SAM 3.1 prompts = 10.8 s of a 65 s core)."""
+        self.final = bool(final)
         self.read = read
         self.interval = interval_s
         self.base: Optional[float] = base
@@ -235,6 +240,8 @@ class SpillSampler:
 
     def __exit__(self, *exc: Any) -> None:
         self._stop.set()
+        if not self.final:
+            return
         if self._th is not None:
             self._th.join(timeout=self.interval + 25)
         self._sample()   # one reading right after the prompt (short probes may end between two samples)
