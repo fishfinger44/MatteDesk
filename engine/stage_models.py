@@ -117,10 +117,67 @@ def _missing_packs(cfg: Dict[str, Any], packs: Dict[str, Optional[str]]) -> List
     return [p for p, cls in packs.items() if find_pack(cn, p, cls) is None]
 
 
+COMFY_TTL_S = 20.0   # a ComfyUI answer (or its silence) is reused this long: the stage list is polled often
+_COMFY_CACHE: Dict[tuple, tuple] = {}
+
+
+def _probe_object_info(url: str, node: str, timeout: float) -> Optional[Dict[str, Any]]:
+    """/object_info/<node> of a running ComfyUI: {} = unknown class, None = ComfyUI not answering."""
+    import json
+    import urllib.request
+    try:
+        req = urllib.request.Request(f"{url}/object_info/{node}", headers={"User-Agent": "MatteDesk"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    return data.get(node) or {} if isinstance(data, dict) else None
+
+
+def comfy_nodes(cfg: Dict[str, Any], names, timeout: float = 1.0) -> Optional[Dict[str, Dict[str, Any]]]:
+    """{node class: its /object_info entry ({} = not registered)} from the ComfyUI MatteDesk talks to; None when it
+    does not answer (then the disk decides). Cached COMFY_TTL_S. MD_GATE_COMFY=0 switches it off (tests)."""
+    if os.environ.get("MD_GATE_COMFY", "1") == "0":
+        return None
+    import time
+    from engine.comfy_launch import comfy_url
+    url = comfy_url(cfg)
+    key = (url, tuple(names))
+    hit = _COMFY_CACHE.get(key)
+    if hit and time.monotonic() - hit[0] < COMFY_TTL_S:
+        return hit[1]
+    out: Optional[Dict[str, Dict[str, Any]]] = {}
+    for n in names:
+        info = _probe_object_info(url, n, timeout)
+        if info is None:
+            out = None
+            break
+        out[n] = info
+    _COMFY_CACHE[key] = (time.monotonic(), out)
+    return out
+
+
+def _checkpoints(info: Dict[str, Any]) -> List[str]:
+    try:
+        opts = info["input"]["required"]["checkpoint"][0]
+        return [str(o) for o in opts] if isinstance(opts, list) else []
+    except (KeyError, IndexError, TypeError):
+        return []
+
+
 def _matanyone(cfg: Dict[str, Any]) -> List[str]:
     md = _md(cfg)
-    miss = [] if md and (md / "matanyone2" / "matanyone2.pth").exists() else ["matanyone2/matanyone2.pth"]
-    return [f"węzeł {p}" for p in _missing_packs(cfg, MATANYONE_NODE_PACKS)] + miss
+    w_miss = [] if md and (md / "matanyone2" / "matanyone2.pth").exists() else ["matanyone2/matanyone2.pth"]
+    p_miss = _missing_packs(cfg, MATANYONE_NODE_PACKS)
+    if w_miss or p_miss:
+        # The running ComfyUI is the truth the Doctor shows (MatteDesk-dev issue 13 after 0.64: the Doctor said
+        # installed, the stage stayed locked – comfy_dir on disk was not the folder that ComfyUI loads its nodes from).
+        info = comfy_nodes(cfg, list(MATANYONE_NODE_PACKS.values()))
+        if info is not None:
+            p_miss = [p for p in p_miss if not info.get(MATANYONE_NODE_PACKS[p])]
+            if "matanyone2.pth" in _checkpoints(info.get("LoadMatAnyone2Model") or {}):
+                w_miss = []
+    return [f"węzeł {p}" for p in p_miss] + w_miss
 
 
 def hf_cached(model_id: str, models_dir: Any = None) -> bool:

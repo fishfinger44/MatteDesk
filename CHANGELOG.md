@@ -1,5 +1,11 @@
 # MatteDesk – changelog
 
+## 0.65 – 2026-12-02
+- **Fix: stage 3 MatAnyone2 still shown as unavailable in 0.64 although the Doctor said it was installed.** When
+  ComfyUI is running, the stage now asks ComfyUI itself whether the MatAnyone2 nodes and the `matanyone2.pth` weights
+  are there (the same answer the Doctor shows) – it no longer depends on which folder MatteDesk thinks ComfyUI uses.
+  With ComfyUI switched off, the files on disk decide as before.
+
 ## 0.64 – 2026-12-01
 - **Fix: stage 3 MatAnyone2 shown as "model unavailable" although it was installed** (0.63, when the MatAnyone2 node
   came from ComfyUI Manager as `comfy-matanyone2`). The node pack is now found by the node it registers, not only by

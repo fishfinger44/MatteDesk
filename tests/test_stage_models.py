@@ -298,3 +298,30 @@ def test_cleanup3d_engines_match_contract_and_solve(env, monkeypatch):
     assert not s["ok"] and s["reason"] == "Brak programu COLMAP (CUDA) – Doktor → „Zainstaluj COLMAP (CUDA)”"
     _touch(tmp / "bin" / "colmap" / "bin" / "colmap.exe")
     assert G.cleanup3d_solve(cfg)["ok"]
+
+
+def test_matanyone_running_comfy_decides(env, monkeypatch):
+    """MatteDesk-dev issue 13 after 0.64: the Doctor (asking the running ComfyUI) said MatAnyone2 was installed, the
+    stage gate (looking at comfy_dir on disk) kept it locked. When ComfyUI answers, its nodes and its checkpoint list
+    decide; when it does not, the disk does."""
+    _tmp, cfg = env
+    monkeypatch.setenv("MD_GATE_COMFY", "1")
+    G._COMFY_CACHE.clear()
+    loader = {"input": {"required": {"checkpoint": [["matanyone2.pth"], {"default": "matanyone2.pth"}]}}}
+    answers = {"LoadMatAnyone2Model": loader, "MatAnyone2RunKeyframes": {"input": {}}}
+    calls = []
+
+    def probe(url, node, timeout):
+        calls.append(node)
+        return answers.get(node, {}) if answers is not None else None
+    monkeypatch.setattr(G, "_probe_object_info", probe)
+    assert G._matanyone(cfg) == []                     # nothing on disk, ComfyUI has the nodes and the weights
+    n = len(calls)
+    assert G._matanyone(cfg) == [] and len(calls) == n  # cached
+    G._COMFY_CACHE.clear()
+    answers = {"LoadMatAnyone2Model": {"input": {"required": {"checkpoint": [[]]}}}}   # no keyframes node, no weights
+    assert G._matanyone(cfg) == ["węzeł ComfyUI-MatAnyone2-Keyframes", "matanyone2/matanyone2.pth"]
+    G._COMFY_CACHE.clear()
+    answers = None                                     # ComfyUI off: the disk decides
+    assert G._matanyone(cfg) == ["węzeł ComfyUI-MatAnyone2", "węzeł ComfyUI-MatAnyone2-Keyframes",
+                                 "matanyone2/matanyone2.pth"]
