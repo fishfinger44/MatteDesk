@@ -40,11 +40,15 @@ def test_stage_progression_and_staleness(tmp_path):
     # 2026-10-15: export right after the core; CoTracker without brush zones = done (optional); MatAnyone todo,
     # ViTMatte open too (2026-10-17: its base defaults to the mask 1+2 while there is no MatAnyone result)
     assert st["export"] == "todo" and st["cotracker"] == "done" and st["matanyone"] == "todo" and st["vitmatte"] == "todo"
-    # a new user key after the core -> core stale, final/export locked again
+    # a new user key after the core -> core stale; the later stages stay open on the computed core with a warning
+    # (user decision 2026-12-06: a key tried and judged worse need not force a recompute)
     time.sleep(0.01)
     store.save_key("obj", 9, m, author="user")
-    st = _st(store, work)
-    assert st["core"] == "stale" and st["final"] == "locked"
+    info = object_stages(store, "obj", work)
+    st = {s["id"]: s["state"] for s in info["stages"]}
+    assert st["core"] == "stale" and st["final"] == "todo" and info["core_soft"]
+    assert next(s for s in info["stages"] if s["id"] == "final")["why"].startswith("⚠ rdzeń SAM 3.1 nieaktualny")
+    require(store, "obj", work, "export")                # no ValueError: the export runs on the computed core
     (cd / "core.json").write_text(json.dumps({"keys_sig": keys_signature(store, "obj")}))
     rd = store.dir("obj") / "runs" / "v001"; rd.mkdir(parents=True)
     time.sleep(0.01)
@@ -114,3 +118,23 @@ def test_stale_intervals(tmp_path):
     time.sleep(0.01)
     (store.dir("obj") / "crops.json").write_text("{}")                              # crops newer than the core
     assert stale_intervals(store, "obj", (1, 193)) == [[1, 193]]
+
+
+def test_core_kept_after_every_key_is_deleted(tmp_path):
+    """User report 2026-12-06: keys deleted after experimenting, the computed core liked – it stays usable (detect done,
+    core done, the edge stages open); a new key makes the core stale again."""
+    work = tmp_path / "matte_desk"
+    store = ObjectStore(work)
+    store.create("obj", ["puppet"])
+    m = np.zeros((40, 40), bool); m[10:20, 10:20] = True
+    store.save_key("obj", 5, m, author="user")
+    (store.dir("obj") / "crops.json").write_text("{}")
+    cd = store.dir("obj") / "core"; cd.mkdir()
+    (cd / "core.json").write_text(json.dumps({"keys_sig": keys_signature(store, "obj")}))
+    store.delete_key("obj", 5)
+    st = _st(store, work)
+    assert st["detect"] == "done" and st["core"] == "done" and st["matanyone"] == "todo" and st["export"] == "todo"
+    time.sleep(0.01)
+    store.save_key("obj", 9, m, author="user")
+    st = _st(store, work)
+    assert st["core"] == "stale" and st["matanyone"] == "todo"   # a warning, not a lock (2026-12-06)

@@ -119,13 +119,13 @@
     const hid = L.hidden.length ? ` · <span class="warn" title="Klucze poza zakresem życia nie są używane w liczeniu">klucze poza: ${L.hidden.join(', ')}</span>` : '';
     const hints = L.hints.map((h, i) => `<div class="life-hint">💡 ${esc(hintText(h))} <button class="btn btn-secondary btn-sm" data-hint="${i}">Ustaw</button></div>`).join('');
     if (L.group) {   // user decision 2026-11-30: a group lives where any of its members lives – read only, set on the members
-      return `<div class="sec-title">Zakres życia grupy</div>
-      <div class="muted">Widoczna: ${life}${f != null && !vis ? ` · <span class="warn">F${f}: poza zakresem (alpha 0)</span>` : ''}</div>
-      <div class="muted">Suma zakresów członków grupy – zmień go na członkach.</div>`;
+      return `<div class="pp-sec-row"><span class="sec-title">Zakres życia grupy</span><span class="life-val" title="Suma zakresów członków grupy – zmień go na członkach">${life}</span></div>
+      ${f != null && !vis ? `<div class="muted"><span class="warn">F${f}: poza zakresem (alpha 0)</span></div>` : ''}`;
     }
-    return `<div class="sec-title">Zakres życia obiektu</div>
-      <div class="muted">Widoczny: ${life}${f != null && !vis ? ` · <span class="warn">F${f}: poza zakresem (alpha 0)</span>` : ''}${hid}</div>
-      <div class="row"><button class="btn btn-ghost btn-sm" data-life="start" title="Obiekt widoczny od bieżącej klatki (w przerwie = obiekt wraca: nowy przedział)">⟦ od tej klatki</button><button class="btn btn-ghost btn-sm" data-life="end" title="Obiekt widoczny do bieżącej klatki (dalej wychodzi z kadru / znika)">⟧ do tej klatki</button><button class="btn btn-ghost btn-sm" data-life="all" title="Obiekt w całym ujęciu" ${L.life ? '' : 'disabled'}>↺ całe ujęcie</button></div>${hints}`;
+    // 2026-12-05 (user: clearer palette): title + value on one row, three equal short buttons, the long text in the titles
+    return `<div class="pp-sec-row"><span class="sec-title">Zakres życia</span><span class="life-val" title="Klatki, w których obiekt jest widoczny">${life}</span></div>
+      ${(f != null && !vis) || hid ? `<div class="muted">${f != null && !vis ? `<span class="warn">F${f}: poza zakresem (alpha 0)</span>` : ''}${hid}</div>` : ''}
+      <div class="row life-seg"><button class="btn btn-ghost btn-sm" data-life="start" title="Obiekt widoczny od bieżącej klatki (w przerwie = obiekt wraca: nowy przedział)">⟦ od klatki</button><button class="btn btn-ghost btn-sm" data-life="end" title="Obiekt widoczny do bieżącej klatki (dalej wychodzi z kadru / znika)">do klatki ⟧</button><button class="btn btn-ghost btn-sm" data-life="all" title="Obiekt w całym ujęciu" ${L.life ? '' : 'disabled'}>↺ całe</button></div>${hints}`;
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
   function hintText(h) {

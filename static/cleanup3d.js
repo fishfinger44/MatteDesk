@@ -33,6 +33,31 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // the (i) popup of static/ui.js (UI.infoText / UI.infoBtn); a page or test harness without it gets no (i), nothing breaks
+  const infoText = (k, d) => { if (window.UI && window.UI.infoText) window.UI.infoText(k, d); };
+  const infoBtn = (k) => (window.UI && window.UI.infoBtn ? window.UI.infoBtn(k) : '');
+  // UI v4 (docs/PLAN_UI_PROSTY.md p. 4–5, 2026-12-04): long help texts (over ~200 chars, before: title=) are behind the
+  // (i) popup – UI.infoText / UI.infoBtn, text unchanged; registered on first use
+  const TIPS = {
+    "c3.t1": "Ujęcie ze statywu, kamera się nie rusza: bez COLMAP – jedna poza dla wszystkich klatek. W kroku Karty „Zaproponuj” daje kartę „Plan” na wprost kamery: klucz z C4 przenosi się 1:1 na każdą klatkę (szybkie usuwanie LaMą / VOID)",
+    "c3.t2": "Jeden klucz karty w bieżącej klatce, złożony z czystego tła wszystkich klatek rzuconych przez kamerę 3D (płótno większe niż kadr). Czego nie widzi żadna klatka, zostaje zaznaczone jako obszar do dogenerowania",
+    "c3.t3": "Klucze, które są całymi klatkami z modelu (np. VOID przemalowuje cały kadr): nowa wersja = oryginalny plate, a wypełnienie z modelu tylko w miejscu usuwanych obiektów z kroku C1 (z zapasem i miękką krawędzią, kolor dopasowany do plate'u). Klucze będące już plate'em zostają",
+    "c3.t4": "Pasek generowania dla całej łaty wybranej wersji (tam, gdzie różni się od plate'u klatki klucza, z pasem łaty z C5) – bez zaznaczania. Np. FLUX 3 Image Klein + LoRA Restore z siłą 0,9 przerysowuje całe wypełnienie",
+    "c3.t5": "O ile px łata obejmuje więcej niż sam obiekt (alfa z C1): rozmyta ruchem krawędź i włosy leżą poza maską usuwania – bez poszerzenia zostaje cienki kontur usuniętego obiektu. Klucze to czyste tło, więc poszerzenie jest bezpieczne; działa tylko dla źródła „klucz”",
+    "c3.t6": "Punkty pasa łaty (jak pas krawędzi w etapach wycinania, tylko strona zewnętrzna): żółty wąs = jak daleko łata sięga na zewnątrz w tym miejscu – dalej, żeby złapać cień, którego automat nie znalazł, albo bliżej. Przeciągnięcie = klucz tej klatki, między kluczami punkt idzie za obiektem",
+    "c3.t7": "Ujęcia z motion control: clear plate po wyrównaniu pasuje do każdej klatki bez projekcji – łata bierze najpierw clear plate, klucze i LaMa tylko tam, gdzie go nie ma albo nie pasuje. Uwaga: rzeczy ruchome (fale, chmury) i zmiana światła między przejazdami",
+    "c3.t8": "Ziarno łaty: łata z kluczy (generatory, rzut) jest czystsza od plate'u, gdy materiał nie był odszumiony na wejściu – wtedy dokładamy jej ziarno o widmie plate'u, nowe w każdej klatce. Liczone w „Policz”; podgląd na żywo pokazuje łatę bez ziarna",
+    "c3.t9": "Morze to płaska karta: mały błąd kamery, obiektywu albo wysokości karty przesuwa rzucony horyzont o kilka px i łata robi schodek na styku z plate'em. Dopasowanie przesuwa rzut pionowo na horyzont plate'u, z płynnym wygaszeniem w górę i w dół",
+    "c3.t10": "Narysuj linię horyzontu plate'u w bieżącej klatce edytorem krzywych (przeciągnij punkt, klik na linii = nowy punkt, Delete = usuń punkt, Esc = koniec). Między narysowanymi klatkami linia jest interpolowana, poza nimi działa automat",
+    "c3.t11": "LaMa – szybko, małe obszary, bez opisu; Qwen-Image-2.1 – zalecany do usuwania obiektu z dużych obszarów (edycja wycinka poleceniem, ok. 40 s, licencja tylko niekomercyjna); FLUX 3 Image Klein + LoRA Restore – odtworzenie faktury, nie do wypełniania dziur",
+    "c3.t12": "FLUX 3 Image Klein + LoRA Restore: siła przerysowania (denoise). 1,0 = rysuje od nowa; mniej = trzyma się tego, co jest (start z obrazu wersji bazowej). Domyślnie 1,0 dla zaznaczenia, 0,9 dla całej łaty",
+    "c3.t13": "VOID (Netflix) usuwa ruchomy obiekt z całego ujęcia razem z jego skutkami (cień, ślady). Liczony raz na zakresie pracy w 1344×768; klucze biorą z niego wypełnienie: oryginalny plate + VOID tylko w miejscu obiektu i jego śladów",
+    "c3.t14": "SeedVR2 podbija łatę kluczy wybranej karty: jeden wycinek wokół obiektu, klucze jako jeden klip (spójna faktura – najlepiej przy gęstych kluczach, co 2–4 klatki), wynik wklejany w plate tylko w miejscu łaty. Nowa wersja każdego klucza (poprzednia zostaje do cofnięcia)",
+  };
+  const tip = (k) => {
+    if (!tip.done) { tip.done = true; for (const [key, t] of Object.entries(TIPS)) infoText(key, { html: esc(t) }); }
+    return infoBtn(k);
+  };
   const V = () => window.viewer;
   const api = (m, u, b) => window.UI.api(m, u, b);
   const toast = (t, ms) => window.UI.toast(t, ms);
@@ -137,20 +162,48 @@
   }
 
   // ------------------------------------------------------------------------------------------------ step bar
+  // UI v4 (docs/PLAN_UI_PROSTY.md p. 5, 2026-12-04): the bar of the Cleanup mode = the phases of step C1 (MD_CLEANUP.PHASES:
+  // 1 · Co usunąć · 2 · Wypełnienie · 3 · Wersje) and, with feature_cleanup3d on, a 4th phase „Czyszczenie 3D” whose
+  // steps C2–C6 are tabs under the bar (#c3Tabs). Why a phase of its own and not tabs of „Wypełnienie”: C2–C6 is a
+  // separate pipeline (camera, cards, keys, projection, its own export) that shares no control with phases 1–3; with the
+  // switch off the phase simply disappears and phases 1–3 stay as they are.
+  const WORST = (sts) => (sts.includes('stale') ? 'stale' : sts.length && sts.every((x) => x === 'done') ? 'done' : 'todo');
   function renderBar() {
     const list = $('c3StepList'); if (!list) return;
-    list.innerHTML = STEPS.map((s) => {
-      const st = stepState(s.id);
-      return `<li class="stage-item ${st} ${C3.step === s.id ? 'current' : ''}" data-c3step="${s.id}" title="${esc(`${window.mdT ? window.mdT(STATE_WORD[st]) : STATE_WORD[st]} – ${s.hint}`)}">
-        <span class="stage-n c3-n">${s.n}</span><span class="stage-ic">${ICON[st]}</span><span class="stage-label">${esc(s.label)}</span></li>`;
-    }).join('');
+    const cu = window.MD_CLEANUP;
+    const in3d = C3.step !== 'remove';
+    const phases = (cu && cu.PHASES) || [];
+    const items = phases.map((p, i) => {
+      const st = cu.phaseState ? cu.phaseState(p.n) : 'todo';
+      return `<li class="stage-item cu-phase ${st} ${!in3d && cu.phase === p.n ? 'current' : ''}" data-cuphase="${p.n}" title="${esc(`${window.mdT ? window.mdT(STATE_WORD[st]) : STATE_WORD[st]} – ${window.mdT ? window.mdT(p.hint) : p.hint}`)}">
+        <span class="stage-n">${i + 1}</span><span class="stage-ic">${ICON[st]}</span><span class="stage-label">${esc(p.label)}</span></li>`;
+    });
+    const c3steps = STEPS.filter((s) => s.id !== 'remove');
+    if (c3steps.length) {
+      const st = WORST(c3steps.map((s) => stepState(s.id)));
+      items.push(`<li class="stage-item cu-phase ${st} ${in3d ? 'current' : ''}" data-c3step="${esc(in3d ? C3.step : (C3.last3d || 'camera'))}" title="${esc(`${window.mdT ? window.mdT(STATE_WORD[st]) : STATE_WORD[st]} – Czyszczenie 3D (beta): kamera 3D, karty, klucze, projekcja, eksport (C2–C6)`)}">
+        <span class="stage-n">${phases.length + 1}</span><span class="stage-ic">${ICON[st]}</span><span class="stage-label">Czyszczenie 3D</span></li>`);
+    }
+    list.innerHTML = items.join('');
+    const tabs = $('c3Tabs');
+    if (tabs) {
+      tabs.style.display = C3.clean && in3d && c3steps.length ? '' : 'none';
+      tabs.innerHTML = in3d ? c3steps.map((s) => { const st = stepState(s.id);
+        return `<button type="button" class="tab-btn c3-tab ${st}${C3.step === s.id ? ' active current' : ''}" data-c3step="${s.id}" title="${esc(`${window.mdT ? window.mdT(STATE_WORD[st]) : STATE_WORD[st]} – ${s.hint}`)}"><span class="c3-n">${s.n}</span> ${ICON[st]} ${esc(s.label)}</button>`; }).join('') : '';
+    }
     const hint = $('c3StepHint');
-    if (hint) { const s = STEPS.find((x) => x.id === C3.step); hint.textContent = `${s.n} ${s.label}: ${s.hint}`; }
+    if (hint) {
+      const p = phases.find((x) => x.n === (cu && cu.phase));
+      const s = STEPS.find((x) => x.id === C3.step);
+      const tr = (t) => (window.mdT ? window.mdT(t) : t);   // each part on its own: the glued sentence is not in the catalog
+      hint.textContent = in3d && s ? `${s.n} ${tr(s.label)}: ${tr(s.hint)}` : p ? `${tr(p.label)}: ${tr(p.hint)}` : '';
+    }
   }
 
   function setStep(id, opts = {}) {
     if (!STEPS.some((s) => s.id === id)) return;
     C3.step = id;
+    if (id !== 'remove') C3.last3d = id;   // „4 · Czyszczenie 3D” reopens the step left last
     if (!opts.noSave) saveStep();
     renderAll();
     if (id === 'remove' && C3.clean && window.MD_CLEANUP && window.MD_CLEANUP.reload) window.MD_CLEANUP.reload();
@@ -184,7 +237,14 @@
   // label and sentence are SEPARATE text nodes: static/i18n.js translates a node by its exact catalog entry first; one
   // node „Co robi: …” went through the placeholder patterns, where a generic pattern of the same length won for C3
   // („{0}: {1} nie w {2}”) and the description stayed Polish in the English UI
-  const what = (does, best) => `<div class="muted pp-hint c3-what"><span>Co robi:</span> <span>${does}</span></div><div class="muted pp-hint c3-what"><span>Najlepsze do:</span> <span>${best}</span></div>`;
+  // UI v4 (2026-12-04): the step's „Co robi / Najlepsze do” is behind the (i) in the pane's title (UI.infoText), text
+  // unchanged – label and sentence stay separate nodes for static/i18n.js (see above)
+  let whatN = 0;
+  const what = (does, best) => {
+    const key = `c3.what${++whatN}`;
+    infoText(key, { html: `<div class="c3-what"><span>Co robi:</span> <span>${does}</span></div><div class="c3-what"><span>Najlepsze do:</span> <span>${best}</span></div>` });
+    return infoBtn(key);
+  };
 
   function palettesHtml() {
     return [
@@ -194,7 +254,7 @@
         <label class="chk" title="Jedna ogniskowa na całe ujęcie (bez zoomu) – stabilniejszy solve"><input type="checkbox" id="c3SingleFocal" checked title="Jedna ogniskowa"> jedna ogniskowa</label>
         <label class="chk" title="Użyj linii horyzontu (morze / ziemia) jako więzu, gdy jest widoczna"><input type="checkbox" id="c3Horizon" checked title="Horyzont jako więz"> horyzont jako więz</label>
         <button type="button" class="btn btn-primary" id="c3Solve" style="width:100%" title="Policz kamerę 3D ujęcia: punkty COLMAP + ścieżki CoTracker3, wspólna optymalizacja (ogniskowa, dystorsja, poza w każdej klatce)">▶ Policz kamerę</button>
-        <button type="button" class="btn btn-secondary btn-sm" id="c3Static" style="width:100%;margin-top:4px" title="Ujęcie ze statywu, kamera się nie rusza: bez COLMAP – jedna poza dla wszystkich klatek. W kroku Karty „Zaproponuj” daje kartę „Plan” na wprost kamery: klucz z C4 przenosi się 1:1 na każdą klatkę (szybkie usuwanie LaMą / VOID)">📌 Kamera nieruchoma (bez liczenia)</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="c3Static" style="width:100%;margin-top:4px">📌 Kamera nieruchoma (bez liczenia)</button>${tip('c3.t1')}
         <div class="muted pp-hint" id="c3CamInfo"></div></div>`,
       `<div class="pts-palette c3-palette" id="c3PalCards" style="display:none">${head('Karty', 'kolejność = kto zasłania')}
         <div id="c3CardList" class="c3-list" title="Kolejność kart: góra = najbliżej kamery (zasłania karty niżej). Przeciągnij wiersz albo użyj ▲ / ▼"></div>
@@ -215,7 +275,7 @@
               <label title="Nigdy dłuższa przerwa między kluczami (0 = bez limitu)">Maks. odstęp<input type="number" id="c3AutoMax" class="form-input c3-num" min="0" max="5000" step="1" title="Maksymalny odstęp kluczy (klatki, 0 = bez limitu)"></label></div>
             <button type="button" class="btn btn-secondary btn-xs" id="c3KeyAuto" title="Policz błąd rzutu karty na zakresie pracy i dodaj klucze tam, gdzie przekracza próg (pierwsza wersja klucza = klatka plate'u). Istniejące klucze zostają">▶ Wyznacz klucze (automat)</button></div>
           <div id="c3OneBox" style="display:none">
-            <button type="button" class="btn btn-secondary btn-xs" id="c3KeyMaster" title="Jeden klucz karty w bieżącej klatce, złożony z czystego tła wszystkich klatek rzuconych przez kamerę 3D (płótno większe niż kadr). Czego nie widzi żadna klatka, zostaje zaznaczone jako obszar do dogenerowania">✦ Zbuduj klucz-sumę</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="c3KeyMaster">✦ Zbuduj klucz-sumę</button>${tip('c3.t2')}
             <div class="muted pp-hint">Klucz-suma powstaje w bieżącej klatce i zastępuje pozostałe klucze karty (są usuwane z dysku na stałe – przed tym zapytam).</div></div>
           <div class="muted pp-hint" id="c3KeyModeInfo"></div></div>
         <div class="pp-sec"><div class="zp-sub">Klucze</div>
@@ -229,12 +289,12 @@
           <div class="row c3-row"><input type="text" id="c3KeyPath" class="form-input" placeholder="ścieżka pliku PNG / EXR" title="Plik na tym komputerze, ten sam rozmiar co klucz">
             <button type="button" class="btn btn-secondary btn-xs" id="c3KeyImport" title="Wczytaj poprawiony klucz jako nową wersję (poprzednia zostaje do cofnięcia)">⬆ Wczytaj klucz</button></div></div>
         <div class="pp-sec">
-          <button type="button" class="btn btn-secondary btn-xs" id="c3KeyRebase" title="Klucze, które są całymi klatkami z modelu (np. VOID przemalowuje cały kadr): nowa wersja = oryginalny plate, a wypełnienie z modelu tylko w miejscu usuwanych obiektów z kroku C1 (z zapasem i miękką krawędzią, kolor dopasowany do plate'u). Klucze będące już plate'em zostają">⟲ Tło kluczy z plate'u</button></div>
+          <button type="button" class="btn btn-secondary btn-xs" id="c3KeyRebase">⟲ Tło kluczy z plate'u</button>${tip('c3.t3')}</div>
         <div class="pp-sec"><div class="zp-sub" title="Warstwy obszaru jak w „Poprawkach maski”: pędzel albo zamknięta krzywa, widoczność / krycie. Zaznaczenie na zwykłej klatce jest przenoszone na klucze">Obszary do dogenerowania</div>
           <div id="c3AreaMount" class="c3-areas"></div></div>
         <div class="pp-sec">
           <div class="muted pp-hint" id="c3GenHint">Zaznacz obszar w kluczu (pędzel, krzywa albo prostokąt) – przy zaznaczeniu pojawi się pasek: silnik, opis i „✦ Generuj”.</div>
-          <button type="button" class="btn btn-ghost btn-xs" id="c3GenPatch" title="Pasek generowania dla całej łaty wybranej wersji (tam, gdzie różni się od plate'u klatki klucza, z pasem łaty z C5) – bez zaznaczania. Np. FLUX 3 Image Klein + LoRA Restore z siłą 0,9 przerysowuje całe wypełnienie">✦ Cała łata…</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="c3GenPatch">✦ Cała łata…</button>${tip('c3.t4')}
           <button type="button" class="btn btn-ghost btn-xs" id="c3KeyUndo" title="Wróć do poprzedniej wersji klucza (nowsza zostaje na dysku)">↶ Poprzednia wersja klucza</button>
           <div class="muted pp-hint" id="c3KeyInfo"></div></div></div>`,
       `<div class="pts-palette c3-palette" id="c3PalProject" style="display:none">${head('Projekcja')}
@@ -245,9 +305,9 @@
         <div class="pp-sec"><div class="zp-sub" title="Jak łata z kluczy przechodzi w plate: obiekt + jego ślady (cień, kopnięty piasek) + miękka rampa na zewnątrz">Wtopienie łaty</div>
           <label class="chk" title="Podgląd złożenia na bieżącej klatce, liczony w przeglądarce przy każdym ruchu suwaka (bez dopasowania tonu i rozmycia ruchu – te dochodzą w „Policz”)"><input type="checkbox" id="c3BlendPreview" title="Podgląd wtopienia na żywo"> podgląd na żywo</label>
           <label class="zone-slider" title="Szerokość miękkiego przejścia łaty w plate, na zewnątrz od obiektu i jego śladów (px klatki)">Wtopienie (px) <span id="c3KeySoftV" class="muted"></span><input type="range" id="c3KeySoft" min="0" max="200" step="1"></label>
-          <label class="zone-slider" title="O ile px łata obejmuje więcej niż sam obiekt (alfa z C1): rozmyta ruchem krawędź i włosy leżą poza maską usuwania – bez poszerzenia zostaje cienki kontur usuniętego obiektu. Klucze to czyste tło, więc poszerzenie jest bezpieczne; działa tylko dla źródła „klucz”">Poszerzenie łaty (px) <span id="c3KeyGrowV" class="muted"></span><input type="range" id="c3KeyGrow" min="0" max="200" step="1"></label>
-          <div class="c3-band-row" title="Punkty pasa łaty (jak pas krawędzi w etapach wycinania, tylko strona zewnętrzna): żółty wąs = jak daleko łata sięga na zewnątrz w tym miejscu – dalej, żeby złapać cień, którego automat nie znalazł, albo bliżej. Przeciągnięcie = klucz tej klatki, między kluczami punkt idzie za obiektem">
-            <span class="zp-sub">Pas łaty</span>
+          <label class="zone-slider">Poszerzenie łaty (px) <span id="c3KeyGrowV" class="muted"></span>${tip('c3.t5')}<input type="range" id="c3KeyGrow" min="0" max="200" step="1"></label>
+          <div class="c3-band-row">
+            <span class="zp-sub">Pas łaty</span>${tip('c3.t6')}
             <button type="button" class="btn btn-ghost btn-xs" id="c3BandAdd" title="Dodaj punkt pasa łaty: klik przy krawędzi łaty = nowy punkt (klucz tej klatki); przeciągnij żółty wąs = jak daleko łata sięga na zewnątrz. Esc = koniec">⊕ Dodaj punkt</button>
             <button type="button" class="btn btn-ghost btn-xs" id="c3BandRemove" title="Usuń punkt pasa łaty: klik na punkt (albo PPM na punkcie). Esc = koniec">⊖ Usuń punkt</button>
             <button type="button" class="btn btn-ghost btn-xs" id="c3BandClear" style="display:none" title="Usuń klucze pasa łaty w tej klatce">🔑✕</button>
@@ -255,18 +315,18 @@
           <label class="chk" title="Cień i ślady obiektu (kopnięty piasek) w każdej klatce: tam, gdzie plate wyraźnie różni się od rzutu kluczy i styka się z obiektem"><input type="checkbox" id="c3KeyEffects" title="Usuwaj cień i ślady obiektu"> cień i ślady obiektu</label>
           <label class="zone-slider" title="Jak duża różnica plate / klucze liczy się jako ślad obiektu: mniej = łapie słabsze cienie, ale też więcej przypadkowych miejsc">Próg śladów <span id="c3KeyThrV" class="muted"></span><input type="range" id="c3KeyThr" min="0.02" max="0.5" step="0.01"></label>
           <div class="muted pp-hint" id="c3BlendInfo"></div>
-          <label class="chk" id="c3CleanFirstRow" title="Ujęcia z motion control: clear plate po wyrównaniu pasuje do każdej klatki bez projekcji – łata bierze najpierw clear plate, klucze i LaMa tylko tam, gdzie go nie ma albo nie pasuje. Uwaga: rzeczy ruchome (fale, chmury) i zmiana światła między przejazdami"><input type="checkbox" id="c3CleanFirst" title="Clear plate przed kluczami"> clear plate przed kluczami (motion control)</label>
+          <label class="chk" id="c3CleanFirstRow"><input type="checkbox" id="c3CleanFirst" title="Clear plate przed kluczami"> clear plate przed kluczami (motion control) ${tip('c3.t7')}</label>
           <div class="muted pp-hint" id="c3CleanFirstHint"></div>
-          <div class="c3-grain" title="Ziarno łaty: łata z kluczy (generatory, rzut) jest czystsza od plate'u, gdy materiał nie był odszumiony na wejściu – wtedy dokładamy jej ziarno o widmie plate'u, nowe w każdej klatce. Liczone w „Policz”; podgląd na żywo pokazuje łatę bez ziarna">
-            <div class="zp-sub">Ziarno</div>
+          <div class="c3-grain">
+            <div class="zp-sub">Ziarno ${tip('c3.t8')}</div>
             <label title="auto = ziarno tylko gdy plate jest wyraźnie bardziej zaszumiony od łaty (odszumiony plate = bez zmian); wł. = zawsze dokładaj brakujące ziarno; wył. = nigdy. Podgląd na żywo nie pokazuje ziarna">Ziarno łaty<select id="c3Grain" class="form-input">
               <option value="auto">auto</option><option value="off">wył.</option><option value="on">wł.</option></select></label>
             <label class="zone-slider" title="Mnoży brakujące ziarno (sqrt(plate² − łata²) w każdym paśmie częstotliwości): 1 = jak plate, mniej = delikatniej, więcej = mocniej. Podgląd na żywo nie pokazuje ziarna">Siła ziarna <span id="c3GrainStrengthV" class="muted"></span><input type="range" id="c3GrainStrength" min="0" max="2" step="0.05"></label>
             <div class="muted pp-hint" id="c3GrainInfo"></div></div></div>
-        <div class="pp-sec" id="c3HzSec"><div class="zp-sub" title="Morze to płaska karta: mały błąd kamery, obiektywu albo wysokości karty przesuwa rzucony horyzont o kilka px i łata robi schodek na styku z plate'em. Dopasowanie przesuwa rzut pionowo na horyzont plate'u, z płynnym wygaszeniem w górę i w dół">Horyzont</div>
+        <div class="pp-sec" id="c3HzSec"><div class="zp-sub">Horyzont ${tip('c3.t9')}</div>
           <label class="chk" title="Przesuń rzut kluczy pionowo tak, żeby jego horyzont leżał na horyzoncie plate'u (w „Policz” i w podglądzie na żywo). Horyzont plate'u: narysowana linia albo automat"><input type="checkbox" id="c3HzOn" title="Dopasuj horyzont"> Dopasuj horyzont</label>
           <label class="zone-slider" title="Na ile px w górę i w dół od horyzontu przesunięcie płynnie maleje do zera (dalej rzut zostaje bez zmian)">Zasięg dopasowania (px) <span id="c3HzFadeV" class="muted"></span><input type="range" id="c3HzFade" min="16" max="600" step="4"></label>
-          <div class="row c3-row"><button type="button" class="btn btn-ghost btn-xs" id="c3HzDraw" title="Narysuj linię horyzontu plate'u w bieżącej klatce edytorem krzywych (przeciągnij punkt, klik na linii = nowy punkt, Delete = usuń punkt, Esc = koniec). Między narysowanymi klatkami linia jest interpolowana, poza nimi działa automat">✎ Narysuj horyzont w tej klatce</button>
+          <div class="row c3-row"><button type="button" class="btn btn-ghost btn-xs" id="c3HzDraw">✎ Narysuj horyzont w tej klatce</button>${tip('c3.t10')}
             <button type="button" class="btn btn-ghost btn-xs" id="c3HzDel" title="Usuń narysowaną linię horyzontu z bieżącej klatki (znów działa automat)">🗑</button></div>
           <label class="chk" title="Pokaż na klatce horyzont plate'u (niebieska przerywana), horyzont rzutu kluczy (pomarańczowa) i narysowaną linię (żółta)"><input type="checkbox" id="c3HzLines" title="Pokaż linie horyzontu"> pokaż linie horyzontu</label>
           <div class="muted pp-hint" id="c3HzInfo"></div>
@@ -284,28 +344,23 @@
 
   function panesHtml() {
     return `<div class="stage-pane c3-pane" id="c3PaneCamera" style="display:none">
-        <div class="stage-title">C2 Kamera 3D</div>
-        ${what('liczy kamerę ujęcia w programie – punkty COLMAP i ścieżki CoTracker3, jedna wspólna optymalizacja; obiekty ruchome są pomijane.', 'ruchomej kamery, z której klucze kart mają być rzucane na każdą klatkę.')}
+        <div class="stage-title">C2 Kamera 3D ${what('liczy kamerę ujęcia w programie – punkty COLMAP i ścieżki CoTracker3, jedna wspólna optymalizacja; obiekty ruchome są pomijane.', 'ruchomej kamery, z której klucze kart mają być rzucane na każdą klatkę.')}</div>
         <div class="zp-sub">Raport solve'u</div><div id="c3CamReport" class="c3-report"></div></div>
       <div class="stage-pane c3-pane" id="c3PaneCards" style="display:none">
-        <div class="stage-title">C3 Karty</div>
-        ${what('dzieli świat na płaszczyzny (karty) – każda ma własne klucze i zasięg; projekcja i dogenerowanie jednej karty nie wchodzą na sąsiednią.', 'tła z wyraźnymi płaszczyznami: niebo, morze, piasek, ściana.')}
+        <div class="stage-title">C3 Karty ${what('dzieli świat na płaszczyzny (karty) – każda ma własne klucze i zasięg; projekcja i dogenerowanie jednej karty nie wchodzą na sąsiednią.', 'tła z wyraźnymi płaszczyznami: niebo, morze, piasek, ściana.')}</div>
         <div class="muted pp-hint">Podgląd siatki: przełącznik „Karty” u góry. Kolejność na liście = która karta zasłania którą.</div>
         <div id="c3CardsInfo" class="muted pp-hint"></div></div>
       <div class="stage-pane c3-pane" id="c3PaneKeys" style="display:none">
-        <div class="stage-title">C4 Klucze</div>
-        ${what('klucz = obraz karty w wybranej klatce, rzutowany przez kamerę na pozostałe; obszary klucza można dogenerować albo poprawić w Photoshopie (eksport / wczytanie).', 'usunięcia obiektu z ruchomego ujęcia jednym czystym obrazem na kartę.')}
+        <div class="stage-title">C4 Klucze ${what('klucz = obraz karty w wybranej klatce, rzutowany przez kamerę na pozostałe; obszary klucza można dogenerować albo poprawić w Photoshopie (eksport / wczytanie).', 'usunięcia obiektu z ruchomego ujęcia jednym czystym obrazem na kartę.')}</div>
         <div class="zp-sub">Wersje klucza</div><div id="c3KeyVersions" class="muted pp-hint"></div>
         <div class="zp-sub">Silniki</div>
         <div class="muted pp-hint">LaMa: szybko, małe obszary, bez opisu.</div>
         <div class="muted pp-hint">FLUX 3 Image Klein + LoRA Restore: przerysowanie większych obszarów z opisem; licencja FLUX Kommunity – użycie komercyjne tylko poniżej progu przychodu (szczegóły: Doktor → licencje).</div></div>
       <div class="stage-pane c3-pane" id="c3PaneProject" style="display:none">
-        <div class="stage-title">C5 Projekcja</div>
-        ${what('rzuca aktywne wersje kluczy wszystkich kart przez kamerę 3D na każdą klatkę zakresu, przycina do zasięgu kart i składa łatę w plate.', 'końcowego przebiegu po poprawieniu kluczy.')}
+        <div class="stage-title">C5 Projekcja ${what('rzuca aktywne wersje kluczy wszystkich kart przez kamerę 3D na każdą klatkę zakresu, przycina do zasięgu kart i składa łatę w plate.', 'końcowego przebiegu po poprawieniu kluczy.')}</div>
         <div class="zp-sub">Wyniki</div><div id="c3ProjInfo" class="muted pp-hint">Migotanie per karta, horyzont i wersje v### pojawią się po pierwszym przebiegu.</div></div>
       <div class="stage-pane c3-pane" id="c3PaneExport" style="display:none">
-        <div class="stage-title">C6 Eksport</div>
-        ${what('łata RGBA (Merge over w Nuke\'u) i plate „cleaned” są zapisywane przy każdym przebiegu; „Nuke” zapisuje skrypt .nk, który odtwarza projekcję: kamera 3D (Camera3 + .chan), karty (Card3D), klucze (Project3D), dystorsja (STMap), maska usuwania z ostatniego przebiegu.', 'dokończenia projekcji w Nuke\'u.')}
+        <div class="stage-title">C6 Eksport ${what('łata RGBA (Merge over w Nuke\'u) i plate „cleaned” są zapisywane przy każdym przebiegu; „Nuke” zapisuje skrypt .nk, który odtwarza projekcję: kamera 3D (Camera3 + .chan), karty (Card3D), klucze (Project3D), dystorsja (STMap), maska usuwania z ostatniego przebiegu.', 'dokończenia projekcji w Nuke\'u.')}</div>
         <div class="muted pp-hint" id="c3ExportInfo">Ścieżki i format: &lt;work&gt;/inpaint/v###/ (patch/, comp/).</div>
         <div class="muted pp-hint">W skrypcie nie ma dopasowania rozmycia ruchu, tonu ani zapasowego klucza tam, gdzie bieżący nie sięga – to robi przebieg C5.</div>
         <div class="c3-report" id="c3NukeInfo"></div></div>`;
@@ -400,7 +455,7 @@
     return `<div class="zp-sub">${esc(c.name)} – głębia</div>
       <div class="c3-depth-row" title="Klatka, z której mapy głębi powstaje powierzchnia karty (najlepiej klatka jej klucza)">Klatka odniesienia: <b>F${esc(d.frame != null ? d.frame : '—')}</b>
         <button type="button" class="btn btn-ghost btn-xs" data-c3depth="frame" title="Pobierz głębię bieżącej klatki i dopasuj ją do kamery 3D">Bieżąca klatka</button></div>
-      <label class="c3-depth-row" title="Skąd mapa głębi: DepthCrafter policzony w narzędziu (etap 0 „Głębia”) albo plate głębi ujęcia">Źródło
+      <label class="c3-depth-row" title="Skąd mapa głębi: DepthCrafter policzony w narzędziu („Głębia” w plate'ach) albo plate głębi ujęcia">Źródło
         <select class="form-input" data-c3dsrc>${srcs.map((s) => `<option value="${esc(s.id)}"${s.id === d.source ? ' selected' : ''}${s.available ? '' : ' disabled'}>${esc(s.label)}${s.available ? '' : ' – brak'}</option>`).join('') || `<option value="${esc(d.source || '')}">${esc(d.source || '—')}</option>`}</select></label>
       <label class="c3-depth-row" title="Jak zapisana jest mapa: dysparycja (bliżej = jaśniej, jak DepthCrafter) albo odległość Z">Zapis
         <select class="form-input" data-c3dconv><option value="disparity"${d.conv !== 'z' ? ' selected' : ''}>dysparycja (bliżej = jaśniej)</option><option value="z"${d.conv === 'z' ? ' selected' : ''}>odległość Z</option></select></label>
@@ -985,7 +1040,12 @@
 
   // ------------------------------------------------------------------------------------------------ wiring
   function wire() {
-    $('c3StepList').addEventListener('click', (e) => { const li = e.target.closest('[data-c3step]'); if (li) setStep(li.dataset.c3step); });
+    $('c3StepList').addEventListener('click', (e) => {
+      const ph = e.target.closest('[data-cuphase]');   // phases 1–3 of step C1 (static/cleanup.js setPhase)
+      if (ph) { if (window.MD_CLEANUP && window.MD_CLEANUP.setPhase) window.MD_CLEANUP.setPhase(+ph.dataset.cuphase); return; }
+      const li = e.target.closest('[data-c3step]'); if (li) setStep(li.dataset.c3step);
+    });
+    $('c3Tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-c3step]'); if (b) setStep(b.dataset.c3step); });
     $('c3ViewTabs').addEventListener('click', (e) => { const b = e.target.closest('[data-c3view]'); if (b) setView(b.dataset.c3view); });
     // C2
     $('c3Solve').addEventListener('click', () => {
@@ -1133,14 +1193,14 @@
   const PROMPT_ENGINES = ['qwen21_edit', 'klein_restore'];
   function genBarHtml() {
     return `<div class="c3-genbar" id="c3GenBar" style="display:none" title="Dogenerowanie zaznaczonego obszaru klucza">
-      <select id="c3Engine" class="form-input c3-gen-engine" title="LaMa – szybko, małe obszary, bez opisu; Qwen-Image-2.1 – zalecany do usuwania obiektu z dużych obszarów (edycja wycinka poleceniem, ok. 40 s, licencja tylko niekomercyjna); FLUX 3 Image Klein + LoRA Restore – odtworzenie faktury, nie do wypełniania dziur"></select>
+      <select id="c3Engine" class="form-input c3-gen-engine"></select>${tip('c3.t11')}
       <input type="text" id="c3Prompt" class="form-input c3-gen-prompt" placeholder="Opisz, co ma być w obszarze (opcjonalnie)" title="Co ma być w obszarze po usunięciu, np. „mokry piasek, ślady stóp, fale” – puste = domyślne zdanie LoRA Restore. Enter = Generuj">
       <label class="chk" id="c3SoftenRow" title="FLUX 3 Image Klein + LoRA Restore: rozmycie odniesienia w obszarze + drugi przebieg – mniej widoczne szwy"><input type="checkbox" id="c3Soften" title="Zmiękcz szwy"> zmiękcz szwy</label>
       <button type="button" class="btn btn-primary btn-xs" id="c3Regen" title="Dogeneruj obszar klucza wybranym silnikiem z wybranej wersji → nowa wersja klucza (wersja bazowa zostaje)">✦ Generuj</button>
       <label class="c3-gen-opt" title="Wersja klucza, od której zaczyna się ten krok (domyślnie aktywna) – ten sam krok z innym silnikiem albo ustawieniem z tej samej bazy daje wersje do porównania">Z wersji: <select id="c3GenBase" class="form-input"></select></label>
       <label class="c3-gen-opt" title="Zaznaczenie = obszary narysowane w kluczu (pędzel, krzywa, prostokąt). Cała łata = całe miejsce, w którym wersja bazowa różni się od plate'u klatki klucza, z pasem łaty z C5 – nie trzeba nic zaznaczać">Obszar: <select id="c3GenArea" class="form-input">
         <option value="marked">zaznaczenie</option><option value="patch">cała łata</option></select></label>
-      <label class="c3-gen-opt" id="c3StrengthRow" title="FLUX 3 Image Klein + LoRA Restore: siła przerysowania (denoise). 1,0 = rysuje od nowa; mniej = trzyma się tego, co jest (start z obrazu wersji bazowej). Domyślnie 1,0 dla zaznaczenia, 0,9 dla całej łaty">Siła <span id="c3StrengthV" class="muted"></span><input type="range" id="c3Strength" min="0.3" max="1" step="0.05"></label>
+      <label class="c3-gen-opt" id="c3StrengthRow">Siła <span id="c3StrengthV" class="muted"></span>${tip('c3.t12')}<input type="range" id="c3Strength" min="0.3" max="1" step="0.05"></label>
       <div class="muted c3-gen-why" id="c3EngWhy"></div></div>`;
   }
   // key steps (user 2026-11-10): base version, area (zaznaczenie / cała łata), FLUX 3 Image Klein strength per area
@@ -1471,13 +1531,13 @@
   // (`void`, `seedvr2`: gate of engine/stage_models.cleanup3d_tools – configured in config.local.json, Doctor).
   const VOID_STATUS = { running: 'przerwany albo trwa', failed: 'błąd', cancelled: 'przerwany' };
   function voidHtml() {
-    return `<div class="pp-sec" id="c3VoidBox"><div class="zp-sub" title="VOID (Netflix) usuwa ruchomy obiekt z całego ujęcia razem z jego skutkami (cień, ślady). Liczony raz na zakresie pracy w 1344×768; klucze biorą z niego wypełnienie: oryginalny plate + VOID tylko w miejscu obiektu i jego śladów">VOID – wypełnienie ujęcia</div>
+    return `<div class="pp-sec" id="c3VoidBox"><div class="zp-sub">VOID – wypełnienie ujęcia ${tip('c3.t13')}</div>
       <input type="text" id="c3VoidPrompt" class="form-input" placeholder="Co widać po usunięciu (opis tła, po angielsku)" title="Opis ujęcia PO usunięciu obiektu dla VOID, np. „an empty sandy beach at sunset, calm sea” – puste = zdanie ogólne">
       <div class="row c3-row"><button type="button" class="btn btn-secondary btn-xs" id="c3VoidRun" title="Policz VOID na zakresie pracy (obiekty z kroku C1, długo – kilka minut na GPU), potem nowe wersje istniejących kluczy wszystkich kart: plate + wypełnienie VOID tylko w miejscu obiektu i jego śladów">▶ Policz VOID</button>
         <button type="button" class="btn btn-ghost btn-xs" id="c3VoidKeys" title="Nowe wersje kluczy wszystkich kart z ostatniego przebiegu VOID (bez ponownego liczenia) – np. po dodaniu kluczy">⟲ Klucze z VOID</button></div>
       <div class="muted pp-hint" id="c3VoidInfo"></div>
       <div id="c3VoidInstall"></div>
-      <button type="button" class="btn btn-secondary btn-xs" id="c3SeedVR2" title="SeedVR2 podbija łatę kluczy wybranej karty: jeden wycinek wokół obiektu, klucze jako jeden klip (spójna faktura – najlepiej przy gęstych kluczach, co 2–4 klatki), wynik wklejany w plate tylko w miejscu łaty. Nowa wersja każdego klucza (poprzednia zostaje do cofnięcia)">⇧ SeedVR2: podbij klucze karty</button>
+      <button type="button" class="btn btn-secondary btn-xs" id="c3SeedVR2">⇧ SeedVR2: podbij klucze karty</button>${tip('c3.t14')}
       <div class="muted pp-hint" id="c3SvInfo"></div><div id="c3SvInstall"></div></div>`;
   }
   // Not installed: a short card (what it brings, download size, the GPU memory verdict for THIS card – engine/vram_fit)
@@ -1557,7 +1617,8 @@
     if (C3.ready) return;
     const bar = $('stageBar'); const panel = $('stagePanel'); const cw = $('canvasWrapper');
     if (!bar || !panel) return;
-    bar.insertAdjacentHTML('beforeend', `<ol class="stage-list c3-steps" id="c3StepList" style="display:none" title="Kroki Czyszczenia: ✔ zielone = policzone · ↻ pomarańczowe = do przeliczenia · ○ szare = jeszcze nie policzone"></ol>
+    bar.insertAdjacentHTML('beforeend', `<ol class="stage-list c3-steps" id="c3StepList" style="display:none" title="Fazy Czyszczenia: ✔ zielone = policzone · ↻ pomarańczowe = do przeliczenia · ○ szare = jeszcze nie policzone"></ol>
+      <div class="c3-tabs" id="c3Tabs" style="display:none" role="tablist" aria-label="Kroki Czyszczenia 3D"></div>
       <div class="stage-hint c3-hint" id="c3StepHint" style="display:none"></div>`);
     panel.insertAdjacentHTML('beforeend', panesHtml());
     if (cw) {
@@ -1585,7 +1646,7 @@
     get key() { return C3.key ? { ...C3.key } : null; }, selectKey,
     get state() { return C3.state; },
     get view() { return C3.view; }, setView,
-    refresh, onMode,
+    refresh, onMode, renderBar,
     areaMount: () => $('c3AreaMount'),
     extentMount: () => $('c3ExtentMount'),
     setCardExtent(id, areas, frame) {

@@ -231,5 +231,49 @@ window.UI = (() => {
     }
     menu(anchor, items);
   }
-  return { esc, read, api, toast, dialog, form, confirmDelete, bytes, copyText, menu, exportMenu, exportBtn };
+  // THE (i) popup (UI v4, user decision 2026-12-04, docs/PLAN_UI_PROSTY.md p. 4): long descriptions („Co robi /
+  // Najlepsze do”, engine and option help) are not printed in the panels – a small (i) next to the stage / engine /
+  // option opens them. One popup at a time; Esc, a click outside or a second click on the same (i) closes it.
+  //   UI.infoText(key, {title, html})  register a text once (html may be a function → built when opened)
+  //   UI.infoBtn(key, title?)          the (i) button as an HTML string (data-info="key"), for template literals
+  //   UI.info(anchor, html, {title})   open a popup directly (no registry)
+  // A click on any [data-info] element opens its registered text (delegated – buttons built later work too).
+  const INFO = {};
+  let openInfo = null;
+  function closeInfo() { if (openInfo) { openInfo.remove(); openInfo = null; } }
+  function infoText(key, def) { INFO[key] = def; }
+  function infoBtn(key, title = 'Opis') {
+    return `<button type="button" class="md-info" data-info="${esc(key)}" title="${esc(title)}" aria-label="${esc(title)}">i</button>`;
+  }
+  function info(anchor, html, { title = '' } = {}) {
+    const was = openInfo && openInfo.anchor === anchor;
+    closeInfo();
+    if (was) return null;
+    const p = document.createElement('div');
+    p.className = 'md-info-pop'; p.anchor = anchor; p.setAttribute('role', 'dialog');
+    p.innerHTML = `${title ? `<div class="md-info-title">${esc(title)}</div>` : ''}<div class="md-info-body">${html}</div>`;
+    document.body.appendChild(p);
+    const r = anchor.getBoundingClientRect();
+    const left = Math.min(r.left, window.innerWidth - p.offsetWidth - 8);
+    const top = r.bottom + p.offsetHeight + 6 > window.innerHeight ? r.top - p.offsetHeight - 6 : r.bottom + 6;
+    p.style.left = `${Math.max(8, left)}px`; p.style.top = `${Math.max(8, top)}px`;
+    openInfo = p;
+    return p;
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-info]');
+    if (!b) return;
+    const def = INFO[b.dataset.info];
+    if (!def) return;
+    e.preventDefault(); e.stopPropagation();
+    const html = typeof def.html === 'function' ? def.html() : def.html;
+    info(b, html, { title: def.title || '' });
+  }, true);
+  document.addEventListener('mousedown', (e) => {
+    if (openInfo && !openInfo.contains(e.target) && !(e.target.closest && e.target.closest('[data-info]') === openInfo.anchor)) closeInfo();
+  }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeInfo(); });
+
+  return { esc, read, api, toast, dialog, form, confirmDelete, bytes, copyText, menu, exportMenu, exportBtn,
+           info, infoText, infoBtn, closeInfo };
 })();

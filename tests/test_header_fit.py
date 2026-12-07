@@ -62,8 +62,9 @@ function run(avail, widths) {
   return { folded, fits: total() <= avail };
 }
 // 2026-10-22 (evening): the shot info, the ComfyUI status and the language left the top bar for the compare row
-const w = { reportBtn: 130, overlayStyle: 280, plateSelectorPill: 330, rest: 600 };
-const w2 = { reportBtn: 130, overlayStyle: 180, plateSelectorPill: 330, rest: 600 };
+// UI v5 (2026-12-05): the plate pair moved to the compare row – the header folds the report button, then the layers
+const w = { reportBtn: 130, overlayStyle: 280, rest: 900 };
+const w2 = { reportBtn: 130, overlayStyle: 180, rest: 900 };
 console.log(JSON.stringify([run(5000, w), run(1300, w), run(1000, w), run(680, w), run(300, w), run(1400, w2)]));
 """
     r = subprocess.run([node, "-e", script, str(STATIC / "header_fit.js")], capture_output=True, text=True, timeout=60)
@@ -73,6 +74,6 @@ console.log(JSON.stringify([run(5000, w), run(1300, w), run(1000, w), run(680, w
     assert wide == {"folded": [], "fits": True}
     # least important first, stops once it fits
     assert mid["folded"] == ["reportBtn"] and mid["fits"]
-    assert narrow["folded"] == ["reportBtn", "overlayStyle"] and narrow["fits"]
-    assert tiny["folded"] == _fold_order() and tiny["fits"]
+    assert narrow["folded"] == ["reportBtn", "overlayStyle"] and narrow["fits"]   # UI v5: the plate pair left the header (compare row)
+    assert tiny["folded"] == _fold_order() and not tiny["fits"]   # UI v5: 680 px is below the unfoldable rest
     assert impossible["folded"] == _fold_order() and not impossible["fits"]  # never loops, never folds the rest

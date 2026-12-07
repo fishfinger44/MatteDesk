@@ -160,15 +160,21 @@ assert(window.MD_CLEANUP.mode === 'clean', 'clean mode');
 assert(shown('stageBar'), 'stage bar visible in Cleanup mode');
 assert(shown('c3StepList') && shown('c3StepHint'), 'c3 step list shown');
 assert(!shown('stageList') && !shown('stageHint') && !shown('stageObjectBox'), 'object stage bar hidden');
+// UI v5 (2026-12-05): the bar = the phases of C1 (Inpaint; „Co usunąć” and „Wersje” merged into it) + „Czyszczenie 3D”,
+// whose steps C2–C6 are tabs (#c3Tabs) shown only inside that phase
 const items = [...document.querySelectorAll('#c3StepList .stage-item')];
-assert(items.length === 6, `6 steps (${items.length})`);
-assert(items.map((li) => li.querySelector('.stage-n').textContent).join(',') === 'C1,C2,C3,C4,C5,C6', 'step numbers');
-assert(items.map((li) => li.querySelector('.stage-label').textContent).join('|') === 'Inpaint (beta)|Kamera 3D|Karty|Klucze|Projekcja|Eksport', 'step labels');
-const li = (id) => document.querySelector(`#c3StepList [data-c3step="${id}"]`);
-assert(li('camera').classList.contains('done') && li('camera').querySelector('.stage-ic').textContent === '✔', 'camera ✔ done');
-assert(li('cards').classList.contains('stale') && li('cards').querySelector('.stage-ic').textContent === '↻', 'cards ↻ stale');
-assert(li('keys').classList.contains('todo') && li('keys').querySelector('.stage-ic').textContent === '○', 'keys ○ todo');
-assert(li('remove').classList.contains('current'), 'C1 current by default');
+assert(items.length === 2, `2 phases (${items.length})`);
+assert(items.map((li) => li.querySelector('.stage-n').textContent).join(',') === '1,2', 'phase numbers');
+assert(items.map((li) => li.querySelector('.stage-label').textContent).join('|') === 'Inpaint|Czyszczenie 3D', 'phase labels');
+const ph4el = () => document.querySelectorAll('#c3StepList .stage-item')[1];
+const ph4 = items[1];
+assert(ph4.classList.contains('stale') && ph4.querySelector('.stage-ic').textContent === '↻', '3D phase = worst of C2–C6 (cards ↻)');
+assert(items[0].classList.contains('current') && window.MD_CLEANUP.phase === 2, 'Inpaint current by default');
+assert(!shown('c3Tabs'), 'no C2–C6 tabs in C1');
+const phaseLi = (k) => document.querySelector(`#c3StepList [data-cuphase="${k}"]`);   // the list is redrawn on each change
+assert(shown('cuPal') && shown('cuCompPal'), 'Inpaint: the Inpaint palette + band and protection (right panel)');
+assert(shown('cuVersions') && shown('cuGrain'), 'Inpaint: versions on top of the right panel, the grain under the band');
+const li = (id) => document.querySelector(`#c3Tabs [data-c3step="${id}"]`) || document.querySelector(`#c3StepList [data-c3step="${id}"]`);
 // C1 = the MVP panel, unchanged ids
 assert(shown('cleanupPanel') && !shown('objPane'), 'C1 shows the cleanup panel, object pane hidden');
 for (const id of ['cuObjects', 'cuGrow', 'cuSoft', 'cuHoldout', 'cuFill', 'cuPreview', 'cuRun', 'cuVersions']) assert($(id), `C1 id ${id}`);
@@ -178,14 +184,18 @@ assert(shown('c3ViewTabs') && !shown('viewModeTabs'), 'preview switch replaces t
 assert(document.body.classList.contains('c3-on'), 'body c3-on');
 
 // ---------------------------------------------------------------- C2 camera
-li('camera').click();
+ph4el().click();
 await wait();
+assert(shown('c3Tabs') && document.querySelectorAll('#c3Tabs [data-c3step]').length === 5, 'C2–C6 tabs');
+assert(li('camera').classList.contains('done') && li('camera').textContent.includes('✔'), 'camera ✔ done');
+assert(li('cards').classList.contains('stale') && li('cards').textContent.includes('↻'), 'cards ↻ stale');
+assert(li('keys').classList.contains('todo') && li('keys').textContent.includes('○'), 'keys ○ todo');
 assert(C3.step === 'camera' && li('camera').classList.contains('current'), 'C2 current');
 assert(!shown('cleanupPanel') && shown('c3PaneCamera') && shown('c3PalCamera'), 'C2 pane + palette');
 assert(window.localStorage.getItem('md_c3_step:D:/W/shot/matte_desk') === 'camera', 'step remembered per project');
 const rep = $('c3CamReport').textContent;
 assert(rep.includes('0.43') && rep.includes('1.50') && rep.includes('F77') && rep.includes('F12'), `solve report: ${rep}`);
-assert($('c3PaneCamera').textContent.includes('Co robi:') && $('c3PaneCamera').textContent.includes('Najlepsze do:'), 'Co robi / Najlepsze do');
+assert($('c3PaneCamera').querySelector('.stage-title').textContent.includes('C2 Kamera 3D'), 'pane title (Co robi / Najlepsze do: behind the (i), UI v4)');
 document.querySelector('#c3CamReport [data-c3jump="77"]').click();
 assert(viewer.currentFrame === 77, 'worst frame jump');
 assert(document.querySelectorAll('#c3Moving input[data-c3mv]').length === 2, 'moving objects list');

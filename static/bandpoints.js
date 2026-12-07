@@ -278,7 +278,7 @@
       ? `<span class="muted" title="Ten etap ma własną kopię pasa – suwaków i punktów; zmiany wspólnego pasa obiektu go nie dotyczą">✂ ${tr('własny pas')} · ${me.points} ${pk(me.points)}</span>${idle}
          <button type="button" class="btn btn-ghost btn-xs" data-bm="shared" title="Wróć do wspólnego pasa obiektu – ten etap znów czyta wspólne suwaki i punkty; własne punkty tego etapu zostaną usunięte">🔗 ${tr('wróć do wspólnego')}</button>
          ${me.points ? `<button type="button" class="btn btn-ghost btn-xs" data-bm="from" title="Punkty tego etapu stają się wspólnym pasem obiektu – zmienią się wszystkie etapy na wspólnym pasie (↻)">⇧ ${tr('ustaw jako wspólny')}</button>` : ''}`
-      : `<span class="muted" title="Jeden pas dla etapów 3 / 4 / 5 / 7 – te same suwaki (pas, wcięcie, wtopienia) i punkty; zmiana suwaka lub punktu = ↻ we wszystkich etapach na wspólnym pasie">🔗 ${tr('pas obiektu (wspólny)')} · ${d.points} ${pk(d.points)}${keys ? ` · ${tr('klucze')} ${keys}` : ''}</span>${idle}
+      : `<span class="muted" title="Jeden pas dla wszystkich silników krawędzi – te same suwaki (pas, wcięcie, wtopienia) i punkty; zmiana suwaka lub punktu = ↻ we wszystkich etapach na wspólnym pasie">🔗 ${tr('pas obiektu (wspólny)')} · ${d.points} ${pk(d.points)}${keys ? ` · ${tr('klucze')} ${keys}` : ''}</span>${idle}
          <button type="button" class="btn btn-ghost btn-xs" data-bm="own" title="Odłącz → własny pas: ten etap dostaje kopię suwaków i punktów i dalej zmiany wspólnego pasa go nie dotyczą">⛓ ${tr('odłącz')}</button>`;
     // „Wcięcie: cały rdzeń” (user decision 2026-10-29): the band covers the whole core – the model replaces it everywhere,
     // „Wtopienie wcięcia” keeps that much core around the middle of each part (0 = nothing of the core is left)
@@ -480,7 +480,7 @@
     const q = Object.entries(params || {}).map(([kk, v]) => `${kk}=${encodeURIComponent(v)}`).join('&');
     const L = B.lines[`${key(f)}|${q}`];
     if (L && L.error) return `Podgląd pasa F${f}: ${L.error}`;
-    return L && L.approx ? `Podgląd pasa F${f}: przybliżony – liczę dokładną maskę 1+2 obszaru roboczego (raz, w tle)…` : '';
+    return L && L.approx ? `Podgląd pasa F${f}: przybliżony – liczę dokładną rdzeń + poprawki obszaru roboczego (raz, w tle)…` : '';
   }
   function draw(ctx, img, k, f) {
     if (!on() || !pvShown()) return;
@@ -525,7 +525,8 @@
       const cb = $(isZone() ? 'zpBandPv' : { matanyone: 'ePv', videomama: 'vmPvBand', ltx: 'lxPvBand', c1: 'cuBandPv' }[STAGE_OF()]);
       if (cb && !cb.checked) { cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); }
     }
-    V().canvas.style.cursor = tool() ? 'crosshair' : ''; info(); V().render(); }
+    // the one cursor rule (objects.js toolCursor; 2026-12-05): a working band tool = crosshair, else whatever the rail says
+    V().canvas.style.cursor = tool() ? 'crosshair' : (window.MD && window.MD.toolCursor ? window.MD.toolCursor() : ''); info(); V().render(); }
   function wire(cv) {
     cv.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || (window.mdAltHeld ? window.mdAltHeld(e) : e.altKey) || !on()) return;
@@ -617,8 +618,8 @@
   function info() {
     const el = $(`${PFX()}BandInfo`); if (!el || !on()) return;
     const f = V().currentFrame; const n = pts(f).length;
-    if (B.tracking) { el.textContent = '⏳ śledzę punkty (CoTracker3) – na razie położenie z najbliższego klucza'; return; }
     if (isC3d()) {
+      if (B.tracking) { el.textContent = '⏳ śledzę punkty (CoTracker3) – na razie położenie z najbliższego klucza'; return; }
       el.textContent = tool() === 'band_add' ? (isC1() ? 'klik przy obrysie obiektu = nowy punkt; żółty wąs = jak daleko łata sięga (Esc = koniec)' : 'klik przy krawędzi łaty = nowy punkt; żółty wąs = jak daleko łata sięga (Esc = koniec)')
         : tool() === 'band_remove' ? 'klik na punkt = usuń punkt (Esc = koniec)'
           : (n ? `${n} ${tr(n === 1 ? 'punkt' : 'pkt')} · klucze: ${allKeys().map((k) => 'F' + k).join(' ')} · PPM na punkcie = usuń`
@@ -626,12 +627,11 @@
       const c = $(`${PFX()}BandClear`); if (c) { c.style.display = n ? '' : 'none'; c.disabled = !hasKeyAt(f); }
       return;
     }
-    el.textContent = tool() === 'band_add' ? 'klik przy krawędzi bazy = nowy punkt (Esc = koniec)'
-      : tool() === 'band_remove' ? 'klik na punkt = usuń punkt (Esc = koniec)'
-        : (n ? `${n} ${tr(n === 1 ? 'punkt' : 'pkt')} · klucze: ${allKeys().map((k) => 'F' + k).join(' ')} · PPM na punkcie = usuń`
-          : 'brak – pas o stałej szerokości z suwaków; narzędzie „Dodaj punkt” (G) na pasku po lewej');
+    // edge palettes (user request 2026-12-06): no per-frame text and no button appearing / vanishing – the palette kept
+    // changing its height while scrubbing; the points / keys are on the timeline (triangles), the tools say how to use them
+    el.textContent = ''; el.hidden = true;
     const clr = $(`${PFX()}BandClear`);
-    if (clr) { clr.style.display = n ? '' : 'none'; clr.disabled = !hasKeyAt(f); }
+    if (clr) { clr.style.display = ''; clr.disabled = !hasKeyAt(f); }
   }
   function onFrame() { if (on()) { if (!st(V().currentFrame)) load(V().currentFrame); renderLane(); info(); } else renderLane(); }
   function reset() { B.data = {}; B.keyset = null; B.lines = {}; B.lastLines = {}; B.undo = []; B.live = null; B.drag = null; renderLane(); }
@@ -643,7 +643,7 @@
   function exportMenu(btn) {
     const stage = STAGE_OF();
     const c1 = stage === 'c1';
-    const off = !EXPORTABLE(stage) ? 'eksport pasa: tylko etapy 3 / 4 / 5 / 7 obiektu i pas łaty C1' : (!c1 && !obj()) ? 'brak wybranego obiektu' : '';
+    const off = !EXPORTABLE(stage) ? 'eksport pasa: tylko silniki krawędzi obiektu i pas łaty C1' : (!c1 && !obj()) ? 'brak wybranego obiektu' : '';
     const get = (fmt, what = 'band') => () => H.api('POST', c1 ? `/api/cleanup/band/export?fmt=${fmt}&what=${what}`
       : `/api/object/${encodeURIComponent(obj())}/stage_band/${encodeURIComponent(stage)}/export?fmt=${fmt}&what=${what}`);
     // + the band's tracker (2026-11-23): the band points (CoTracker3) + the mask centre – Nuke Tracker4 / After Effects nulls
@@ -668,8 +668,8 @@
   // its element ids and its model name. `slider(kind, model)` = the attribute strings for the stage's own <input id=…>
   const SLIDER_ORDER = ['out', 'in', 'feather', 'outFeather'];
   const SLIDERS = {
-    out: [120, 400, 'Pas na zewnątrz', (m) => `Jak daleko poza krawędź maski bazowej sięga pas (zewnętrzna przerywana linia), w którym ${m} decyduje o alfie (kosmyki, rozmycie). Punkty pasa kształtują go wzdłuż obrysu, suwak skaluje cały pas – tak samo w etapach 3 / 4 / 5 / 7. Suwak 0–120 px, w polu do 400`],
-    in: [40, 200, 'Wcięcie w rdzeń', (m) => `Ile px w głąb maski bazowej oddajemy ${m} (wewnętrzna przerywana linia pasa); dalej w środku alfa = 1. Punkty pasa kształtują je wzdłuż obrysu – tak samo w etapach 3 / 4 / 5 / 7. Suwak 0–40 px, w polu do 200`],
+    out: [120, 400, 'Pas na zewnątrz', (m) => `Jak daleko poza krawędź maski bazowej sięga pas (zewnętrzna przerywana linia), w którym ${m} decyduje o alfie (kosmyki, rozmycie). Punkty pasa kształtują go wzdłuż obrysu, suwak skaluje cały pas – tak samo we wszystkich silnikach krawędzi. Suwak 0–120 px, w polu do 400`],
+    in: [40, 200, 'Wcięcie w rdzeń', (m) => `Ile px w głąb maski bazowej oddajemy ${m} (wewnętrzna przerywana linia pasa); dalej w środku alfa = 1. Punkty pasa kształtują je wzdłuż obrysu – tak samo we wszystkich silnikach krawędzi. Suwak 0–40 px, w polu do 200`],
     feather: [40, 200, 'Wtopienie wcięcia', (m) => `Na ilu px od wewnętrznej krawędzi pasa rdzeń przechodzi w wynik ${m} (cieńsza przerywana linia); nie nachodzi na wtopienie krawędzi zewnętrznej. 0 = twarde przejście`],
     outFeather: [80, 200, 'Wtopienie krawędzi zewn.', (m) => `Na ilu px od ZEWNĘTRZNEJ krawędzi pasa wynik ${m} przechodzi w rdzeń (zwykle czerń) – cieńsza przerywana linia. Nie nachodzi na wtopienie wcięcia. 0 = twarde cięcie`],
   };
@@ -682,7 +682,7 @@
              num: `type="number" min="0" max="${nmax}" step="1" class="form-input edge-num" title="${nt}"` };
   }
   const setSliderKeys = (stage, o) => { SK[stage] = o; };
-  window.MD_BANDPTS = { init, draw, drawLines, strokeLines, lineNote, onTool, slider, SLIDER_ORDER, pointsAt: (f) => pts(f), watchMask12, onFrame, reset, dirty, undo, hasKeyAt, deleteKeyAt, copyFrom, copyKeyAt, pasteKeyAt, keyKinds: () => (isC3d() ? [] : ['band']), ownerOf: () => owner(), setLive,
+  window.MD_BANDPTS = { init, draw, drawLines, strokeLines, lineNote, onTool, toolOn: () => !!tool(), slider, SLIDER_ORDER, pointsAt: (f) => pts(f), watchMask12, onFrame, reset, dirty, undo, hasKeyAt, deleteKeyAt, copyFrom, copyKeyAt, pasteKeyAt, keyKinds: () => (isC3d() ? [] : ['band']), ownerOf: () => owner(), setLive,
                         keyedAt, setSliderKeys, setSliderKey, hasSliderKey,
                         renderLane, info, stage: STAGE_OF, renderMode, renderModeInto, exportMenu, ready: false };
 })();

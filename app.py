@@ -73,6 +73,48 @@ logging.getLogger("uvicorn.access").addFilter(_QuietPolling())
 
 
 
+def _comfy_client() -> ComfyClient:
+    """The open project's ComfyClient – rebuilt when the ComfyUI address in config changed since it was made (Doctor:
+    port / ComfyUI in use, adopted port of a running ComfyUI). MatteDesk-dev issue 18: the port was set to 8000 in the
+    Doctor, the client of the open project still asked 8189 and VideoMaMa reported every node as missing."""
+    c = STATE.get("comfy_client")
+    cfg = load_config()
+    addr = (getattr(c, "host", None), getattr(c, "port", None))
+    if c is None or (addr[1] is not None and (addr[0], int(addr[1])) != (cfg.get("comfy_host"),
+                                                                         int(cfg.get("comfy_port") or 8188))):
+        c = ComfyClient.from_config()
+        if STATE.get("comfy_client") is not None:
+            STATE["comfy_client"] = c
+    return c
+
+
+def _comfy_idle() -> bool:
+    """Nothing computes: no MatteDesk job and an empty ComfyUI queue (a ComfyUI that does not answer counts as busy)."""
+    from engine.jobs import JOBS
+    if JOBS.running():
+        return False
+    q = _comfy_client().get_queue()
+    return not q.get("busy") and "error" not in q
+
+
+def _comfy_handover_loop() -> None:
+    import time as _time
+    from engine import comfy_launch
+    while True:
+        _time.sleep(3.0)
+        try:
+            if comfy_launch.handover_tick(load_config(), _comfy_idle) == "handed":
+                logging.getLogger("matte_desk").info("ComfyUI: serwer MatteDesk zamknięty – przejmuje Comfy Desktop")
+        except Exception as e:  # noqa: BLE001 – never kill the loop
+            logging.getLogger("matte_desk").debug("comfy handover: %s", e)
+
+
+def _comfy_port_changed(_port: int) -> None:
+    """engine.comfy_launch adopted the port of an already running ComfyUI: the open project's client follows it."""
+    if STATE.get("comfy_client") is not None:
+        STATE["comfy_client"] = ComfyClient.from_config()
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     try:   # weights outside ComfyUI's folders (HF cache): set before any worker / ComfyUI autostart inherits the env
@@ -82,7 +124,11 @@ async def _lifespan(_app: FastAPI):
     _reopen_last_project()
     try:   # ComfyUI chosen in the Doctor, started in the background when it is not running (comfy_autostart)
         from engine import comfy_launch
+        if _comfy_port_changed not in comfy_launch.PORT_LISTENERS:
+            comfy_launch.PORT_LISTENERS.append(_comfy_port_changed)
         comfy_launch.autostart(load_config())
+        if comfy_launch._finder_on():   # Comfy Desktop opened later: our server of its install gives way when idle
+            threading.Thread(target=_comfy_handover_loop, daemon=True, name="comfy-handover").start()
     except Exception as e:  # never block the MatteDesk start
         logging.getLogger("matte_desk").warning("autostart ComfyUI: %s", e)
     # the slow ComfyUI-Python checks of the Doctor, in the background: the first „Doktor” then opens in ~1–3 s
@@ -420,7 +466,7 @@ def jobs_details():
 
     def build():
         try:
-            client = STATE.get("comfy_client") or ComfyClient.from_config()
+            client = _comfy_client()
         except Exception:
             client = None
         return job_details(client, JOBS.snapshot())
@@ -634,7 +680,7 @@ def _report_package(req: ReportRequest):
             objs, obj_data, key_prompts = [], [], {}
     anon = report.secrets_of(cfg, STATE, objs, engine_config.REPO_DIR)
     project = report.project_summary(obj_data, key_prompts, (STATE.get("manifest") or {}).get("plates") or {}, anon)
-    client = STATE.get("comfy_client") or ComfyClient.from_config()
+    client = _comfy_client()
     from engine.sysinfo import gpu_info
 
     def doctor():
@@ -895,18 +941,23 @@ def comfy_health():
     """Banner 'ComfyUI nie odpowiada': up | down | busy + the launch state (polled every few seconds by comfy_watch.js)."""
     from engine import comfy_launch
     cfg = load_config()
+    port = int(cfg.get("comfy_port") or 8188)
+    own = comfy_launch.owned()
     return {"comfy": comfy_launch.comfy_probe(cfg), "launch": comfy_launch.STATE.get("state", "idle"),
             "local": str(cfg.get("comfy_host") or "127.0.0.1").lower() in comfy_launch._LOCAL_HOSTS,
-            "port": int(cfg.get("comfy_port") or 8188)}
+            "port": port,
+            # who owns the process (2026-12-03): MatteDesk restarts / closes only its own server
+            "owned": bool(own and int(own.get("port") or 0) == port), "desktop_app": comfy_launch.desktop_app_running(),
+            "handover": comfy_launch.STATE.get("handover")}
 
 
 @app.post("/api/comfy/reload")
-def comfy_reload():
-    """Banner button 'Przeładuj ComfyUI': close a hung local ComfyUI on our port and start it again (no idle check –
-    a job waiting on a dead ComfyUI fails by itself)."""
+def comfy_reload(force: bool = False):
+    """Banner button 'Przeładuj ComfyUI': start a closed ComfyUI again; a silent one is closed only when MatteDesk
+    started it and the user confirmed (`force=1` after the `busy` answer); someone else's process is never closed."""
     from engine import comfy_launch
     try:
-        return comfy_launch.reload_comfy(load_config())
+        return comfy_launch.reload_comfy(load_config(), force=force)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1059,6 +1110,8 @@ async def pick_folder_dialog(req: PickFolderRequest):
 class PickFileRequest(BaseModel):
     initial_dir: Optional[str] = ""
     title: Optional[str] = "Choose a file"
+    kind: Optional[str] = ""   # "manifest" = Projekt → Otwórz…; "save_manifest" = Zapisz jako… (UI v4, user 2026-12-05)
+    initial_file: Optional[str] = ""   # save_manifest: the proposed file name
 
 
 @app.post("/api/dialog/pick_file")
@@ -1073,8 +1126,16 @@ async def pick_file_dialog(req: PickFileRequest):
             root.withdraw()
             root.attributes('-topmost', True)
             init_d = req.initial_dir if req.initial_dir and Path(req.initial_dir).exists() else None
-            path = filedialog.askopenfilename(title=req.title, initialdir=init_d, filetypes=[
-                ("Images / video", "*.exr *.png *.jpg *.jpeg *.tif *.tiff *.dpx *.mp4 *.mov *.mxf *.avi *.mkv"), ("All files", "*.*")])
+            if req.kind == "save_manifest":   # a save dialog: folder + file name of the copy's manifest at once
+                path = filedialog.asksaveasfilename(title=req.title, initialdir=init_d, initialfile=req.initial_file or "",
+                                                    defaultextension=".json",
+                                                    filetypes=[("Manifest ujęcia", "shot_manifest_*.json"), ("JSON", "*.json")])
+                root.destroy()
+                return path or ""
+            types = ([("Manifest ujęcia", "shot_manifest_*.json"), ("Projekt MatteDesk", "project.json"), ("JSON", "*.json")]
+                     if req.kind == "manifest" else
+                     [("Images / video", "*.exr *.png *.jpg *.jpeg *.tif *.tiff *.dpx *.mp4 *.mov *.mxf *.avi *.mkv")])
+            path = filedialog.askopenfilename(title=req.title, initialdir=init_d, filetypes=types + [("All files", "*.*")])
             root.destroy()
             return path or ""
         except Exception as e:
@@ -1282,6 +1343,12 @@ def get_recent_projects():
     recent = [d for d in (cfg.get("recent_work_dirs") or []) if isinstance(d, str) and d]
     return {"last_work_dir": cfg.get("last_work_dir") or "",
             "recent": [{"work_dir": d, "exists": Path(d).is_dir()} for d in recent[:engine_config.RECENT_MAX]]}
+
+
+# ---- „Projekt → Zapisz / Zapisz jako…” (api/project_save.py, UI v4 2026-12-04)
+from api.project_save import make as _make_project_save   # noqa: E402
+_r, _ = _make_project_save(when_idle=when_idle, get_project=lambda: STATE.get("shot_project"), jobs=JOBS)
+app.include_router(_r)
 
 
 @app.get("/api/project/current")
@@ -1933,6 +2000,14 @@ app.include_router(_r)
 del _r, _x
 
 
+# ---- Plate repair chain (UI v4, docs/PLAN_UI_PROSTY.md section 2) -> api/plate_chain.py: QA -> _fix -> clean -> align
+from api.plate_chain import make as _make_plate_chain
+_r, _x = _make_plate_chain(STATE=STATE, long_job=lambda *a, **k: long_job(*a, **k),
+                           project_stages=lambda: project_stages(), app_routes=lambda: app.routes)
+app.include_router(_r)
+del _r, _x
+
+
 # -----------------------------------------------------------------------------
 # Objects, instance choice and crop engine (Stages E2/E3, SPEC 5.2, 6, 10)
 # -----------------------------------------------------------------------------
@@ -1992,7 +2067,7 @@ def _load_proxy_display(frame: int, plate: str = "beauty") -> np.ndarray:
 
 def _sam3_runner():
     from engine.sam3 import Sam3Runner
-    client = STATE.get("comfy_client") or ComfyClient.from_config()
+    client = _comfy_client()
     return Sam3Runner(client, Path(STATE["work_dir"]) / "comfy_io", io_mode=_comfy_io_mode())
 
 
@@ -2220,7 +2295,7 @@ def _pipeline_for(proj: ShotProject, work_frames: Optional[List[int]]):
     """The pipeline of `proj` – ONE build for the UI and the night queue (audit 2026-11-02 #1, engine
     ObjectPipeline.from_project); only the Comfy client, the display transform and the LTX-2.5 workflow come from here."""
     from engine.pipeline import ObjectPipeline
-    return ObjectPipeline.from_project(proj, STATE.get("comfy_client") or ComfyClient.from_config(),
+    return ObjectPipeline.from_project(proj, _comfy_client(),
                                        defaults=load_defaults(), display=_plate_display, ltx_workflow=_ltx_workflow(),
                                        work_frames=work_frames)
 
@@ -2657,7 +2732,7 @@ async def _auto_mask12(pipe, name: str) -> Optional[str]:
         frames = [f for f in _shot_frames() if any(a <= f <= b for a, b in cov)]
         if not frames:
             return None
-        JOBS.progress("Maska 1+2 (wygładzony rdzeń) na dysk", 0, len(frames))
+        JOBS.progress("Rdzeń + poprawki (wygładzony rdzeń) na dysk", 0, len(frames))
         # the callback is built HERE, on the event loop: _ws_progress asks for the running loop, and inside the executor
         # lambda (a worker thread) that raised „no running event loop” – swallowed below, so stage 1 never wrote the
         # mask 1+2 nor the stabilised core cache, and stage 3 / the export stabilised every frame again (2026-11-20)
@@ -2667,7 +2742,7 @@ async def _auto_mask12(pipe, name: str) -> Optional[str]:
     except JobCancelled:
         raise
     except Exception as e:   # the core is there; stage 3 / the export compute the mask themselves as before
-        logging.getLogger(__name__).warning("maska 1+2 po rdzeniu %s: %s", name, e)
+        logging.getLogger(__name__).warning("rdzeń + poprawki po rdzeniu %s: %s", name, e)
         return str(e) or e.__class__.__name__
 
 
@@ -2813,8 +2888,8 @@ def _ltx_status() -> Dict[str, Any]:
     cfg = load_config()
     models = models_status(cfg.get("models_dir"))
     try:
-        info = (STATE.get("comfy_client") or ComfyClient.from_config()).get_object_info()
-        nodes = missing_nodes(info)
+        info = _comfy_client().get_object_info()
+        nodes = missing_nodes(info) if info is not None else None   # None = ComfyUI not answering
         cond_nodes = bool(info) and all(n in info for n in COND_NODES)
     except Exception:
         nodes, cond_nodes = None, False    # Comfy not running: unknown
@@ -2929,6 +3004,9 @@ async def ltx_compute(name: str):
     if st["missing_models"]:
         raise HTTPException(status_code=409, detail="Brak modeli LTX-2.5 (" + ", ".join(st["missing_models"]) +
                             f"; {st['missing_gb']} GB) – Doktor → „Zainstaluj LTX-2.5”")
+    if st["missing_nodes"] is None:
+        raise HTTPException(status_code=503, detail=f"ComfyUI nie odpowiada na {_comfy_client().base_url} – uruchom go "
+                            "albo sprawdź port w Doktorze")
     if st["missing_nodes"]:
         raise HTTPException(status_code=409, detail="Comfy bez węzłów LTX-2.5: " + ", ".join(st["missing_nodes"]) +
                             " – zaktualizuj ComfyUI (≥ 0.39) / zainstaluj ComfyUI-PlateMatte")
@@ -2969,7 +3047,8 @@ def _vmm_status() -> Dict[str, Any]:
     cfg = load_config()
     models = models_status(cfg.get("models_dir"))
     try:
-        nodes = missing_nodes((STATE.get("comfy_client") or ComfyClient.from_config()).get_object_info())
+        info = _comfy_client().get_object_info()
+        nodes = missing_nodes(info) if info is not None else None   # None = ComfyUI not answering, not "no nodes"
     except Exception:
         nodes = None
     miss = [m for m in models if not m["present"]]
@@ -3059,6 +3138,10 @@ async def vmm_compute(name: str):
     if st["missing_models"]:
         raise HTTPException(status_code=409, detail=f"Brak wag VideoMaMa ({len(st['missing_models'])} plików, "
                             f"{st['missing_gb']} GB) – Doktor → „Zainstaluj VideoMaMa”")
+    if st["missing_nodes"] is None:
+        c = _comfy_client()
+        raise HTTPException(status_code=503, detail=f"ComfyUI nie odpowiada na {c.base_url} – uruchom go albo sprawdź "
+                            "port w Doktorze")
     if st["missing_nodes"]:
         raise HTTPException(status_code=409, detail="Comfy bez węzłów VideoMaMa: " + ", ".join(st["missing_nodes"]) +
                             " – Doktor → „Zainstaluj VideoMaMa”, potem restart ComfyUI")
@@ -3097,7 +3180,7 @@ def _analysis_target(name: str, run: str) -> Tuple[str, str]:
 
 
 @app.post("/api/object/{name}/core_base")
-@long_job("Maska 1+2 jako wersja: {name}")
+@long_job("Rdzeń + poprawki jako wersja: {name}")
 async def make_core_base(name: str):
     """Stage Eksperymenty: the mask 1+2 written as a version (reused while current), so it can be picked as a base
     like any stage result. Needs only the computed core (stages 1 + 2), not a MatAnyone2 / ViTMatte run."""
@@ -3462,6 +3545,19 @@ def object_frame(name: str, frame: int, view: str = "overlay", v: Optional[str] 
         ok, buf = cv2.imencode(".png", cv2.resize(m, (pw, ph), interpolation=cv2.INTER_AREA))
         from fastapi.responses import Response
         return Response(content=buf.tobytes(), media_type="image/png")
+    if view == "chosen":   # the mask chosen for the object in the Objects palette („Do grupy z:” / its own mask, a group =
+        # its composition) – the outline of the other objects and the Edge layer in the Select phase (UI v5, 2026-12-05)
+        from engine import cleanup_masks
+        from engine.export import run_alpha_loader
+        r = cleanup_masks.resolve(store, obj)
+        if not r.get("run"):
+            raise HTTPException(status_code=404, detail=r.get("why") or "brak maski")
+        try:
+            alpha = run_alpha_loader(store.dir(name), r["run"], w, h)(frame)
+        except (OSError, ValueError, KeyError) as e:
+            raise HTTPException(status_code=404, detail=f"brak maski w klatce {frame}: {e}")
+        if alpha is None:
+            raise HTTPException(status_code=404, detail=f"brak maski w klatce {frame}")
     if view == "key":   # the key mask of this frame (points / candidate / brush) – stage 1 overlay
         m = cv2.imread(str(store.dir(name) / "keys" / f"k_{frame:04d}_mask.png"), cv2.IMREAD_GRAYSCALE)
         if m is None:
@@ -3477,7 +3573,7 @@ def object_frame(name: str, frame: int, view: str = "overlay", v: Optional[str] 
     if view == "core_fix" and alpha is None:   # stage 2: the mask 1+2 (core + brush corrections, „Zastosuj poprawki”)
         m = cv2.imread(str(store.dir(name) / "core_fix" / f"c_{frame:04d}.png"), cv2.IMREAD_GRAYSCALE)
         if m is None:
-            raise HTTPException(status_code=404, detail="Brak maski 1+2 w tej klatce – „▶▶ Zastosuj poprawki” (etap 2)")
+            raise HTTPException(status_code=404, detail="Brak rdzenia + poprawek w tej klatce – „▶▶ Zastosuj poprawki” (etap 2)")
         alpha = m.astype(np.float32) / 255.0
     if alpha is None:
         cp = store.dir(name) / "core" / f"c_{frame:04d}.png"
@@ -3486,7 +3582,7 @@ def object_frame(name: str, frame: int, view: str = "overlay", v: Optional[str] 
             raise HTTPException(status_code=404, detail="Brak wyniku dla tej klatki")
         alpha = m.astype(np.float32) / 255.0
     small = cv2.resize(alpha, (pw, ph), interpolation=cv2.INTER_AREA)
-    if view == "alpha":
+    if view in ("alpha", "chosen"):
         img = _alpha_u8(small)   # faithful preview: the export's 8-bit rounding (tests: hash of the preview = hash of the export)
     elif view in ("core", "core_fix", "alpha_diff", "preview", "key", "delta_add", "delta_remove", "zone_add", "zone_remove", "zone_alpha",
                   "zone_trimap", "zone_raw", "zone_area"):
@@ -3526,7 +3622,7 @@ def object_frame_tile(name: str, frame: int, x: int, y: int, w: int, h: int, vie
     if m is None:
         raise HTTPException(status_code=404, detail={"core": "Brak rdzenia w tej klatce", "key": "Brak klucza w tej klatce",
                                                      "zone_alpha": "Brak podglądu strefy w tej klatce",
-                                                     "core_fix": "Brak maski 1+2 w tej klatce"}[view])
+                                                     "core_fix": "Brak rdzenia + poprawek w tej klatce"}[view])
     if m.shape != (ph, pw):   # a mask in another resolution (never expected): bring it to plate px first
         m = cv2.resize(m, (pw, ph), interpolation=cv2.INTER_LINEAR)
     return _png_response(np.ascontiguousarray(m[y:y + h, x:x + w]))
@@ -3583,6 +3679,19 @@ def delete_key(name: str, frame: int, confirm: bool = False):
     KeyHistory(store, name).delete_key(frame)
     store.update(name, tool={"final_valid": False, "stale_from": frame})
     return {"success": True}
+
+
+@app.post("/api/object/{name}/keys/{frame}/strip_brush")
+@object_edit
+def strip_brush_key(name: str, frame: int):
+    """„Wyczyść pędzel” of the SAM 3.1 stage (user request 2026-12-06): the frame's hand-drawn key strokes go, the SAM 3.1
+    selection stays (engine/keys.KeyHistory.strip_brush); a key made only by the brush is removed. Ctrl+Z undoes it."""
+    from engine.keys import KeyHistory
+    store = _objects()
+    r = KeyHistory(store, name).strip_brush(frame)
+    if r["state"] in ("selection", "none"):
+        store.update(name, tool={"final_valid": False, "stale_from": frame})
+    return {"success": True, **r}
 
 
 class CorrectRequest(BaseModel):
@@ -4240,7 +4349,7 @@ def put_zone_key(name: str, zone_id: str, frame: int, req: ZoneKeyRequest):
     z = _load_zone_or_404(name, zone_id)
     brush = zone_kind(z) == "brush"     # stage 2 correction: an empty key = the correction ends here (fades to it)
     if z.criterion != "matte" and not brush:
-        raise HTTPException(status_code=400, detail="Klucze strefy dotyczą stref „matte” i poprawek pędzlem (etap 2)")
+        raise HTTPException(status_code=400, detail="Klucze strefy dotyczą stref „matte” i poprawek pędzlem („Poprawki rdzenia”)")
     outline = str((z.params or {}).get("region", "draw")) == "outline"   # drawing = optional exclusion
     if len(req.polygon) < 3 and not req.strokes and not outline and not brush:
         raise HTTPException(status_code=400, detail="Klucz strefy: narysuj obszar (wielokąt albo pędzel +)")
@@ -4309,7 +4418,7 @@ def _band_outside(name: str, frame: int) -> Optional[str]:
     if frame in frames:
         return None
     return (f"F{frame} poza policzonym rdzeniem SAM 3.1 (F{frames[0]}–{frames[-1]}) – pas i jego punkty tylko w tym "
-            f"zakresie; dalsze klatki = policz etap 1 dla nich (obszar roboczy)")
+            f"zakresie; dalsze klatki = policz „Rdzeń” dla nich (obszar roboczy)")
 
 
 class _BandOwner:
@@ -5647,7 +5756,7 @@ def _export_source_run(name: str, source: str, run: Optional[str] = None, build_
     if st["core"] != "done":
         return None, "rdzeń SAM 3.1 nieaktualny albo nie policzony – „▶▶ Przelicz nieaktualne” (etap 1)"
     if not build_core and not core_fix_state(store, name)[1]:
-        return None, "maska 1+2 nieaktualna – „▶▶ Zastosuj poprawki” (etap 2)"
+        return None, "rdzeń + poprawki nieaktualna – „▶▶ Zastosuj poprawki” (etap 2)"
     return "core", ""
 
 
@@ -5721,7 +5830,7 @@ async def _export_by_source(req: "ExportRequest"):
     for n in sorted(needed - gnames):
         if runs.get(n) and ft_base_run(runs[n]) == "core" and not core_fix_state(store, n)[1]:
             pipe = pipe or _pipeline()
-            JOBS.progress(f"Maska 1+2: {n}")
+            JOBS.progress(f"Rdzeń + poprawki: {n}")
             from engine.workarea import core_coverage
             cov = core_coverage(store.dir(n)) or []
             fr = [f for f in _shot_frames() if any(a <= f <= b for a, b in cov)]
@@ -6818,7 +6927,9 @@ from engine.merge_matte_api import make_router as _make_mm_router   # noqa: E402
 app.include_router(_make_mm_router(objects=lambda: _objects(), require_stage=lambda n, s: _require_stage(n, s),
                                    ft_base=lambda n: _ft_base(n), ft_alpha=lambda *a: _ft_frame_quantized(*a),
                                    plate_size=lambda: _plate_size(), display_u8=lambda p, f: _full_display_u8(p, f),
-                                   has_project=lambda: bool(STATE.get("work_dir")), project_curve=lambda: _project_curve()))
+                                   has_project=lambda: bool(STATE.get("work_dir")), project_curve=lambda: _project_curve(),
+                                   job=long_job,   # progress in % (rounds of the knob search, not frames); JOBS.check = „Przerwij”
+                                   progress=lambda d, t: (JOBS.check(), JOBS.update(done=round(100 * d / max(1, t)), total=100, unit="pct"))))
 
 # Plate colour profile (stage 0, 2026-11-03): project.json color_profile -> the log curve MergeMatte / the .nk export default to
 from api.color_profile import make as _make_color_profile   # noqa: E402
@@ -6831,7 +6942,7 @@ del _r, _x
 from api.vram import make as _make_vram   # noqa: E402
 _r, _x = _make_vram(objects=lambda: _objects(), pipeline=lambda: _pipeline(), work_frames=lambda: _work_frames(),
                     shot_frames=lambda: _shot_frames(),
-                    comfy_client=lambda: STATE.get("comfy_client") or ComfyClient.from_config())
+                    comfy_client=lambda: _comfy_client())
 app.include_router(_r)
 del _r, _x
 
@@ -6839,7 +6950,7 @@ del _r, _x
 from api.cleanup import make as _make_cleanup   # noqa: E402
 _r, _x = _make_cleanup(STATE=STATE, objects=lambda: _objects(), plate_size=lambda: _plate_size(),
                        work_frames=lambda: _work_frames(), proxy_scale=lambda: _proxy_scale(),
-                       comfy_client=lambda: STATE.get("comfy_client") or ComfyClient.from_config(),
+                       comfy_client=lambda: _comfy_client(),
                        long_job=lambda *a, **k: long_job(*a, **k), refresh_manifest=lambda: _refresh_manifest_view())
 app.include_router(_r)
 _cleanup_exports = _x   # the MVP's plate / alpha / fill-source helpers, shared with Cleanup 3D below
@@ -6856,7 +6967,7 @@ del _r, _x
 from api.cleanup3d import make as _make_cleanup3d   # noqa: E402
 _r, _x = _make_cleanup3d(STATE=STATE, objects=lambda: _objects(), plate_size=lambda: _plate_size(),
                          work_frames=lambda: _work_frames(), proxy_scale=lambda: _proxy_scale(),
-                         comfy_client=lambda: STATE.get("comfy_client") or ComfyClient.from_config(),
+                         comfy_client=lambda: _comfy_client(),
                          long_job=lambda *a, **k: long_job(*a, **k), refresh_manifest=lambda: _refresh_manifest_view(),
                          cleanup=_cleanup_exports)
 app.include_router(_r)

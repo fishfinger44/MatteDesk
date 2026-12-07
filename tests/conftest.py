@@ -34,6 +34,7 @@ os.environ["OPENCV_IO_ENABLE_OPENEXR"] = "1"
 os.environ.setdefault("MD_ALIGN_DEVICE", "cpu")
 os.environ.setdefault("MD_MODEL_GATE", "0")
 os.environ.setdefault("MD_GATE_COMFY", "0")   # the gate never asks a real ComfyUI in tests (stage_models.comfy_nodes)
+os.environ.setdefault("MD_COMFY_SCAN", "0")   # start_comfy never adopts a real local ComfyUI in tests (own finder only)
 # Export in this process (monkeypatches reach it); tests/test_export_parallel.py compares the process pool explicitly
 os.environ.setdefault("MD_EXPORT_WORKERS", "1")
 # FLUX 3 Image Klein variant by the card (stage_models.klein_preferred): fixed so the tests do not depend on this GPU;

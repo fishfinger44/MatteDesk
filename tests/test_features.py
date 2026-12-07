@@ -22,7 +22,7 @@ def test_enabled_reads_the_config(tmp_path):
     sh, lo = tmp_path / "config.json", tmp_path / "config.local.json"
     sh.write_text(json.dumps({"feature_cleanup3d": False}), encoding="utf-8")
     cfg = load_config(sh, lo, appdata="")
-    assert features.enabled("cleanup3d", cfg) is False and features.all_features(cfg) == {"cleanup3d": False}
+    assert features.enabled("cleanup3d", cfg) is False and features.all_features(cfg) == {"cleanup3d": False, "experiments": False}
     lo.write_text(json.dumps({"feature_cleanup3d": True}), encoding="utf-8")       # this machine turns it back on
     assert features.enabled("cleanup3d", load_config(sh, lo, appdata="")) is True
     sh.write_text("{}", encoding="utf-8"); lo.write_text("{}", encoding="utf-8")
@@ -34,7 +34,7 @@ def test_cleanup3d_routes_gated(monkeypatch):
     assert c.get("/api/version").json()["features"]["cleanup3d"] is True
     monkeypatch.setattr(features, "enabled", lambda name, cfg=None: False)
     v = c.get("/api/version").json()
-    assert v["features"] == {"cleanup3d": False}
+    assert v["features"] == {"cleanup3d": False, "experiments": False}
     r = c.get("/api/cleanup3d/cards")
     assert r.status_code == 404 and "feature_cleanup3d" in r.json()["detail"]
     assert c.post("/api/cleanup3d/camera/solve").status_code == 404
@@ -49,4 +49,17 @@ def test_ui_and_doctor_and_public_copy_follow_the_switch():
     doc = (ROOT / "doctor.py").read_text(encoding="utf-8")
     assert '_feature_on("cleanup3d", self.config)' in doc and "SEEDVR2_ITEM}" in doc and "VOID_ITEM" not in doc.split("c3_only = ")[1].split("\n")[1]
     pub = (ROOT / "tools" / "export_public.py").read_text(encoding="utf-8")
-    assert 'cfg["feature_cleanup3d"] = False' in pub
+    assert 'cfg["feature_cleanup3d"] = False' in pub and 'cfg["feature_experiments"] = False' in pub
+
+
+def test_experiments_off_by_default_ui_v4(tmp_path):
+    """UI v4 (user decision 2026-12-04, docs/PLAN_UI_PROSTY.md p. 3): the stage „Eksperymenty” is hidden unless a
+    machine turns it on; it is a UI switch only (no route gate)."""
+    from engine.config import load_config
+    sh, lo = tmp_path / "config.json", tmp_path / "config.local.json"
+    sh.write_text("{}", encoding="utf-8"); lo.write_text("{}", encoding="utf-8")
+    cfg = load_config(sh, lo, appdata="")
+    assert features.enabled("experiments", cfg) is False and features.enabled("cleanup3d", cfg) is True
+    assert features.enabled("experiments", {}) is False                 # missing key -> the DEFAULTS value, not True
+    lo.write_text(json.dumps({"feature_experiments": True}), encoding="utf-8")
+    assert features.enabled("experiments", load_config(sh, lo, appdata="")) is True

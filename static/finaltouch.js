@@ -11,14 +11,16 @@
   let H = null;                       // hooks from objects.js
   const S = () => H.S;
   const obj = () => H.S.obj;
+  // version list names without stage numbers (user decision 2026-12-05)
+  const RUN_STAGE = { core: 'Rdzeń + poprawki', matanyone: 'MatAnyone2', videomama: 'VideoMaMa', vitmatte: 'ViTMatte', ltx: 'LTX-2.5', experiment: 'eksperyment' };
   const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const F = { info: null, undo: [], rev: {}, timer: null, pending: null, busy: false, hardness: 0.6, showStrokes: true, obj: null,
+  const F = { info: null, undo: [], rev: {}, timer: null, pending: null, busy: false, hardness: 0.6, opacity: 1, showStrokes: true, obj: null,
               // GPU preview (ft_gpu.js, NEXT_STEPS 7a/b): strokes sent and not acknowledged, acknowledged per revision, the
               // revision whose server image is awaited, the revision of each preview key, the last comparison
               inflight: {}, acked: {}, awaiting: {}, keyRev: {}, gpuShown: {}, seq: 0, baseRev: 0, frameAt: { f: null, t: 0 }, cmp: null };
   const MODES = { add: { label: 'Dodaj', css: '#50ff78', col: [80, 255, 120] }, remove: { label: 'Usuń', css: '#ff3c5a', col: [255, 60, 90] },
                   erase: { label: 'Zmaż', css: '#c4c4c8', col: [200, 200, 210] } };
-  const BASES = [['', 'domyślna – wynik ostatniego etapu'], ['core', 'Maska 1+2 (etapy 1 + 2)'], ['matanyone', 'MatAnyone2'],
+  const BASES = [['', 'domyślna – wynik ostatniego etapu'], ['core', 'Rdzeń + poprawki'], ['matanyone', 'MatAnyone2'],
                  ['videomama', 'VideoMaMa'], ['vitmatte', 'ViTMatte'], ['ltx', 'LTX-2.5'], ['active', 'Aktywna wersja'], ['version', 'Wersja z listy']];
   // finish sliders (user decision 2026-10-22: moved here from the ViTMatte zone): key, label, min, max, step, title
   const FIN = [
@@ -42,55 +44,61 @@
   const framesOf = () => Object.keys((F.info && F.info.frames) || {}).map(Number).sort((a, b) => a - b);
   const strokesAt = (f) => ((F.info && F.info.frames) || {})[String(f)] || [];
   try { const h = +localStorage.getItem('md_ft_hardness'); if (h >= 0 && h <= 1 && localStorage.getItem('md_ft_hardness') !== null) F.hardness = h; } catch (e) { /* storage blocked */ }
+  try { const o = localStorage.getItem('md_ft_opacity'); if (o !== null && +o >= 0.01 && +o <= 1) F.opacity = +o; } catch (e) { /* storage blocked */ }
   try { F.showStrokes = localStorage.getItem('md_ft_strokes') !== '0'; } catch (e) { /* storage blocked */ }   // as „👁 podgląd pasa”
   F.strokesOpacity = 30;   // % – opacity of the brush overlay (default 30, user decision 2026-10-22), as the mask overlay's slider
   try { const o = +localStorage.getItem('md_ft_strokes_o'); if (o >= 0 && o <= 100 && localStorage.getItem('md_ft_strokes_o') !== null) F.strokesOpacity = o; } catch (e) { /* storage blocked */ }
 
   // ------------------------------------------------------------------------------------------------ panel
-  function panelHtml() {
-    return `<div class="pane-section">
-        <div class="muted">Narzędzia tego etapu: <b>paleta „Final Touch”</b> na obrazie (po lewej) – baza, poziomy i wykończenie, motion blur, twardość pędzla; <b>pędzel</b> Dodaj (G) / Usuń (R) / Gumka (E) i „Usuń klucz” (korekty tej klatki) – lewy pasek.</div>
-      </div>
-      <div class="pane-section">
-        <div class="sec-title">Jak to działa</div>
-        <div class="muted"><b>Baza</b> = dowolna policzona wersja (domyślnie wynik ostatniego etapu); zmiana bazy w każdej chwili – korekty zostają i nakładają się na nową bazę (sprawdź miejsca korekt).
+  // UI v4 (user decision 2026-12-04): the side panel keeps only what no palette has (the frames with corrections); the tools
+  // are on the palette and the left rail („Usuń klucz” / Delete), the how-to is behind (i) on the palette head
+  const HOWTO = `<b>Baza</b> = dowolna policzona wersja (domyślnie wynik ostatniego etapu); zmiana bazy w każdej chwili – korekty zostają i nakładają się na nową bazę (sprawdź miejsca korekt).
           <b class="ok">Dodaj</b> maluje biel (obiekt), <b class="err">Usuń</b> czerń (tło), <b>Gumka</b> wymazuje obie (alfa wraca do bazy), „Usuń klucz” kasuje wszystkie korekty klatki; kreska dotyczy <b>tylko tej klatki</b> (bez śledzenia), miękkość wg twardości.
           <b>Poziomy i wykończenie</b> działają na całej alfie PO kreskach: czerń / biel usuwają mgłę i domykają kosmyki, gamma rozjaśnia / ściemnia półprzezroczystość, erode cofa krawędź (ujemne = rozszerza),
           <b>motion blur</b> rozmywa wzdłuż ruchu obiektu (×1 = fizyczne rozmycie migawki; „siła z pomiaru plate'u” = hybryda: siła per odcinek krawędzi z szerokości przejścia na plate'cie), rozmycie Gaussa na końcu.
           Widok Alpha pokazuje bazę + korekty + wykończenie – to samo idzie do eksportu (źródło „Final Touch”, domyślne dla obiektu z korektami).
-          Skróty: [ ] rozmiar pędzla, Shift + przeciągnij = rozmiar, Ctrl+Z cofa kreskę, Delete / 🔑✕ usuwa korekty klatki.</div>
-      </div>
-      <div class="pane-section"><div class="sec-title">Klatki z korektą <span class="muted">(kwadraty na osi czasu; PPM = kopiuj / wklej / usuń, Ctrl+C / Ctrl+V)</span></div><div id="ftList" class="muted"></div></div>
-      <div class="row"><button type="button" class="btn btn-ghost btn-xs" id="ftDelFrame" title="Usuń wszystkie korekty tej klatki [Delete] (Ctrl+Z cofa)">🗑 Usuń korekty (ta klatka)</button></div>`;
+          Skróty: [ ] rozmiar pędzla, Shift + przeciągnij = rozmiar, Ctrl+Z cofa kreskę, Delete / 🔑✕ usuwa korekty klatki.`;
+  function panelHtml() {
+    return `<div class="pane-section"><div class="sec-title">Klatki z korektą <span class="muted">(kwadraty na osi czasu; PPM = kopiuj / wklej / usuń, Ctrl+C / Ctrl+V)</span></div><div id="ftList" class="muted"></div></div>`;
   }
   // floating palette on the canvas (left, draggable – as „Punkty SAM3” / „Krawędź” / „VideoMaMa”): the stage's tools
   function paletteHtml() {
     return `<div class="pts-palette ft-palette" id="ftPalette" style="display:none">
-      <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> Final Touch</div>
+      <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> Final Touch${window.UI ? window.UI.infoBtn('md-ft-howto', 'Final Touch – jak to działa') : ''}</div>
       <label title="Wersja, na którą nakładają się korekty: dowolny policzony wynik (jak źródło eksportu). Zmiana bazy w każdej chwili – korekty zostają i nakładają się na nową bazę (sprawdź miejsca korekt)">Baza<select id="ftBase" class="form-input"></select></label>
       <label id="ftRunL" style="display:none" title="Która wersja z listy jest bazą">Wersja<select id="ftRun" class="form-input"></select></label>
       <div class="muted pp-hint" id="ftBaseInfo"></div>
-      <div class="pp-sec">
-        <div class="zp-sub" title="Grading alfy – cała alfa, po kreskach pędzla; na żywo, bez przeliczania modeli; to samo idzie do eksportu">Grade ${UI.exportBtn({ ftexp: "grade" }, "Grade / Dilate / Blur z tymi wartościami do Nuke'a – schowek albo plik .nk (Ctrl+V podłącza do zaznaczonego węzła)")}</div>
+      <div class="pp-sec ft-sec">
+        <div class="zp-sub ft-sec-h" title="Grading alfy – cała alfa, po kreskach pędzla; na żywo, bez przeliczania modeli; to samo idzie do eksportu">Grade ${UI.exportBtn({ ftexp: "grade" }, "Grade / Dilate / Blur z tymi wartościami do Nuke'a – schowek albo plik .nk (Ctrl+V podłącza do zaznaczonego węzła)")}</div>
         ${FIN.filter(([k]) => GRADE.includes(k)).map(finRow).join('')}
         <button type="button" class="btn btn-ghost btn-xs" id="ftFinReset" title="Wyzeruj grade i motion blur (baza bez zmian)">↺ bez wykończenia</button>
       </div>
-      <div class="pp-sec">
-        <div class="zp-sub" title="Rozmycie ruchu alfy wzdłuż ruchu obiektu (po grade, przed rozmyciem Gaussa)">Motion blur ${UI.exportBtn({ ftexp: "mb" }, "Motion blur Final Touch nie ma odpowiednika w węzłach Nuke'a – zostaje wpalony w alfę eksportu")}</div>
+      <div class="pp-sec ft-sec">
+        <div class="zp-sub ft-sec-h" title="Rozmycie ruchu alfy wzdłuż ruchu obiektu (po grade, przed rozmyciem Gaussa)">Motion blur ${UI.exportBtn({ ftexp: "mb" }, "Motion blur Final Touch nie ma odpowiednika w węzłach Nuke'a – zostaje wpalony w alfę eksportu")}</div>
         ${FIN.filter(([k]) => !GRADE.includes(k)).map(finRow).join('')}
         <div class="row"><label class="chk" title="Hybryda (plan 2026-10-22): kierunek rozmycia z ruchu obiektu, SIŁA per odcinek krawędzi zmierzona na plate'cie – szerokość przejścia 10–90 % w poprzek krawędzi wobec rozmycia przewidzianego z prędkości i migawki (łapie obrót, palce, rolling shutter, defocus). Wyłączone = jedna siła na cały obiekt"><input type="checkbox" id="ftMbMeasured" checked> siła z pomiaru plate'u</label>
           <button type="button" class="btn btn-ghost btn-xs" id="ftMbShutterManifest" title="Shutter ujęcia: zmierzony na plate'cie, a bez pomiaru z manifestu">↺ ujęcia</button>
           <button type="button" class="btn btn-ghost btn-xs" id="ftMbShutterMeasure" title="Zmierz kąt migawki na plate'cie ujęcia (pary klatek o różnej prędkości kamery; wynik w project.json, manifest bez zmian)">📏 Zmierz</button></div>
       </div>
-      <div class="pp-sec">
-        <div class="zp-sub" title="Dodaj (G) / Usuń (R) / Gumka (E) na lewym pasku; kreska = tylko ta klatka">Pędzel ${UI.exportBtn({ ftexp: "paint" }, "Kreski pędzla jako RotoPaint (każda kreska tylko na swojej klatce) – schowek albo plik .nk")}</div>
-        <label title="Twardość pędzla: 100 % = ostra krawędź kreski, 0 % = miękka (krycie spada od środka do krawędzi kreski; nic nie wychodzi poza promień)">Twardość <span id="ftHardN">${Math.round(F.hardness * 100)} %</span>
-          <input type="range" id="ftHard" min="0" max="100" value="${Math.round(F.hardness * 100)}" style="width:100%"></label>
-        <div class="pp-chk"><label class="chk" title="Warstwa korekt tej klatki na obrazie (zielone = dodaje, czerwone = odejmuje; gumka ją wymazuje). Wyłącz, żeby oceniać samą alfę"><input type="checkbox" id="ftShow" ${F.showStrokes ? 'checked' : ''}> 👁 kreski pędzla</label>
-          <input type="range" id="ftShowO" min="0" max="100" step="5" value="${F.strokesOpacity}" style="width:70px" title="Krycie podglądu kresek (%)"><span class="muted" id="ftShowOV">${F.strokesOpacity} %</span></div>
-      </div>
     </div>`;
   }
+  // the brush settings on their own palette (user request 2026-12-06): visible in the stage like the main palette,
+  // own position (md_ft_brush_palette), default under the main palette's corner
+  function brushPaletteHtml() {
+    return `<div class="pts-palette ft-brush-palette" id="ftBrushPalette" style="display:none">
+      <div class="pp-head" title="Pędzel korekt Final Touch: Dodaj (G) / Usuń (R) / Gumka (E) na lewym pasku; kreska = tylko ta klatka. Przeciągnij, żeby przesunąć (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> Pędzel ${UI.exportBtn({ ftexp: "paint" }, "Kreski pędzla jako RotoPaint (każda kreska tylko na swojej klatce) – schowek albo plik .nk", { float: false })}</div>
+        <label title="Twardość pędzla: 100 % = ostra krawędź kreski, 0 % = miękka (krycie spada od środka do krawędzi kreski; nic nie wychodzi poza promień)">Twardość <span id="ftHardN">${Math.round(F.hardness * 100)} %</span>
+          <input type="range" id="ftHard" min="0" max="100" value="${Math.round(F.hardness * 100)}" style="width:100%"></label>
+        <label title="Krycie pędzla: 100 % = kreska działa w pełni, mniej = słabsza korekta (np. 30 % lekko rozjaśnia / przyciemnia alfę). Działa też na gumkę (częściowy powrót do bazy). Krycie dotyczy całej kreski – kolejne kreski się sumują">Krycie <span id="ftOpN">${Math.round(F.opacity * 100)} %</span>
+          <input type="range" id="ftOp" min="1" max="100" value="${Math.round(F.opacity * 100)}" style="width:100%"></label>
+        <div class="pp-chk"><label class="chk" title="Warstwa korekt tej klatki na obrazie (zielone = dodaje, czerwone = odejmuje; gumka ją wymazuje). Wyłącz, żeby oceniać samą alfę"><input type="checkbox" id="ftShow" ${F.showStrokes ? 'checked' : ''}> 👁 kreski pędzla</label>
+          <input type="range" id="ftShowO" min="0" max="100" step="5" value="${F.strokesOpacity}" style="width:70px" title="Krycie podglądu kresek (%)"><span class="muted" id="ftShowOV">${F.strokesOpacity} %</span></div>
+    </div>`;
+  }
+  const ftBrushPos = {
+    get: () => { try { return JSON.parse(localStorage.getItem('md_ft_brush_palette') || 'null'); } catch (e) { return null; } },
+    set: (q) => { try { if (q) localStorage.setItem('md_ft_brush_palette', JSON.stringify(q)); else localStorage.removeItem('md_ft_brush_palette'); } catch (e) { /* storage blocked */ } },
+  };
   const ftPos = {
     get: () => { try { return JSON.parse(localStorage.getItem('md_ft_palette') || 'null'); } catch (e) { return null; } },
     set: (q) => { try { if (q) localStorage.setItem('md_ft_palette', JSON.stringify(q)); else localStorage.removeItem('md_ft_palette'); } catch (e) { /* storage blocked */ } },
@@ -100,6 +108,8 @@
     const show = inStage() && !!(V() && V().projectLoaded);
     box.style.display = show ? '' : 'none';
     if (show && H.placeFloating) H.placeFloating(box, $('canvasWrapper'), ftPos.get());
+    const bb = $('ftBrushPalette');
+    if (bb) { bb.style.display = show ? '' : 'none'; if (show && H.placeFloating) H.placeFloating(bb, $('canvasWrapper'), ftBrushPos.get()); }
   }
   // the hooks name the group's composition (core) and the engine of the stage 5 result (ViTMatte / BiRefNet)
   const liveLabel = (k) => (k === 'core' && H && H.coreLabel ? H.coreLabel() : k === 'vitmatte' && H && H.edgeResultLabel ? H.edgeResultLabel() : null);
@@ -121,11 +131,11 @@
     $('ftRunL').style.display = sel.value === 'version' ? '' : 'none';
     if (sel.value === 'version') {
       const rs = (S().runs || []).slice().reverse();
-      $('ftRun').innerHTML = rs.map((r) => `<option value="${esc(r.run)}">${esc(r.run)}${r.stage ? ` · ${esc(r.stage)}` : ''}</option>`).join('');
+      $('ftRun').innerHTML = rs.map((r) => `<option value="${esc(r.run)}">${esc(r.run)}${r.stage ? ` · ${esc(RUN_STAGE[r.stage] || r.stage)}` : ''}</option>`).join('');
       if (ch.run) $('ftRun').value = ch.run;
     }
     const info = $('ftBaseInfo');
-    info.textContent = b.run ? `Baza: ${b.run === 'core' ? (H && H.coreLabel ? H.coreLabel() : 'maska 1+2') : `wersja ${b.run}`} (${baseLabel(b.source)}${b.chosen ? '' : ', domyślna'})`
+    info.textContent = b.run ? `Baza: ${b.run === 'core' ? (H && H.coreLabel ? H.coreLabel() : 'rdzeń + poprawki') : `wersja ${b.run}`} (${baseLabel(b.source)}${b.chosen ? '' : ', domyślna'})`
       + (b.stale ? ` ↻ nieaktualna – ${b.why} (korekty zostają na tej wersji; przelicz etap albo wybierz inną bazę)` : '') : (b.why || 'Brak bazy');
     info.className = b.run && !b.stale ? 'muted' : 'muted warn';
     // a hard base (mask 1+2 = 0 / 1) leaves black / white / gamma little to act on; no dimming or hint any more (user
@@ -213,9 +223,11 @@
   const CMP_LIMIT = 14;   // mean |GPU − server| in 1/255 over the touched pixels (synthetic strokes: ≤ 8, tests/test_ft_gpu.py)
   const gpuOk = () => !!(window.mdFtGpu && window.mdFtGpu.on && V() && V().projectData && (S().view === 'alpha' || S().view === 'comp'));
   const spatialFinish = () => { const f = (F.info && F.info.finish) || {}; return Math.abs(+f.erode_px || 0) >= 0.5 || (+f.blur_px || 0) > 0 || (+f.mb_strength || 0) > 0; };
-  const asStroke = (s) => ({ mode: s.mode, radius_px: s.radius_px, hardness: F.hardness, p: thin(s.p, s.radius_px) });
+  // brush opacity (user request 2026-12-06): stored only below 100 % (the server treats absent as 1)
+  const opOf = () => (F.opacity < 1 ? { opacity: F.opacity } : {});
+  const asStroke = (s) => ({ mode: s.mode, radius_px: s.radius_px, hardness: F.hardness, ...opOf(), p: thin(s.p, s.radius_px) });
   const unsent = (f) => (S().strokes[f] || []).map(asStroke);
-  const liveStroke = (f) => (S().drawing && S().drawing.f === f && S().drawing.p.length ? { mode: S().drawing.mode, radius_px: S().drawing.radius_px, hardness: F.hardness, p: S().drawing.p } : null);
+  const liveStroke = (f) => (S().drawing && S().drawing.f === f && S().drawing.p.length ? { mode: S().drawing.mode, radius_px: S().drawing.radius_px, hardness: F.hardness, ...opOf(), p: S().drawing.p } : null);
   function baseImg(f) {   // the base proxy of the frame (no strokes, no finish) – requested once the playhead rests on it
     const b = F.info && F.info.base; if (!b || !b.run) return null;
     const now = performance.now();
@@ -406,7 +418,7 @@
     F.info = await api('PUT', `/api/object/${obj()}/final_touch`, { source: source || null, run: run || null });
     F.rev = {}; renderAll(); H.loadStages().catch(() => {}); V().render();
     const b = F.info.base;
-    status(b.run ? `Baza Final Touch: ${b.run === 'core' ? 'maska 1+2' : b.run} – korekty nałożone na nową bazę; sprawdź klatki z korektą` : (b.why || 'Brak bazy'), b.run ? 'ok' : 'warn');
+    status(b.run ? `Baza Final Touch: ${b.run === 'core' ? 'rdzeń + poprawki' : b.run} – korekty nałożone na nową bazę; sprawdź klatki z korektą` : (b.why || 'Brak bazy'), b.run ? 'ok' : 'warn');
   }
 
   // ------------------------------------------------------------------------------------------------ overlays (inside pan / zoom)
@@ -462,6 +474,10 @@
       F.hardness = +$('ftHard').value / 100; $('ftHardN').textContent = `${$('ftHard').value} %`;
       try { localStorage.setItem('md_ft_hardness', String(F.hardness)); } catch (e) { /* storage blocked */ }
     });
+    $('ftOp').addEventListener('input', () => {
+      F.opacity = +$('ftOp').value / 100; $('ftOpN').textContent = `${$('ftOp').value} %`;
+      try { localStorage.setItem('md_ft_opacity', String(F.opacity)); } catch (e) { /* storage blocked */ }
+    });
     $('ftShow').addEventListener('change', () => {
       F.showStrokes = $('ftShow').checked; V().render();
       try { localStorage.setItem('md_ft_strokes', F.showStrokes ? '1' : '0'); } catch (e) { /* storage blocked */ }
@@ -486,28 +502,31 @@
       const r = await api('POST', '/api/project/shutter/measure');
       await putFinish({ mb_shutter_manifest: true }, `migawka zmierzona: ${Math.round(r.deg)}°`);
     }));
-    $('ftDelFrame').addEventListener('click', () => H.run('ftDelFrame', () => deleteKeysAt(curFrame())));
     $('ftBase').addEventListener('change', () => H.run('ftBase', async () => {
       const src = $('ftBase').value;
       if (src === 'version') {
         if (!(S().runs || []).length) S().runs = (await api('GET', `/api/object/${obj()}/runs`)).runs;
         renderBase(); $('ftBase').value = 'version'; $('ftRunL').style.display = '';
         const runs = (S().runs || []).slice().reverse();
-        $('ftRun').innerHTML = runs.map((r) => `<option value="${esc(r.run)}">${esc(r.run)}${r.stage ? ` · ${esc(r.stage)}` : ''}</option>`).join('');
+        $('ftRun').innerHTML = runs.map((r) => `<option value="${esc(r.run)}">${esc(r.run)}${r.stage ? ` · ${esc(RUN_STAGE[r.stage] || r.stage)}` : ''}</option>`).join('');
         if (!runs.length) { status('Brak wersji na liście', 'warn'); return; }
         await setBase('version', $('ftRun').value);
       } else await setBase(src, null);
     }));
     $('ftRun').addEventListener('change', () => H.run('ftRun', () => setBase('version', $('ftRun').value)));
-    document.querySelectorAll('#ftPalette [data-ftexp]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); sectionExport(b); }));
+    document.querySelectorAll('#ftPalette [data-ftexp], #ftBrushPalette [data-ftexp]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); sectionExport(b); }));
     window.addEventListener('md-frame', () => { renderLane(); });
   }
   function init(hooks) {
     H = hooks;
     const host = $('ftPanel'); if (!host) return;
     host.innerHTML = panelHtml();
+    if (window.UI) window.UI.infoText('md-ft-howto', { title: 'Final Touch – jak to działa', html: HOWTO });
     const cw = $('canvasWrapper');
-    if (cw) { const pal = H.el(paletteHtml()); cw.appendChild(pal); if (H.makeFloating) H.makeFloating(pal, cw, '.pp-head', ftPos); }
+    if (cw) {
+      const pal = H.el(paletteHtml()); cw.appendChild(pal); if (H.makeFloating) H.makeFloating(pal, cw, '.pp-head', ftPos);
+      const bp = H.el(brushPaletteHtml()); cw.appendChild(bp); if (H.makeFloating) H.makeFloating(bp, cw, '.pp-head', ftBrushPos);
+    }
     wire();
     if (window.MD_MM) window.MD_MM.init(hooks);   // palette „MergeMatte” on the right (PLAN_FINAL_TOUCH §11)
     window.MD_FT.ready = true;

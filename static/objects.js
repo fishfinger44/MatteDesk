@@ -12,28 +12,33 @@
   // ------------------------------------------------------------------------------------------------ stages model
   // key = name in code (ST.key), id = engine/stages.py step id; desc = what it does / what it is best for (panel top)
   const STAGES = [
-    { key: 'PLATES', id: 'plates', label: "Plate'y", hint: "Plate'y ujęcia, zgodność clear plate / backlit z beauty, czyszczenie, kamera, głębia" },
-    { key: 'SAM3', id: 'sam3', label: 'SAM 3.1', hint: 'Wskaż obiekt (punkty / prompt), „▶▶ Przelicz nieaktualne” = maska w każdej klatce; poprawiaj klucze SAM 3.1 i przeliczaj',
-      desc: '<b>Co robi:</b> SAM 3.1 znajduje obiekt z punktów / promptu w klatkach kluczowych i propaguje maskę (rdzeń, ostra krawędź) na całe ujęcie; kadry pod obiekt liczą się same. <b>Najlepsze do:</b> wyznaczenia CO jest obiektem – sylwetka, części, zasłonięcia. Złą klatkę poprawiasz tu kluczem SAM 3.1 (punkty, Korekta + / −, pędzel / wielokąt klucza).' },
-    { key: 'BRUSH', id: 'cotracker', label: 'CoTracker3', hint: 'Pędzel poprawek maski (dodaj / usuń) w klatkach kluczowych, propagowany punktami CoTracker3',
-      desc: '<b>Co robi:</b> poprawki maski pędzlem (dodaj / usuń) w kilku klatkach – CoTracker3 przenosi je punktami na resztę ujęcia (bez SAM 3.1). Maska 1+2 = rdzeń SAM 3.1 ± poprawki. <b>Najlepsze do:</b> stałych błędów SAM 3.1, których kluczami nie da się dobić (cienki fragment, dziura, wyciek na tło), na obiektach, które się przesuwają / odkształcają. Etap opcjonalny; zmiany SAM 3.1 = powrót do etapu 1.' },
-    { key: 'MATANYONE', id: 'matanyone', label: 'MatAnyone2', hint: 'Miękka krawędź MatAnyone2 z maski 1+2 (bez stref ViTMatte)',
-      desc: '<b>Co robi:</b> MatAnyone2 liczy miękką krawędź alfy w paśmie wokół maski 1+2 (rdzeń SAM 3.1 + poprawki pędzlem), w czasie, bez stref ViTMatte – to wersja bazowa. Obiekt połączony z częściami (warstwy) liczy się raz jako całość ze szwem; części dostają swój udział w eksporcie. <b>Najlepsze do:</b> naturalnej krawędzi postaci i obiektów (rozmycie ruchu, nieostrość, miękkie kontury); MatAnyone2 nie dodaje ani nie usuwa większych fragmentów – tylko krawędź.' },
-    { key: 'VIDEOMAMA', id: 'videomama', label: 'VideoMaMa', hint: 'VideoMaMa: kosmyki włosów i detal krawędzi z maski 1+2, nałożone na bazę (maska 1+2 albo wynik MatAnyone2)',
-      desc: '<b>Co robi:</b> model VideoMaMa (na priorze Stable Video Diffusion) liczy alfę całego obiektu z obrazu i maski 1+2, w paczkach klatek z przenikaniem. Wynik nakłada się na bazę: maskę 1+2 (domyślnie – VideoMaMa robi wtedy całą krawędź) albo wynik MatAnyone2 (twarda krawędź MatAnyone2 zostaje w pasie ochrony); dalej niż „zasięg” od krawędzi bazy nic nie dochodzi (wysepki w tle odcięte). Suwaki działają na żywo w podglądzie, bez liczenia modelu; „👁 Podgląd klatek” i „▶ Policz” biorą ich bieżące wartości. <b>Najlepsze do:</b> włosów, kosmyków, futra – pojedyncze odstające włosy, których MatAnyone2 nie rozdziela. Wynik może być bazą ViTMatte i źródłem eksportu.' },
-    { key: 'VITMATTE', id: 'vitmatte', label: 'ViTMatte', hint: 'Strefy ViTMatte (malowany pas / cały obrys) na wyniku MatAnyone2',
-      desc: '<b>Co robi:</b> ViTMatte liczy półprzezroczystą alfę tylko w strefie – pasie wokół całego obrysu, który jedzie za obiektem; grubość pasa ustawiasz punktami pasa (wąsy: na zewnątrz / do środka, 0 = przerwa, np. skóra); wynik nakłada się na bazę do wyboru: wersję MatAnyone2 z etapu 3 albo maskę 1+2 (wtedy etap działa zaraz po etapach 1 + 2). Grupę (obiekt + części) liczy obiekt główny jako całość ze szwem. Porównanie A / B / różnica – niżej. <b>Najlepsze do:</b> włosów, futra, kosmyków, dymu, włókien – detali, których MatAnyone2 nie rozdziela od tła. <b>Silnik</b> (strzałka ▾ przy etapie, gdy zainstalowane są oba): ViTMatte – tylko niekomercyjnie; BiRefNet_HR-matting / Lucida – wagi MIT, także komercyjnie.' },
-    { key: 'EXPERIMENTS', id: 'final', label: 'Eksperymenty', hint: 'Tryby krawędzi, strefy progowe, poprawka krawędzi, wersje, QA, mapa migotania',
-      desc: '<b>Co robi:</b> najpierw wybierasz <b>maskę bazową</b> (wynik MatAnyone2 / ViTMatte / LTX-2.5, maska 1+2 albo dowolna wersja); QA i propozycje poprawki krawędzi liczą się na niej, a „Przelicz z tej bazy” robi z niej nową wersję (silnik krawędzi MatAnyone2 / backlit / twarda, strefy progowe „Zaawansowane”, opcjonalnie poprawka krawędzi bazy) z zapisanym pochodzeniem. <b>Najlepsze do:</b> eksperymentów – np. wynik ViTMatte jeszcze raz przez MatAnyone2, backlit, obiekty sztywne, garbage matte progiem.' },
-    { key: 'LTX', id: 'ltx', label: 'LTX-2.5', hint: 'LTX-2.5 Alpha-Gen: generatywna alfa z samego obrazu, prowadzona maską 1+2 (inne obiekty zamalowane)',
-      desc: '<b>Co robi:</b> model LTX-2.5 (22B) z IC-LoRA Alpha-Gen sam generuje alfę z kadru obrazu – bez maski i promptu; model sam wybiera pierwszy plan, a maska 1+2 przycina wynik do regionu obiektu (obiekty z przodu odejmuje eksport; „Izoluj” zamalowuje inne obiekty stojące OBOK). Paczki 8k+1 klatek z przenikaniem. <b>Najlepsze do:</b> półprzezroczystych i cienkich rzeczy – włosy pod światło, dym, tkaniny, rozmycie ruchu – gdy MatAnyone2 / ViTMatte gubią detal. Generatywny: sprawdź wynik (A / B z wersją MatAnyone2). Wymaga modeli LTX-2.5 (~40 GB, Doktor).' },
-    { key: 'FINAL_TOUCH', id: 'final_touch', label: 'Final Touch', hint: 'Ręczne poprawki alfy pędzlem, klatka po klatce, na wybranej wersji – przed eksportem',
+    { key: 'PLATES', id: 'plates', phase: null, label: "Plate'y", hint: "Plate'y ujęcia, zgodność clear plate / backlit z beauty, czyszczenie, kamera, głębia" },
+    { key: 'SAM3', id: 'sam3', phase: 'select', label: 'SAM 3.1', hint: 'Wskaż obiekt (punkty / prompt), „▶▶ Przelicz nieaktualne” = maska w każdej klatce; poprawiaj klucze SAM 3.1 i przeliczaj',
+      desc: '<b>Co robi:</b> SAM 3.1 znajduje obiekt z punktów / promptu w klatkach kluczowych i propaguje maskę (rdzeń, ostra krawędź) na całe ujęcie; kadry pod obiekt liczą się same. <b>Najlepsze do:</b> wyznaczenia CO jest obiektem – sylwetka, części, zasłonięcia. Złą klatkę poprawiasz tu kluczem SAM 3.1 (punkty, Korekta + / −, pędzel klucza).' },
+    { key: 'BRUSH', id: 'cotracker', phase: 'select', label: 'CoTracker3', hint: 'Pędzel poprawek maski (dodaj / usuń) w klatkach kluczowych, propagowany punktami CoTracker3',
+      desc: '<b>Co robi:</b> poprawki maski pędzlem (dodaj / usuń) w kilku klatkach – CoTracker3 przenosi je punktami na resztę ujęcia (bez SAM 3.1). Rdzeń + poprawki = rdzeń SAM 3.1 ± poprawki. <b>Najlepsze do:</b> stałych błędów SAM 3.1, których kluczami nie da się dobić (cienki fragment, dziura, wyciek na tło), na obiektach, które się przesuwają / odkształcają. Etap opcjonalny; zmiany SAM 3.1 = powrót do „Rdzeń”.' },
+    { key: 'MATANYONE', id: 'matanyone', phase: 'edge', label: 'MatAnyone2', hint: 'Miękka krawędź MatAnyone2 z rdzenia + poprawek (bez stref ViTMatte)',
+      desc: '<b>Co robi:</b> MatAnyone2 liczy miękką krawędź alfy w paśmie wokół rdzenia + poprawek (rdzeń SAM 3.1 + poprawki pędzlem), w czasie, bez stref ViTMatte – to wersja bazowa. Obiekt połączony z częściami (warstwy) liczy się raz jako całość ze szwem; części dostają swój udział w eksporcie. <b>Najlepsze do:</b> naturalnej krawędzi postaci i obiektów (rozmycie ruchu, nieostrość, miękkie kontury); MatAnyone2 nie dodaje ani nie usuwa większych fragmentów – tylko krawędź.' },
+    { key: 'VIDEOMAMA', id: 'videomama', phase: 'edge', label: 'VideoMaMa', hint: 'VideoMaMa: kosmyki włosów i detal krawędzi z rdzenia + poprawek, nałożone na bazę (rdzeń + poprawki albo wynik MatAnyone2)',
+      desc: '<b>Co robi:</b> model VideoMaMa (na priorze Stable Video Diffusion) liczy alfę całego obiektu z obrazu i rdzenia + poprawek, w paczkach klatek z przenikaniem. Wynik nakłada się na bazę: rdzeń + poprawki (domyślnie – VideoMaMa robi wtedy całą krawędź) albo wynik MatAnyone2 (twarda krawędź MatAnyone2 zostaje w pasie ochrony); dalej niż „zasięg” od krawędzi bazy nic nie dochodzi (wysepki w tle odcięte). Suwaki działają na żywo w podglądzie, bez liczenia modelu; „👁 Podgląd klatek” i „▶ Policz” biorą ich bieżące wartości. <b>Najlepsze do:</b> włosów, kosmyków, futra – pojedyncze odstające włosy, których MatAnyone2 nie rozdziela. Wynik może być bazą ViTMatte i źródłem eksportu.' },
+    { key: 'VITMATTE', id: 'vitmatte', phase: 'edge', label: 'ViTMatte', hint: 'Strefy ViTMatte (malowany pas / cały obrys) na wyniku MatAnyone2',
+      desc: '<b>Co robi:</b> ViTMatte liczy półprzezroczystą alfę tylko w strefie – pasie wokół całego obrysu, który jedzie za obiektem; grubość pasa ustawiasz punktami pasa (wąsy: na zewnątrz / do środka, 0 = przerwa, np. skóra); wynik nakłada się na bazę do wyboru: wersję MatAnyone2 albo rdzeń + poprawki (wtedy działa zaraz po nich). Grupę (obiekt + części) liczy obiekt główny jako całość ze szwem. Porównanie A / B / różnica – niżej. <b>Najlepsze do:</b> włosów, futra, kosmyków, dymu, włókien – detali, których MatAnyone2 nie rozdziela od tła. <b>Silnik</b> (strzałka ▾ przy etapie, gdy zainstalowane są oba): ViTMatte – tylko niekomercyjnie; BiRefNet_HR-matting / Lucida – wagi MIT, także komercyjnie.' },
+    { key: 'EXPERIMENTS', id: 'final', phase: 'edge', label: 'Eksperymenty', hint: 'Tryby krawędzi, strefy progowe, poprawka krawędzi, wersje, QA, mapa migotania',
+      desc: '<b>Co robi:</b> najpierw wybierasz <b>maskę bazową</b> (wynik MatAnyone2 / ViTMatte / LTX-2.5, rdzeń + poprawki albo dowolna wersja); QA i propozycje poprawki krawędzi liczą się na niej, a „Przelicz z tej bazy” robi z niej nową wersję (silnik krawędzi MatAnyone2 / backlit / twarda, strefy progowe „Zaawansowane”, opcjonalnie poprawka krawędzi bazy) z zapisanym pochodzeniem. <b>Najlepsze do:</b> eksperymentów – np. wynik ViTMatte jeszcze raz przez MatAnyone2, backlit, obiekty sztywne, garbage matte progiem.' },
+    { key: 'LTX', id: 'ltx', phase: 'edge', label: 'LTX-2.5', hint: 'LTX-2.5 Alpha-Gen: generatywna alfa z samego obrazu, prowadzona rdzeniem + poprawkami (inne obiekty zamalowane)',
+      desc: '<b>Co robi:</b> model LTX-2.5 (22B) z IC-LoRA Alpha-Gen sam generuje alfę z kadru obrazu – bez maski i promptu; model sam wybiera pierwszy plan, a rdzeń + poprawki przycina wynik do regionu obiektu (obiekty z przodu odejmuje eksport; „Izoluj” zamalowuje inne obiekty stojące OBOK). Paczki 8k+1 klatek z przenikaniem. <b>Najlepsze do:</b> półprzezroczystych i cienkich rzeczy – włosy pod światło, dym, tkaniny, rozmycie ruchu – gdy MatAnyone2 / ViTMatte gubią detal. Generatywny: sprawdź wynik (A / B z wersją MatAnyone2). Wymaga modeli LTX-2.5 (~40 GB, Doktor).' },
+    { key: 'FINAL_TOUCH', id: 'final_touch', phase: 'fix', label: 'Final Touch', hint: 'Ręczne poprawki alfy pędzlem, klatka po klatce, na wybranej wersji – przed eksportem',
       desc: '<b>Co robi:</b> ręczne, poklatkowe poprawki alfy pędzlem bitmapowym (Dodaj = biel, Usuń = czerń, Zmaż = powrót do bazy; miękkość wg twardości) na <b>bazie</b> – dowolnej policzonej wersji (domyślnie wynik ostatniego etapu). Korekty są warstwą obiektu: zmiana bazy w każdej chwili, korekty zostają. Eksport domyślnie bierze bazę + korekty. Bez śledzenia – każda klatka osobno. <b>Najlepsze do:</b> ostatnich poprawek, które dziś robisz poza programem – pojedyncze złe klatki, palce, kosmyki, dziury, wycieki.' },
-    { key: 'EXPORT', id: 'export', label: 'Eksport', hint: 'Maski do Nuke’a (EXR / PNG / multi-EXR) z wybranego źródła, biblioteka, kolejka',
-      desc: '<b>Co robi:</b> zapisuje SAMĄ alfę (nigdy RGB) pełnych klatek do Nuke’a z wybranego źródła: rdzeń (1+2), MatAnyone2, VideoMaMa, ViTMatte, wersja z listy, LTX-2.5 albo Final Touch (baza + ręczne korekty – domyślne, gdy obiekt ma korekty); obiekty z przodu odejmowane od tych z tyłu; grupa 🔗 = jedna warstwa (wynik całości, Final Touch albo złożenie członków); eksport = wybrany obiekt albo grupa (grupa: opcjonalnie + osobno jej włączeni członkowie). <b>Dostępny</b> od razu po rdzeniu z etapu 1.' },
+    { key: 'EXPORT', id: 'export', phase: 'export', label: 'Eksport', hint: 'Maski do Nuke’a (EXR / PNG / multi-EXR) z wybranego źródła, biblioteka, kolejka',
+      desc: '<b>Co robi:</b> zapisuje SAMĄ alfę (nigdy RGB) pełnych klatek do Nuke’a z wybranego źródła: rdzeń + poprawki, MatAnyone2, VideoMaMa, ViTMatte, wersja z listy, LTX-2.5 albo Final Touch (baza + ręczne korekty – domyślne, gdy obiekt ma korekty); obiekty z przodu odejmowane od tych z tyłu; grupa 🔗 = jedna warstwa (wynik całości, Final Touch albo złożenie członków); eksport = wybrany obiekt albo grupa (grupa: opcjonalnie + osobno jej włączeni członkowie). <b>Dostępny</b> od razu po rdzeniu.' },
   ];
   STAGES.forEach((s, i) => { s.n = i; s.d = i; });
   const ST = Object.fromEntries(STAGES.map((s) => [s.key, s.n]));   // ST.SAM3, ST.BRUSH, … – never literal numbers
+  // a stage named in UI text (user decision 2026-12-05: no stage numbers in the UI) – engine / tab name
+  const STN_NAME = { PLATES: "Plate'y", SAM3: '„Rdzeń”', BRUSH: '„Poprawki rdzenia”', MATANYONE: 'MatAnyone2', VIDEOMAMA: 'VideoMaMa',
+    VITMATTE: 'ViTMatte', EXPERIMENTS: 'Eksperymenty', LTX: 'LTX-2.5', FINAL_TOUCH: 'Final Touch', EXPORT: '„Eksport”' };
+  const STN = (n) => { const s = STAGES.find((x) => x.n === n); return s ? STN_NAME[s.key] || s.label : String(n); };
+  window.MD_STN = STN;
   const S = {
     objects: [], obj: null, stage: ST.SAM3, info: null, view: 'none',
     overlay: {}, compCache: {}, preview: {}, points: {}, pointsBusy: {}, pointsDirty: {}, pointsFailed: {},
@@ -81,6 +86,10 @@
   const edgeEngine = () => (S.info && S.info.edge_engine) || 'vitmatte';
   const bothEdgeEngines = () => !!(S.info && S.info.edge_engines && S.info.edge_engines.vitmatte && S.info.edge_engines.birefnet);
   const stageLabel = (st) => (st.n === ST.VITMATTE && S.obj ? EDGE_ENGINE_LABEL[edgeEngine()] : st.label);
+  // tab names of the Zaznacz phase say WHAT the step does (user 2026-12-05: model names mean nothing to a newcomer);
+  // the model's full name stays as a small grey suffix. Edge engines keep their names (they are the choice itself).
+  const TAB_NAME = { SAM3: 'Rdzeń', BRUSH: 'Poprawki rdzenia' };
+  const tabLabel = (st) => TAB_NAME[st.key] || stageLabel(st);
   function openEdgeEngineMenu(anchor) {
     document.querySelectorAll('.stage-engine-menu').forEach((m) => m.remove());
     const cur = edgeEngine();
@@ -100,86 +109,195 @@
       try {
         const d = await api('PUT', `/api/object/${S.obj}/edge_engine`, { engine: b.dataset.e });
         S.vmPick = null;   // the viewer follows the new stage engine (HUD ⇄ picks the other one)
-        toast(`Silnik etapu ${ST.VITMATTE}: ${EDGE_ENGINE_LABEL[d.edge_engine]}${d.zones_changed.length ? ` – strefy do przeliczenia: ${d.zones_changed.join(', ')}` : ''}`, 5000);
+        toast(`Silnik stref ViTMatte: ${EDGE_ENGINE_LABEL[d.edge_engine]}${d.zones_changed.length ? ` – strefy do przeliczenia: ${d.zones_changed.join(', ')}` : ''}`, 5000);
         await loadStages();
         if (window.MD_ZONES && window.MD_ZONES.ready) await window.MD_ZONES.reload();
       } catch (e) { toast(`Nie udało się zmienić silnika: ${e.message || e}`, 6000); }
     }));
   }
 
+  // ------------------------------------------------------------------------------------------------ phases (UI v4)
+  // The bar shows 4 phases (docs/PLAN_UI_PROSTY.md p. 3, user decision 2026-12-04); under it #stageTabs = the stages of
+  // the current phase (one stage → no tab row). STAGES order / ST.* / NEEDS / stage_runs / the model gate stay as they
+  // were – a phase is only a view of its stages (field `phase`). PLATES has no phase (entry = MD.openPlatesView()).
+  const PHASES = [
+    { id: 'select', label: 'Zaznacz', title: 'Co jest obiektem: maska SAM 3.1 + poprawki pędzlem (CoTracker3) = rdzeń + poprawki' },
+    { id: 'edge', label: 'Krawędź', alt: true, title: 'Miękka krawędź na rdzeniu + poprawkach: MatAnyone2, VideoMaMa, ViTMatte, LTX-2.5 (silniki do wyboru)' },
+    { id: 'fix', label: 'Poprawki', title: 'Final Touch – ręczne poprawki alfy klatka po klatce' },
+    { id: 'export', label: 'Eksport', title: 'Sama alfa do Nuke’a z wybranego źródła' },
+  ];
+  PHASES.forEach((p, i) => { p.d = i + 1; });
+  // Eksperymenty: switched off by `feature_experiments` (default false, GET /api/version → features.experiments); its code
+  // stays and versions made earlier stay usable as export sources / bases
+  const expOn = () => !!(S.features && S.features.experiments === true);
+  // texts that name the Eksperymenty stage: only while it is visible (versions made there stay listed / usable)
+  const expRef = () => (expOn() ? `` : '');
+  const orFinal = () => (expOn() ? ` albo „Przelicz finalnie”` : '');
+  const stageHidden = (n) => n === ST.PLATES || (n === ST.EXPERIMENTS && !expOn());
+  const phaseOf = (n) => PHASES.find((p) => p.id === (STAGES[n] || {}).phase) || null;
+  const phaseStages = (p) => STAGES.filter((st) => st.phase === p.id && !stageHidden(st.n));
+  const curIsGroup = () => !!(S.obj && isGroup(objByName(S.obj)));
+  // the stage really shown for a wish: a hidden stage (Eksperymenty off) → Zaznacz; a group → no stages 1 + 2 (409)
+  function usableStage(n) {
+    if (n === ST.PLATES) return n;
+    if (stageHidden(n)) n = ST.SAM3;
+    if (curIsGroup() && STAGES[n].phase === 'select') n = ST.MATANYONE;
+    return n;
+  }
+  // the next stage the „Dalej” buttons lead to (hidden stages skipped)
+  function nextVisible(n) {
+    for (let k = n + 1; k < STAGES.length; k++) if (!stageHidden(k)) return STAGES[k];
+    return null;
+  }
+  const GROUP_WHY = 'Grupa = złożenie członków („Do grupy z:”) – nie ma własnych etapów SAM 3.1 / CoTracker3; zaznaczenie i poprawki pędzlem robi się na członkach.';
+  // one stage's state in the bar / tabs: {state, why, model}
+  function barState(st) {
+    if (!S.obj) return st.n === ST.SAM3 ? { state: 'todo', why: 'Dodaj albo wybierz obiekt' } : { state: 'locked', why: 'Najpierw dodaj / wybierz obiekt' };
+    if (curIsGroup() && st.phase === 'select') return { state: 'locked', why: GROUP_WHY, group: true };
+    const x = stepState(st);
+    let state = x.state, why = x.why || st.hint;
+    if (x.scope === 'range' && state === 'done') state = 'done range';
+    const pb = window.MD.plateBlock && window.MD.plateBlock();   // Z26: plate QA undecided -> object stages locked
+    if (pb && state !== 'done' && state !== 'done range') return { state: 'locked', why: pb };
+    return { state, why, model: !!x.models_missing, install: x.models_missing ? x.install : null };
+  }
+  // phase state = the worst of its stages (✔ / ↻ / ○); locked stages do not count; in a phase of alternative engines
+  // (Krawędź) a stage never run does not count once another one has a result
+  function phaseState(p) {
+    const xs = phaseStages(p).map((st) => ({ st, ...barState(st) }));
+    const open = xs.filter((x) => x.state !== 'locked');
+    if (!open.length) return { state: 'locked', why: (xs[0] && xs[0].why) || '', group: xs.some((x) => x.group), model: xs.length === 1 && xs[0].model,
+                               install: xs.length === 1 ? xs[0].install : null, installLabel: xs.length === 1 ? stageLabel(xs[0].st) : '' };
+    const base = (s) => s.split(' ')[0];
+    let use = open;
+    if (p.alt && open.some((x) => base(x.state) !== 'todo')) use = open.filter((x) => base(x.state) !== 'todo');
+    const worst = ['stale', 'todo', 'done'].find((k) => use.some((x) => base(x.state) === k)) || 'todo';
+    const st = worst === 'done' && use.some((x) => x.state === 'done range') ? 'done range' : worst;
+    return { state: st, why: (use.find((x) => base(x.state) === worst) || {}).why || '' };
+  }
+  // the stage a click on a phase opens: the one last shown in it, else its first open stage
+  function phaseEntry(p) {
+    const xs = phaseStages(p);
+    const last = S.phaseStage && S.phaseStage[p.id];
+    if (last != null && xs.some((st) => st.n === last) && barState(STAGES[last]).state !== 'locked') return last;
+    const open = xs.find((st) => barState(st).state !== 'locked');
+    return (open || xs[0] || STAGES[ST.SAM3]).n;
+  }
+  function stateTitle(state, why) {
+    const w = STATE_WORD[state.split(' ')[0]];
+    return (w ? `${window.mdT(w)}${state === 'done range' ? ' (część ujęcia)' : ''} – ` : '') + (why || '');
+  }
+
   function renderStageBar() {
     const list = $('stageList'); if (!list) return;
     list.innerHTML = '';
-    // stage groups in the bar (user request 2026-10-25): 1 + 2 = one base mask ("Core"), 3 / 4 / 5 = edge stages ("Edges")
-    const GROUPS = [{ key: 'core', label: 'Core', ns: [ST.SAM3, ST.BRUSH], join: '+', title: 'Rdzeń: maska 1+2 = SAM 3.1 + poprawki pędzla (CoTracker3) – jedna baza dla dalszych etapów' },
-      { key: 'edges', label: 'Edges', ns: [ST.MATANYONE, ST.VIDEOMAMA, ST.VITMATTE], title: 'Etapy krawędzi: miękka krawędź na masce 1+2 (MatAnyone2, VideoMaMa, ViTMatte / BiRefNet)' }];
-    let box = null;
-    for (const st of STAGES) {
-      const g = GROUPS.find((x) => x.ns.includes(st.n));
-      if (!g) box = null;
-      else if (st.n === g.ns[0]) {
-        const gl = el(`<li class="stage-group stage-group-${g.key}" title="${esc(g.title)}"><span class="stage-group-label">${esc(g.label)}</span><ol class="stage-group-items"></ol></li>`);
-        list.appendChild(gl); box = gl.querySelector('ol');
-      } else if (g.join) box.appendChild(el(`<li class="stage-join" aria-hidden="true">${esc(g.join)}</li>`));
-      let state = 'info', why = st.hint;
-      if (st.n !== ST.PLATES) {
-        if (!S.obj) { state = st.n === ST.SAM3 ? 'todo' : 'locked'; why = st.n === ST.SAM3 ? 'Dodaj albo wybierz obiekt' : 'Najpierw dodaj / wybierz obiekt'; }
-        else { const x = stepState(st); state = x.state; why = x.why || st.hint; if (x.scope === 'range') state = 'done range'; }
-        const pb = window.MD.plateBlock && window.MD.plateBlock();   // Z26: plate QA undecided -> object stages locked
-        if (pb && state !== 'done') { state = 'locked'; why = pb; }
-      } else if (window.MD.stage0State) state = window.MD.stage0State();
-      const disabled = S.auxMode && st.n !== ST.PLATES;
-      const edgeMenu = st.n === ST.VITMATTE && S.obj && bothEdgeEngines();
-      const li = el(`<li class="stage-item ${state} ${S.stage === st.n ? 'current' : ''} ${disabled || state === 'locked' ? 'disabled' : ''}" data-n="${st.n}"
-        title="${esc(disabled ? 'Narzędzia obiektów działają na beauty – przełącz plate na beauty' : (STATE_WORD[state.split(" ")[0]] && st.n !== ST.PLATES ? `${window.mdT(STATE_WORD[state.split(" ")[0]])}${state === 'done range' ? ' (część ujęcia)' : ''} – ` : '') + why)}">
-        <span class="stage-n">${st.d}</span><span class="stage-ic">${state === 'done range' ? '◐' : (ICON[state] || '')}</span><span class="stage-label">${stageLabel(st)}</span>${edgeMenu ? '<span class="stage-menu" title="Silnik etapu: ViTMatte (tylko niekomercyjnie) albo BiRefNet (wagi MIT, komercyjnie)">▼</span>' : ''}</li>`);
-      li.addEventListener('click', () => { if (!disabled && state !== 'locked') setStage(st.n); else toast(li.title); });
-      if (edgeMenu) li.querySelector('.stage-menu').addEventListener('click', (e) => { e.stopPropagation(); openEdgeEngineMenu(li); });
-      (box || list).appendChild(li);
+    const auxWhy = 'Narzędzia obiektów działają na beauty – przełącz plate na beauty';
+    const curPhase = S.stage === ST.PLATES ? null : phaseOf(S.stage);
+    for (const p of PHASES) {
+      const x = phaseState(p);
+      const disabled = S.auxMode || x.state === 'locked';
+      const infoKey = !S.auxMode && x.state === 'locked' && (x.group || x.model) ? `md-phase-${p.id}` : null;
+      if (infoKey) window.UI.infoText(infoKey, { title: `${p.d} · ${p.label}`, html: esc(x.why) });
+      const li = el(`<li class="stage-item phase-item ${x.state} ${curPhase === p ? 'current' : ''} ${disabled ? 'disabled' : ''} ${x.install && !S.auxMode ? 'no-model' : ''}" data-phase="${p.id}"
+        title="${esc(S.auxMode ? auxWhy : `${p.title}\n${stateTitle(x.state, x.why)}`)}">
+        <span class="stage-n">${p.d}</span><span class="stage-ic">${x.state === 'done range' ? '◐' : (ICON[x.state] || '')}</span><span class="stage-label">${esc(p.label)}</span>${infoKey ? window.UI.infoBtn(infoKey, 'Dlaczego niedostępne') : ''}</li>`);
+      li.addEventListener('click', (e) => {
+        if (e.target.closest('[data-info]')) return;   // the (i) opens its popup (ui.js)
+        if (!disabled) setStage(phaseEntry(p));
+        else if (!S.auxMode && x.install && window.viewer && window.viewer.offerStageInstall) window.viewer.offerStageInstall(x.install, x.installLabel || p.label);   // no model: what to download (2026-12-06)
+        else toast(S.auxMode ? auxWhy : x.why);
+      });
+      list.appendChild(li);
     }
+    renderStageTabs(curPhase);
     const hint = $('stageHint');
     if (hint) {
       const cur = STAGES[S.stage];
       let t = cur.hint;
       if (S.stage !== ST.PLATES && S.info) {
         const x = stepState(cur);
-        if (x.state === 'done' && S.info.next && stageOfId(S.info.next).n !== S.stage) t = `✔ gotowe · następny krok: ${stageOfId(S.info.next).n}. ${S.info.next_label}`;
+        const nx = S.info.next ? stageOfId(S.info.next) : null;
+        if (x.state === 'done' && nx && nx.n !== S.stage && !stageHidden(nx.n)) t = `✔ gotowe · następny krok: ${(phaseOf(nx.n) || {}).label || ''} → ${nx.label}`;
         else if (x.state === 'stale') t = `↻ ${x.why}`;
         else if ((x.state === 'todo' || x.state === 'done') && x.why) t = x.why;
       }
       hint.textContent = t;
     }
-    // "Dalej" buttons of the panes
+    // "Dalej" buttons of the panes (hidden stages skipped)
     for (const st of STAGES) {
       const b = $(`st${st.n}Next`); if (!b) continue;
-      const nx = STAGES[st.n + 1];
-      if (!nx) { b.style.display = 'none'; continue; }
-      const pb = st.n === ST.PLATES && window.MD.plateBlock && window.MD.plateBlock();
-      const ns = pb ? 'locked' : (st.n === ST.PLATES ? (S.obj ? stepState(nx).state : 'todo') : stepState(nx).state);
-      b.disabled = S.auxMode || ns === 'locked';
-      b.textContent = `Dalej → ${nx.d}. ${nx.label}`;
-      b.title = b.disabled ? (pb || stepState(nx).why || 'najpierw ten etap') : `Przejdź do etapu ${nx.d}. ${nx.label}: ${nx.hint}`;
+      const nx = nextVisible(st.n);
+      if (!nx || st.n === ST.PLATES) { if (st.n !== ST.PLATES) b.style.display = 'none'; else stage0Next(b); continue; }
+      const ns = barState(nx);
+      b.disabled = S.auxMode || ns.state === 'locked';
+      const ph = phaseOf(nx.n);
+      b.textContent = ph && ph !== phaseOf(st.n) ? `Dalej → ${ph.d}. ${ph.label}${ph.label === nx.label ? '' : `: ${tabLabel(nx)}`}` : `Dalej → ${tabLabel(nx)}`;
+      b.title = b.disabled ? (ns.why || 'najpierw ten etap') : `Przejdź do: ${nx.label} – ${nx.hint}`;
     }
+  }
+  // stage 0 (Plate'y view) „Dalej” = back to the cut-out on Zaznacz
+  function stage0Next(b) {
+    const pb = window.MD.plateBlock && window.MD.plateBlock();
+    b.disabled = S.auxMode || !!pb;
+    b.textContent = `Dalej → 1. ${PHASES[0].label}`;
+    b.title = b.disabled ? (pb || 'najpierw plate beauty') : 'Wróć do wycinania: faza 1 · Zaznacz (SAM 3.1)';
+  }
+  // the tabs of the current phase's stages under the bar; a phase with one stage has no tab row
+  function renderStageTabs(p) {
+    const box = $('stageTabs'); if (!box) return;
+    box.innerHTML = '';
+    const xs = p ? phaseStages(p) : [];
+    box.classList.toggle('empty', xs.length < 2);
+    if (xs.length < 2) return;
+    // the tabs sit in a group tied to their phase (user 2026-12-05: show that both belong to „Zaznacz”)
+    const grp = el(`<div class="phase-tabs" data-phase="${p.id}" title="${esc(p.title)}"></div>`);
+    box.appendChild(grp);
+    for (const st of xs) {
+      const x = barState(st);
+      const disabled = S.auxMode || x.state === 'locked';
+      const edgeMenu = st.n === ST.VITMATTE && S.obj && bothEdgeEngines();
+      const infoKey = x.state === 'locked' && x.model ? `md-stage-model-${st.id}` : null;
+      if (infoKey) window.UI.infoText(infoKey, { title: `${stageLabel(st)} – brak modelu`, html: esc(x.why || 'Brak modelu – Doktor → Zainstaluj') });
+      const tab = el(`<div role="tab" tabindex="0" class="stage-tab ${x.state} ${S.stage === st.n ? 'current' : ''} ${disabled ? 'disabled' : ''} ${infoKey ? 'no-model' : ''}" data-n="${st.n}"
+        title="${esc(S.auxMode ? 'Narzędzia obiektów działają na beauty – przełącz plate na beauty' : stateTitle(x.state, x.why))}">
+        <span class="stage-ic">${x.state === 'done range' ? '◐' : (ICON[x.state] || '')}</span><span class="stage-label">${esc(tabLabel(st))}</span>${edgeMenu ? '<span class="stage-menu" title="Silnik etapu: ViTMatte (tylko niekomercyjnie) albo BiRefNet (wagi MIT, komercyjnie)">▼</span>' : ''}${infoKey ? window.UI.infoBtn(infoKey, 'Brak modelu') : ''}</div>`);
+      tab.addEventListener('click', (e) => {
+        if (e.target.closest('[data-info]')) return;
+        if (!disabled) setStage(st.n);
+        else if (!S.auxMode && x.install && window.viewer && window.viewer.offerStageInstall) window.viewer.offerStageInstall(x.install, stageLabel(st));   // no model: what to download (2026-12-06)
+        else toast(tab.title);
+      });
+      tab.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === tab) { e.preventDefault(); tab.click(); } });
+      if (edgeMenu) tab.querySelector('.stage-menu').addEventListener('click', (e) => { e.stopPropagation(); openEdgeEngineMenu(tab); });
+      grp.appendChild(tab);
+    }
+    // the tab row starts under its phase (the bar wraps it into a second row, css/v4_a3_cutout.css)
+    requestAnimationFrame(() => {
+      const li = document.querySelector(`#stageList .phase-item[data-phase="${p.id}"]`);
+      if (li) box.style.paddingLeft = `${Math.max(8, li.getBoundingClientRect().left - box.getBoundingClientRect().left)}px`;
+    });
   }
 
   // default view of a stage before the user picks a tab
-  const STAGE_VIEW = { SAM3: 'core', BRUSH: 'core', MATANYONE: 'alpha', VIDEOMAMA: 'alpha', VITMATTE: 'alpha', EXPERIMENTS: 'alpha', LTX: 'alpha', FINAL_TOUCH: 'alpha', EXPORT: 'comp' };
+  const STAGE_VIEW = {};   // UI v5 (2026-12-05): no view per stage – Plate / Alpha / Comp stays what the user picked
   function setStage(n, opts = {}) {
     if (!STAGES[n]) return;
     if (S.auxMode && n !== ST.PLATES) n = ST.PLATES;
+    n = usableStage(n);   // UI v4: hidden Eksperymenty / a group's stages 1 + 2 never open
     const prevStage = S.stage;
     S.stage = n;
     // the version shown belongs to the stage it was picked / entered in: drop it NOW – it used to stay until the new
     // stage's versions loaded (mountCmp), so the tabs below still saw it and kept Alpha on in an uncomputed stage
     // (user report 2026-10-26: VideoMaMa → ViTMatte quickly); the new stage's A comes back through showRun
     if (n !== prevStage && S.viewRun) { S.viewRun = null; S.cmpMode = null; S.cmpDiff = null; }
-    if (n !== ST.PLATES) S.lastObjStage = n;
+    if (n !== ST.PLATES) { S.lastObjStage = n; (S.phaseStage = S.phaseStage || {})[STAGES[n].phase] = n; }
     // the stage a group was last shown on (user report 2026-10-30: back from a member – which opens on its source's
     // stage – the group stayed on the member's stage)
     if (n !== ST.PLATES && S.obj && isGroup(objByName(S.obj))) (S.groupStage = S.groupStage || {})[S.obj] = n;
     if (CLICK_TOOLS[S.tool] && CLICK_TOOLS[S.tool] !== n) S.tool = 'none';
     if (S.tool === 'brush_erase' && n !== ST.BRUSH && n !== ST.FINAL_TOUCH) S.tool = 'none';
     if (String(S.tool).startsWith('band_') && ![ST.VITMATTE, ...BAND_STAGES()].includes(n)) S.tool = 'none';
+    updateRunPairs();
     for (const [k, p] of Object.entries(PANES)) {
       const on = +k === n;
       p.el.style.display = on ? '' : 'none';
@@ -241,10 +359,9 @@
       b.disabled = !ok;
       b.classList.toggle('disabled', !ok);
       if (!ok && b.dataset.view !== 'none') b.title = S.auxMode ? 'Widoki wyniku tylko na beauty' : (!S.obj ? 'Wybierz obiekt' :
-        (b.dataset.view === 'core' ? `Rdzeń jeszcze nie policzony – „▶▶ Przelicz nieaktualne” (etap ${ST.SAM3})`
-          : [ST.MATANYONE, ST.VIDEOMAMA, ST.VITMATTE, ST.LTX].includes(S.stage)
-            ? `Etap ${S.stage} · ${STAGE_NAME()[S.stage] || ''} jeszcze niepoliczony – Alpha / Comp pokażą jego wynik (albo „👁 Podgląd klatek”)`
-          : `Brak wyniku z krawędzią – „▶ Przelicz MatAnyone2” (etap ${ST.MATANYONE}) albo „Przelicz finalnie” (etap ${ST.EXPERIMENTS})`));
+        ([ST.MATANYONE, ST.VIDEOMAMA, ST.VITMATTE, ST.LTX].includes(S.stage)
+            ? `${STAGE_NAME()[S.stage] || ''} jeszcze niepoliczony – Alpha / Comp pokażą jego wynik (albo „👁 Podgląd klatek”)`
+          : `Brak wyniku z krawędzią – „▶ Przelicz MatAnyone2”${orFinal()}`));
       else if (ok && b.dataset.view !== 'none') {
         const stale = b.dataset.view === 'core' ? stageState('core').state !== 'done' : stageState('final').state !== 'done';
         b.title = stale ? 'Wynik nieaktualny (klucze / ustawienia zmienione po liczeniu) – do przeliczenia' : '';
@@ -384,7 +501,7 @@
       else {
         invalidateFrame(f);
         status(`Klucz F${f} (korekta): ${mode === 'add' ? 'dodano' : 'usunięto'} ${d.changed_px} px (SAM 3.1 ${d.seconds}s), reszta maski bez zmian. ` +
-               'Ctrl+Z cofa. Potem „Przelicz zmienione przedziały”.', 'ok');
+               'Ctrl+Z cofa. Potem „▶▶ Przelicz nieaktualne”.', 'ok');
         await loadKeys();
       }
       await loadStages();
@@ -393,12 +510,28 @@
     } finally { S.corrBusy = false; S.corrMark = null; V().render(); }
   }
 
+  // „🧹 Wyczyść pędzel” in SAM 3.1 (user request 2026-12-06): the strokes not saved yet + the key's brush strokes go, the
+  // SAM 3.1 selection (points / corrections) of a key frame stays (POST keys/{f}/strip_brush, Ctrl+Z undoes)
+  async function stripBrush(f) {
+    clearTimeout(S.brushTimer); S.brushPending = null;
+    const pending = (S.strokes[f] || []).length + (S.polys[f] || []).length;
+    S.strokes[f] = []; S.polys[f] = []; S.poly = null;
+    if (!S.obj) return;
+    const d = await api('POST', `/api/object/${S.obj}/keys/${f}/strip_brush`);
+    const msg = { selection: `F${f}: pędzel usunięty – został klucz SAM 3.1 (${d.kind === 'correction' ? 'korekta' : 'punkty'}). Ctrl+Z cofa. Potem „▶▶ Przelicz nieaktualne”.`,
+                  none: `F${f}: pędzel usunięty – klucz był zrobiony samym pędzlem, więc znika (klatka liczy się z SAM 3.1). Ctrl+Z cofa.`,
+                  unchanged: pending ? `F${f}: usunięto niezapisane kreski – klucz tej klatki nie ma pędzla.` : `F${f}: ta klatka nie ma kresek pędzla.`,
+                  unknown: `F${f}: historia nie sięga już stanu sprzed pędzla – nic nie zmieniono (usuń klucz 🔑✕ i zaznacz punktami od nowa).` }[d.state];
+    status(msg, d.state === 'unknown' ? 'warn' : 'ok'); toast(msg, 5000);
+    if (d.state === 'selection' || d.state === 'none') { invalidateFrame(f); await loadKeys(); await loadStages(); }
+    V().render();
+  }
   // Stage 3 brush / polygon: the key is saved automatically (no "Zapisz klucz" needed)
   function scheduleBrushKey(f) {
     clearTimeout(S.brushTimer);
     S.brushPending = f;
     S.brushTimer = setTimeout(() => saveBrushKey(f).catch(() => {}), 600);
-    status(`Klatka ${f}: poprawka pędzlem / wielokątem – zapisuję klucz…`);
+    status(`Klatka ${f}: poprawka pędzlem – zapisuję klucz…`);
   }
   async function saveBrushKey(f) {
     clearTimeout(S.brushTimer); S.brushPending = null;
@@ -408,7 +541,7 @@
     try {
       const d = await api('POST', `/api/object/${S.obj}/keys/${f}`, { source: 'core', strokes, polygons: polys });
       invalidateFrame(f);
-      status(`Klucz F${f} zapisany (${d.key.kind}) – poprawka na obecnej masce. Ctrl+Z cofa. Potem „Przelicz zmienione przedziały”.`, 'ok');
+      status(`Klucz F${f} zapisany (${d.key.kind}) – poprawka na obecnej masce. Ctrl+Z cofa. Potem „▶▶ Przelicz nieaktualne”.`, 'ok');
       await loadKeys(); await loadStages();
     } catch (e) {
       S.strokes[f] = strokes.concat(S.strokes[f] || []); S.polys[f] = polyObjs.concat(S.polys[f] || []);
@@ -420,7 +553,8 @@
   const exportCtx = () => (S.stage === ST.EXPORT && !S.viewRun ? '&export=1' : '');
   // the core layer of frame f: stage 2 shows the mask 1+2 (core_fix, „Zastosuj poprawki”) when it exists; elsewhere a
   // key frame shows its key (the result IS the key there), other frames the SAM3 core
-  const coreKind = (f) => (S.stage === ST.BRUSH && S.info && S.info.has && S.info.has.core_fix ? 'core_fix' : (keyOf(f) ? 'key' : 'core'));
+  // the Core layer: SAM 3.1 shows its core / key; every later stage core + fixes once „Zastosuj poprawki” made it (UI v5)
+  const coreKind = (f) => (S.stage !== ST.SAM3 && S.info && S.info.has && S.info.has.core_fix ? 'core_fix' : (keyOf(f) ? 'key' : 'core'));
   const overlayKey = (kind, f) => {
     const ver = kind === 'alpha' && S.viewRun ? S.viewRun : '';     // Z2: preview of another version (A/B, key B)
     const ex = kind === 'alpha' ? exportCtx() : '';
@@ -449,8 +583,17 @@
   // the selected object shows its mask in every frame like the other objects; 👁 in the Objects palette hides it)
   // Cleanup mode shows the plate: stages SAM 3.1 / brush draw their core with the view „none”, which put the SAM 3.1
   // mask over the plate after a page reload in Cleanup (user report 2026-11-11)
-  const coreView = () => !document.body.classList.contains('mode-clean') &&
-    (S.view === 'core' || (S.view === 'none' && (S.stage === ST.SAM3 || S.stage === ST.BRUSH)));
+  // UI v5 view layers (user decisions 2026-12-05): the view = Plate / Alpha / Comp; on Plate the selected object has two
+  // layers with their own opacity (0 = off, remembered in the browser): Core = core + fixes, Edge = the full alpha of the
+  // current mask (matteFor; the Select phase: the mask chosen in the Objects palette). Core is filled while no Edge is
+  // shown and an outline over a shown Edge. Alpha / Comp show the current mask itself, the layers are off there.
+  const plateLayers = () => S.view === 'none' && !document.body.classList.contains('mode-clean');
+  S.layers = (() => {
+    const d = { core: 45, edge: 60, coreLast: 45, edgeLast: 60 };
+    try { return { ...d, ...(JSON.parse(localStorage.getItem('md_layers') || '{}') || {}) }; } catch (e) { return d; }
+  })();
+  const saveLayers = () => { try { localStorage.setItem('md_layers', JSON.stringify(S.layers)); } catch (e) { /* private mode */ } };
+  const coreView = () => plateLayers() && S.layers.core > 0;
   // Alpha / Comp in a stage with its own mask = exactly the mask of the stage (matteFor; user report 2026-10-22)
   const stageMaskView = () => !!(S.obj && !S.auxMode && !S.viewRun && (S.view === 'alpha' || S.view === 'comp')
     && [ST.SAM3, ST.BRUSH, ST.MATANYONE, ST.VIDEOMAMA, ST.VITMATTE, ST.LTX, ST.FINAL_TOUCH, ST.EXPORT].includes(S.stage));
@@ -657,39 +800,52 @@
     if (coreView()) return 'core';
     return null;   // comp has its own background (V); alpha is shown black / white
   }
+  // the Edge layer: '' = it has something to show here, else why not (the slider's tooltip)
+  function edgeReason() {
+    if (!S.obj || S.auxMode) return 'Wybierz obiekt';
+    if (S.stage === ST.SAM3 || S.stage === ST.BRUSH) return chosenRun() ? '' : 'Obiekt nie ma jeszcze krawędzi – w palecie Obiekty wybrana maska to rdzeń + poprawki';
+    if (S.stage === ST.FINAL_TOUCH || S.stage === ST.EXPORT) return viewAllowed('alpha') ? '' : 'Brak wyniku do pokazania';
+    return viewAllowed('alpha') ? '' : `${STAGE_NAME()[S.stage] || ''} jeszcze niepoliczony – „▶ Policz” albo „👁 Podgląd klatek”`;
+  }
   function syncOverlayStyleUi() {
     const box = $('overlayStyle'); if (!box) return;
-    const layer = overlayLayer();
-    const uk = layer ? `${layer}|${S.obj}|${layerColor(layer)}` : null;   // the colour follows the selected object
-    if (uk === S._ovsUiLayer) return;
-    S._ovsUiLayer = uk;
-    box.classList.toggle('disabled', !layer);
-    $('ovsLayer').textContent = layer ? OVS_LABEL[layer] : '—';
-    ['ovsColor', 'ovsOpacity', 'ovsLine'].forEach((id) => { $(id).disabled = !layer; });
-    if (!layer) { box.title = 'Brak nakładki w tym widoku (Rdzeń / Alpha albo etap 1 z kluczem)'; return; }
-    const st = S.ovs[layer];
-    box.title = `Wygląd nakładki: ${OVS_LABEL[layer]} – zapamiętany w przeglądarce`;
-    $('ovsColor').value = layerColor(layer); $('ovsOpacity').value = st.o; $('ovsOpacityVal').textContent = `${st.o}%`;
-    $('ovsLine').textContent = st.line ? '◻' : '▣';
-    $('ovsLine').title = st.line ? 'Sam kontur (kliknij: wypełnienie)' : 'Wypełnienie (kliknij: sam kontur)';
+    if ($('layCore')) {
+      const on = plateLayers() && !!S.obj && !S.auxMode;
+      const cOk = on && viewAllowed('core'), eWhy = on ? edgeReason() : '';
+      const uk = `${on}|${cOk}|${eWhy}|${S.layers.core}|${S.layers.edge}|${S.obj}`;
+      if (uk === S._ovsUiLayer) return;
+      S._ovsUiLayer = uk;
+      const off = !on ? (S.view === 'none' ? (S.obj ? 'Widoki wyniku tylko na beauty' : 'Wybierz obiekt') : 'Warstwy działają na widoku Plate (Alpha / Comp pokazują samą maskę)') : '';
+      const set = (l, ok, why, tip) => {
+        const r = $(l === 'core' ? 'layCore' : 'layEdge'), btn = $(l === 'core' ? 'layCoreBtn' : 'layEdgeBtn'), val = $(l === 'core' ? 'layCoreVal' : 'layEdgeVal');
+        r.disabled = !ok; btn.disabled = !ok; r.value = S.layers[l]; val.textContent = `${S.layers[l]}%`;
+        btn.classList.toggle('on', ok && S.layers[l] > 0); btn.classList.toggle('disabled', !ok);
+        btn.title = ok ? `${tip} Klik = wł. / wył.` : (off || why);
+        r.title = ok ? `Krycie warstwy ${l === 'core' ? 'Core' : 'Edge'}` : (off || why);
+      };
+      set('core', cOk, 'Rdzeń jeszcze nie policzony – „▶▶ Przelicz nieaktualne”', 'Core – rdzeń + poprawki wybranego obiektu (obrys, gdy widać Edge).');
+      set('edge', on && !eWhy, eWhy, 'Edge – pełna alfa maski bieżącej.');
+      box.classList.toggle('disabled', !on);
+    }
   }
   // a colour picker dragged: many `input` events – the view redrawn at most once per screen frame (user report 2026-10-29)
   let liveRaf = 0;
   const liveRender = () => { if (!liveRaf) liveRaf = requestAnimationFrame(() => { liveRaf = 0; if (V()) V().render(); }); };
   function wireOverlayStyle() {
     if (!$('overlayStyle')) return;
-    const cur = () => { const l = overlayLayer(); return l ? S.ovs[l] : null; };
-    $('ovsColor').addEventListener('input', (e) => {
-      const l = overlayLayer(), st = cur(); if (!st) return;
-      if (S.obj && (l === 'core' || l === 'alpha')) otherStyle(objByName(S.obj) || { name: S.obj }).c = e.target.value;
-      else st.c = e.target.value;
-      liveRender();   // dragging through the picker: one redraw per screen frame; saved when it closes
-    });
-    $('ovsColor').addEventListener('change', () => { saveOvs(); saveOthersCfg(); renderOthersPanel(); V().render(); });
-    $('ovsOpacity').addEventListener('input', (e) => {
-      const st = cur(); if (!st) return; st.o = +e.target.value; $('ovsOpacityVal').textContent = `${st.o}%`; saveOvs(); V().render();
-    });
-    $('ovsLine').addEventListener('click', () => { const st = cur(); if (!st) return; st.line = !st.line; saveOvs(); S._ovsUiLayer = undefined; syncOverlayStyleUi(); V().render(); });
+    if ($('layCore')) {
+      for (const l of ['core', 'edge']) {
+        const r = $(l === 'core' ? 'layCore' : 'layEdge');
+        r.addEventListener('input', (e) => {
+          S.layers[l] = +e.target.value; if (S.layers[l] > 0) S.layers[`${l}Last`] = S.layers[l];
+          saveLayers(); S._ovsUiLayer = undefined; syncOverlayStyleUi(); liveRender();
+        });
+        $(l === 'core' ? 'layCoreBtn' : 'layEdgeBtn').addEventListener('click', () => {
+          S.layers[l] = S.layers[l] > 0 ? 0 : (S.layers[`${l}Last`] || 50);
+          saveLayers(); S._ovsUiLayer = undefined; syncOverlayStyleUi(); if (V()) { preloadOverlays(V().currentFrame, 0); V().render(); }
+        });
+      }
+    }
   }
   // mask -> coloured canvas (full alpha; opacity is applied when drawing). line = outline 2 px (inner + outer edge pixel)
   function tintCanvas(ov, rgb, key, line = false) {
@@ -753,8 +909,9 @@
   }
   function drawTinted(ctx, ov, layer, cacheKey, w, h, x = 0, y = 0) {
     if (layer === 'alpha' && alphaBw()) { ctx.drawImage(bwCanvas(ov, cacheKey), x, y, w, h); return; }
-    const st = S.ovs[layer];
-    const col = layerColor(layer);
+    const lay = (layer === 'core' || layer === 'edge') && plateLayers();   // UI v5 layers: own opacity, Core outline over Edge
+    const st = lay ? { o: S.layers[layer], line: layer === 'core' && !!S._coreLine } : S.ovs[layer];
+    const col = layerColor(layer === 'edge' ? 'alpha' : layer);
     const prev = ctx.globalAlpha;
     ctx.globalAlpha = st.line ? Math.max(st.o, 60) / 100 : st.o / 100;   // an outline below 60 % is hard to see
     try { ctx.drawImage(tintCanvas(ov, hexRgb(col), cacheKey, st.line), x, y, w, h); } finally { ctx.globalAlpha = prev; }
@@ -777,7 +934,8 @@
     if (!S.othersCfg) {
       let saved = {};
       try { saved = JSON.parse(localStorage.getItem('md_other_layers') || '{}') || {}; } catch (e) { saved = {}; }
-      S.othersCfg = { on: saved.on !== false, open: saved.open !== false, per: saved.per || {}, pos: saved.pos || null, fold: saved.fold || {} };
+      S.othersCfg = { on: saved.on !== false, open: saved.open !== false, per: saved.per || {}, pos: saved.pos || null, fold: saved.fold || {},
+        pinned: saved.pinned !== false };   // UI v4: pinned to the right edge of the viewer by default (not over the image)
     }
     return S.othersCfg;
   }
@@ -821,10 +979,42 @@
   }
   // the selected object / group is drawn in ITS colour (the one of its palette row), not one colour for every object
   const objColor = (name) => otherStyle(objByName(name) || { name }).c;
-  const othersVisibleIn = () => S.view === 'none' || S.view === 'core' || S.view === 'alpha';
-  function otherOverlay(o, f) {   // same cache key / URL as overlayFor() when that object is selected (no version / export)
-    const kind = otherKind(o);
+  // UI v5: the cut-out shows the other objects only on Plate (Cleanup keeps its own look of them)
+  const othersVisibleIn = () => (isCleanMode() ? S.view === 'none' : plateLayers());
+  // the mask chosen for an object in the Objects palette („Do grupy z:” / its own mask): token for the cache key
+  function chosenTok(o) {
+    const mi = o && (o.group ? memberInfo(o) : o.mask_info);
+    return mi ? `${mi.source || ''}~${mi.run || ''}${mi.own === false ? '~d' : ''}` : 'x';
+  }
+  function otherOverlay(o, f) {
+    if (!isCleanMode()) {   // the cut-out: the chosen mask (GET …/frame?view=chosen), drawn as an outline
+      const t = chosenTok(o);
+      return loadOverlay(`${o.name}_chosen_${t}_${f}`, `/api/object/${encodeURIComponent(o.name)}/frame/${f}?view=chosen&c=${encodeURIComponent(t)}`);
+    }
+    const kind = otherKind(o);   // same cache key / URL as overlayFor() when that object is selected (no version / export)
     return loadOverlay(`${o.name}_${kind}_${f}`, `/api/object/${encodeURIComponent(o.name)}/frame/${f}?view=${kind}`);
+  }
+  // the selected object's run of its chosen mask when that is NOT core + fixes (the Edge layer of the Select phase)
+  function chosenRun() {
+    const o = objByName(S.obj); if (!o) return '';
+    const mi = o.group ? memberInfo(o) : o.mask_info;
+    if (!mi || !mi.run || mi.run === 'core' || mi.source === 'core') return '';
+    return mi.run;
+  }
+  function chosenMatte(f) {
+    if (!chosenRun()) return null;
+    const o = objByName(S.obj), t = chosenTok(o), key = `${S.obj}_chosen_${t}_${f}`;
+    const ov = loadOverlay(key, `/api/object/${encodeURIComponent(S.obj)}/frame/${f}?view=chosen&c=${encodeURIComponent(t)}`);
+    if (ov && ov !== 'missing') return { img: ov, key, kind: 'alpha' };
+    return ov === 'missing' ? null : 'loading';
+  }
+  // the Edge layer = the full alpha of the current mask (a stage showing only the core has no edge)
+  function edgeLayerMatte(f) {
+    if (!S.obj || S.auxMode) return null;
+    if (S.stage === ST.SAM3 || S.stage === ST.BRUSH || S.stage === ST.PLATES) return chosenMatte(f);
+    const m = matteFor(f);
+    if (!m || m === 'loading') return m;
+    return m.kind === 'alpha' ? m : null;
   }
   // Groups (PLAN_GROUP_COMPOSE, user decisions 2026-10-29): a group is its own entry of the palette (kind "group",
   // `group_info` = members, „Do grupy z:”, seam, whole results); members compute on their own and are drawn as
@@ -850,8 +1040,21 @@
     const cfg = othersCfg(); if (!cfg.on || !othersVisibleIn()) return;
     for (const o of drawnOthers()) if (otherStyle(o).vis) otherOverlay(o, f);
   }
-  function drawOthers(ctx, img, f) {
+  function drawOthers(ctx, img, f, clip = null) {
     const cfg = othersCfg(); if (!cfg.on || !othersVisibleIn()) return;
+    if (!isCleanMode()) {   // UI v5: a thin outline of each chosen mask, never over the selected object (`clip`)
+      const list = drawnOthers().filter((o) => otherStyle(o).vis).map((o) => [o, otherOverlay(o, f)]).filter(([, ov]) => ov && ov !== 'missing');
+      if (!list.length) return;
+      const W = list[0][1].naturalWidth || list[0][1].width, Hh = list[0][1].naturalHeight || list[0][1].height;
+      const off = S.othersCanvas || (S.othersCanvas = document.createElement('canvas'));
+      if (off.width !== W || off.height !== Hh) { off.width = W; off.height = Hh; }
+      const g = off.getContext('2d'); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, W, Hh);
+      for (const [o, ov] of list.slice().reverse()) g.drawImage(tintCanvas(ov, hexRgb(otherStyle(o).c), `${o.name}_chosen_${chosenTok(o)}_${f}`, true), 0, 0, W, Hh);
+      if (clip) { g.globalCompositeOperation = 'destination-out'; g.drawImage(clip, 0, 0, W, Hh); g.globalCompositeOperation = 'source-over'; }
+      const pa = ctx.globalAlpha; ctx.globalAlpha = 0.9;
+      try { ctx.drawImage(off, 0, 0, img.width, img.height); } finally { ctx.globalAlpha = pa; }
+      return;
+    }
     for (const o of drawnOthers().slice().reverse()) {   // farthest first, the one closest to the camera on top
       const st = otherStyle(o); if (!st.vis || st.o <= 0) continue;
       const ov = otherOverlay(o, f); if (!ov || ov === 'missing') continue;
@@ -872,7 +1075,7 @@
   // Floating palette over the view: dragged by its header (`head` selector), kept inside the view (also after a resize),
   // double click on the header = back to its CSS corner. pos = {get(), set(pos|null)} (the caller stores it).
   function placeFloating(box, w, p) {
-    if (!p || box.style.display === 'none') return;
+    if (!p || box.style.display === 'none' || box.classList.contains('ol-pinned')) return;   // a pinned palette is not moved
     const maxX = Math.max(0, w.clientWidth - box.offsetWidth), maxY = Math.max(0, w.clientHeight - box.offsetHeight);
     box.style.left = `${Math.min(Math.max(0, p.x), maxX)}px`; box.style.top = `${Math.min(Math.max(0, p.y), maxY)}px`;
     box.style.right = 'auto'; box.style.bottom = 'auto';   // a palette anchored at the bottom (mb-palette) kept its CSS bottom and stretched
@@ -880,7 +1083,7 @@
   function makeFloating(box, w, head, pos) {
     for (const ev of ['mousedown', 'wheel', 'dblclick', 'contextmenu']) box.addEventListener(ev, (e) => e.stopPropagation());
     box.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || !e.target.closest(head) || e.target.closest('input, button, label')) return;
+      if (e.button !== 0 || !e.target.closest(head) || e.target.closest('input, button, label') || box.classList.contains('ol-pinned')) return;
       e.preventDefault();
       const b = box.getBoundingClientRect(), wr = w.getBoundingClientRect();
       const dx = e.clientX - b.left, dy = e.clientY - b.top;
@@ -903,6 +1106,19 @@
   }
   const othersPos = { get: () => othersCfg().pos, set: (p) => { othersCfg().pos = p; saveOthersCfg(); } };
   function placeOthersPanel(box, w) { placeFloating(box, w, othersCfg().pos); }
+  // UI v4 (docs/PLAN_UI_PROSTY.md p. 4): the Objects palette pinned = a column at the right edge of the viewer, beside the
+  // canvas (#viewportArea gets .ol-dock, the canvas wrapper shrinks – its ResizeObserver refits the image); 📌 unpins it
+  // back into a floating palette over the image (position kept in md_other_layers like before)
+  function dockOthersPanel(box) {
+    const area = $('viewportArea'), w = $('canvasWrapper'); if (!area || !w) return;
+    const pin = othersCfg().pinned !== false && box.style.display !== 'none';
+    box.classList.toggle('ol-pinned', pin);
+    area.classList.toggle('ol-dock', pin);
+    if (pin) {
+      if (box.parentNode !== area) area.appendChild(box);
+      box.style.left = ''; box.style.top = ''; box.style.right = ''; box.style.bottom = '';
+    } else if (box.parentNode !== w) w.appendChild(box);
+  }
   // Layers panel (user request 2026-10-15, "like Photoshop"): ALL objects in depth order (top = closest to the camera),
   // the selected one highlighted, groups 🔗 with their members under them. Click = select; drag onto a group row = into
   // the group, onto the middle of an object = a new group, onto the upper / lower edge = depth order; eye / colour /
@@ -912,7 +1128,7 @@
     return `<div class="ol-seam" data-p="${esc(g)}" title="Szew grupy „${esc(g)}”: szczelina między maskami członków do ~2 × tej wartości jest zalewana w złożeniu grupy (zewnętrzny obrys bez zmian). Zmiana = ↻ na przeliczeniu całości">
         <span class="ol-seam-l">⟷ szew</span><input type="range" class="ol-seam-r" min="0" max="40" step="1" value="${sv}"><span class="ol-seam-v">${sv} px</span></div>`;
   }
-  const SRC_LABEL = { core: 'Core (maska 1+2)', matanyone: 'MatAnyone2', videomama: 'VideoMaMa', vitmatte: 'ViTMatte', ltx: 'LTX-2.5', version: 'wersja', final_touch: 'Final Touch' };
+  const SRC_LABEL = { core: 'Rdzeń + poprawki', matanyone: 'MatAnyone2', videomama: 'VideoMaMa', vitmatte: 'ViTMatte', ltx: 'LTX-2.5', version: 'wersja', final_touch: 'Final Touch' };
   function memberInfo(o) {   // this member's entry in its group's payload (what it brings, what it can pick)
     const g = objByName(o.group); const gi = g && g.group_info;
     return gi ? (gi.members || []).find((m) => m.member === o.name) || null : null;
@@ -935,9 +1151,9 @@
   function soloSelect(o) {
     const mi = o.mask_info; if (!mi || isGroup(o) || o.group) return '';   // also in Cleanup: the ONE place to pick it
     const opts = (mi.available || []).map((a) => `<option value="${a.source}" ${mi.own && a.source === mi.source ? 'selected' : ''}>${srcLabel(mi, a.source)}${a.valid ? '' : ' ↻'}</option>`);
-    if (!mi.own) opts.unshift('<option value="" selected>domyślna (aktywna / 1+2)</option>');
+    if (!mi.own) opts.unshift('<option value="" selected>domyślna (aktywna / rdzeń + poprawki)</option>');
     else if (!(mi.available || []).some((a) => a.source === mi.source)) opts.unshift(`<option value="${esc(mi.source)}" selected>${srcLabel(mi, mi.source)}${mi.run ? ` ${esc(mi.run)}` : ' – brak'}</option>`);
-    const tip = mi.own ? (mi.why || `Maska obiektu: ${srcLabel(mi, mi.source)}${mi.run && mi.run !== 'core' ? ` (${mi.run})` : ''}`) : 'jeszcze nie wybrana – aktywna wersja albo maska 1+2';
+    const tip = mi.own ? (mi.why || `Maska obiektu: ${srcLabel(mi, mi.source)}${mi.run && mi.run !== 'core' ? ` (${mi.run})` : ''}`) : 'jeszcze nie wybrana – aktywna wersja albo rdzeń + poprawki';
     return `<select class="ol-src ${mi.own && !mi.run ? 'missing' : mi.own && !mi.valid ? 'stale' : ''}" title="Maska obiektu (domyślnie w grupie i w Czyszczeniu): ${esc(tip)}">${opts.join('')}</select>`;
   }
   // Cleanup mode (static/cleanup.js): 🧹 at the one thing being cleaned – a group or an object outside any group
@@ -970,22 +1186,25 @@
     const w = $('canvasWrapper'); if (!w) return;
     let box = $('otherLayers');
     const all = S.objects || [];
-    if (!all.length || !(V() && V().projectLoaded)) { if (box) box.style.display = 'none'; return; }
+    if (!all.length || !(V() && V().projectLoaded)) { if (box) { box.style.display = 'none'; dockOthersPanel(box); } return; }
     if (!box) {
       box = el(`<div class="other-layers" id="otherLayers"></div>`);
       w.appendChild(box);
       makeFloating(box, w, '.ol-head', othersPos);
     }
     box.style.display = '';
+    box.classList.add('ol-cut');   // UI v5: one layout in both modes (no opacity, no depth numbers)
     const cfg = othersCfg();
+    dockOthersPanel(box);
     const computed = new Set(otherObjs().map((o) => o.name));
-    box.innerHTML = `<div class="ol-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)">
+    box.innerHTML = `<div class="ol-head" title="${cfg.pinned !== false ? 'Paleta przypięta do prawej krawędzi podglądu (📌 = odepnij)' : 'Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)'}">
         <span class="ol-grip">⠿</span>
         <span class="ol-title">Obiekty (${all.filter((o) => !isGroup(o)).length})</span>
         <label class="ol-all" title="Pokaż maski innych policzonych obiektów (pod maską wybranego obiektu; w widoku Comp ukryte)">
           <input type="checkbox" id="olAll" ${cfg.on ? 'checked' : ''} title="Włącz / wyłącz maski innych obiektów na podglądzie"> maski innych</label>
         ${isCleanMode() ? '' /* Cleanup (user 2026-11-15): new objects / groups are made in Wycinanie */ : `<button type="button" class="ol-btn" id="olNew" title="Nowy obiekt">＋</button>
         <button type="button" class="ol-btn" id="olNewGrp" title="Nowa grupa – potem przeciągnij do niej obiekty (albo przeciągnij obiekt na środek innego)">🔗</button>`}
+        <button type="button" class="ol-btn ol-pin ${cfg.pinned !== false ? 'active' : ''}" id="olPin" title="${cfg.pinned !== false ? 'Odepnij – pływająca paleta nad obrazem (przeciągnij za ⠿)' : 'Przypnij do prawej krawędzi podglądu – nie zasłania obrazu'}">📌</button>
       </div>` + paletteOrder(all).map((o) => {
         // Cleanup mode: the highlight follows what is cleaned (static/cleanup.js), not the cutting selection
         const cleanTgt = isCleanMode() ? (window.MD_CLEANUP.target || null) : undefined;
@@ -1003,10 +1222,12 @@
           // whole group – offered only when one exists; it is what exports take for the group
           const wr = gi.whole_results || [], sr = gi.stage_runs || {};
           const GM = { matanyone: 'MatAnyone2', videomama: 'VideoMaMa', vitmatte: edgeResultLabel(), ltx: 'LTX-2.5', final_touch: 'Final Touch' };
-          const whole = wr.length ? `<select class="ol-gmask" title="Maska grupy „${esc(o.name)}”: suma członków ze szwami albo wersja policzona na całej grupie – tę bierze eksport">`
-            + `<option value=""${gi.mask ? '' : ' selected'}>maska: wg eksportu</option>`
-            + `<option value="core"${gi.mask === 'core' ? ' selected' : ''}>suma członków + szwy</option>`
-            + wr.map((k) => `<option value="${esc(k)}"${gi.mask === k ? ' selected' : ''}>całość: ${esc(GM[k] || k)}${sr[k] ? ` · ${esc(sr[k])}` : ''}</option>`).join('')
+          // the group's OUTPUT (user decision 2026-12-06): what the export and Cleanup take; the stages always show their own
+          // result (or their base while not computed), never this pick
+          const whole = wr.length ? `<select class="ol-gmask" title="Wyjście grupy „${esc(o.name)}”: ta maska idzie do eksportu i do Czyszczenia – suma członków ze szwami albo wynik policzony na całej grupie. Etapy (Krawędź, Poprawki) zawsze pokazują swój własny wynik">`
+            + `<option value=""${gi.mask ? '' : ' selected'}>wyjście: wg eksportu</option>`
+            + `<option value="core"${gi.mask === 'core' ? ' selected' : ''}>wyjście: suma członków + szwy</option>`
+            + wr.map((k) => `<option value="${esc(k)}"${gi.mask === k ? ' selected' : ''}>wyjście: ${esc(GM[k] || k)}${sr[k] ? ` · ${esc(sr[k])}` : ''}</option>`).join('')
             + '</select>' : '';
           const fold = grpFolded(o.name);
           return `<div class="ol-row grp grp-head ${cur ? 'cur' : ''} ${cuOn}" data-o="${esc(o.name)}" data-group="1" title="Grupa „${esc(o.name)}”: klik = jej etapy (przeliczenie całości, pas, Final Touch) · przeciągnij obiekt na ten wiersz = dodaj do grupy">
@@ -1017,13 +1238,13 @@
         const has = computed.has(o.name);
         const st = has ? otherStyle(o) : null;
         const inherit = false, selIn = false;
-        const kind = has && otherKind(o) === 'core' ? ' <i>(rdzeń)</i>' : '';
-        const name = `<span class="ol-name">${g ? '<span class="ol-sub">↳</span> ' : ''}${o.depth_order}. ${esc(o.name)}${kind}</span>`;   // the cleaned object: 🧹 on the left (2026-11-15)
+        const kind = '';   // the mask picker says which mask (UI v5, both modes)
+        // UI v5 (2026-12-05): the cut-out lists names without depth numbers (the row order is the depth), members indented
+        const name = `<span class="ol-name" title="${esc(o.name)} – głębia ${o.depth_order} (0 = najbliżej kamery)">${esc(o.name)}${kind}</span>`;   // the cleaned object: 🧹 on the left (2026-11-15)
         const offRow = has && !cur && !selIn && (!(st.vis && cfg.on) || inSelGroup(o.name));
         const own = has && !cur && !inherit && !selIn;   // its own eye / colour / opacity
-        const tail = own
-          ? `<input type="range" class="ol-op" min="0" max="100" step="5" value="${st.o}" title="Krycie maski ${esc(o.name)}${g ? ' i jego części' : ''}"><span class="ol-val">${st.o}%</span>`
-          : `<span class="ol-status" title="${cur ? 'Wybrany obiekt – wygląd nakładki (całej grupy) ustawiasz w górnym pasku' : inherit ? `Część „${esc(g)}” – kolor i krycie jak „${esc(g)}”` : selIn ? 'Grupa wybranego obiektu – wygląd z górnego paska' : 'Brak policzonego wyniku'}">${cur ? esc((o.tool && o.tool.status) || 'wybrany') : inherit ? `jak „${esc(g)}”` : selIn ? 'grupa wybranego' : 'brak wyniku'}</span>`;
+        // UI v5: the cut-out draws the other objects as outlines – no opacity per object (Cleanup keeps it)
+        const tail = '';   // UI v5: the other objects are outlines – no opacity per object (both modes)
         const eye = own
           ? `<button type="button" class="ol-eye" title="Pokaż / ukryj maskę obiektu ${esc(o.name)}${g ? ' z częściami' : ''}">${st.vis ? '👁' : '◌'}</button><input type="color" class="ol-color" value="${st.c}" title="Kolor maski ${esc(o.name)}${g ? ' i jego części' : ''}">`
           : cur ? `<button type="button" class="ol-eye ol-eye-sel" title="Pokaż / ukryj maskę wybranego obiektu na podglądzie (narzędzia – punkty, pędzel, strefy – zostają)">${S.hideSel ? '◌' : '👁'}</button>` +
@@ -1045,6 +1266,7 @@
     placeOthersPanel(box, w);
     const redraw = () => { saveOthersCfg(); V() && V().render(); };
     $('olAll').addEventListener('change', (e) => { cfg.on = e.target.checked; renderOthersPanel(); redraw(); });
+    $('olPin').addEventListener('click', () => { cfg.pinned = cfg.pinned === false; saveOthersCfg(); renderOthersPanel(); });
     if ($('olNew')) $('olNew').addEventListener('click', () => newObjectDialog());
     if ($('olNewGrp')) $('olNewGrp').addEventListener('click', async () => {
       const name = await groupNameDialog(S.obj && !isGroup(objByName(S.obj)) && !(objByName(S.obj) || {}).group ? `${S.obj}_grp` : 'grupa');
@@ -1069,7 +1291,7 @@
         await api('PUT', `/api/group/${encodeURIComponent(g)}`, { mask: sel.value });
         await refreshList(S.obj);
         if (S.obj === g) renderExportSource();
-        status(`Grupa „${g}”: ${sel.value ? `maska = ${sel.options[sel.selectedIndex].text}` : 'maska wg źródła eksportu'} – tę bierze eksport`, 'ok');
+        status(`Grupa „${g}”: ${sel.value ? sel.options[sel.selectedIndex].text : 'wyjście wg źródła eksportu'} – tę maskę biorą eksport i Czyszczenie (etapy pokazują swoje wyniki)`, 'ok');
       }));
     });
     box.querySelectorAll('.ol-src').forEach((sel) => {
@@ -1092,12 +1314,7 @@
         // the group itself selected: it stays selected, its composition reloads (the member's source is in the overlay
         // key, grpTok) – user request 2026-10-29
         if (S.obj === o.group) { if (V()) preloadOverlays(V().currentFrame, 0); }
-        else if (n !== S.obj) await selectObject(n);
-        else {
-          const ss = sourceStage(n);
-          if (ss != null && ss !== S.stage) setStage(ss, { keepView: true });
-          if (ss != null && ss !== ST.SAM3 && ss !== ST.BRUSH && (S.view === 'none' || S.view === 'core') && viewAllowed('alpha')) setView('alpha', true, false);
-        }
+        else if (n !== S.obj) await selectObject(n);   // the stage stays (UI v5, no jump to the source's stage)
         if (V()) V().render();
       }));
     });
@@ -1211,7 +1428,17 @@
       const covers = !!(v.compareCoversView && v.compareCoversView());
       if (!covers) {
       if (alphaBw()) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, img.width, img.height); }   // black where there is no alpha
-      else if (!S.auxMode) drawOthers(ctx, img, f);   // other computed objects, under the selected one
+      // UI v5: on Plate the Edge layer (full alpha of the current mask) of the selected object; its mask (Edge, else the
+      // core) clips the other objects' outlines
+      const em = S.obj && !S.auxMode && plateLayers() && !S.hideSel ? edgeLayerMatte(f) : null;
+      const emOk = !!(em && em !== 'loading');
+      if (!alphaBw() && !S.auxMode) {
+        let clip = emOk ? em.img : null;
+        if (!clip && S.obj && plateLayers()) { const cm = overlayFor(coreKind(f), f); if (cm && cm !== 'missing') clip = cm; }
+        drawOthers(ctx, img, f, clip);   // other computed objects, under the selected one
+      }
+      S._coreLine = emOk && S.layers.edge > 0;
+      if (emOk && S.layers.edge > 0) drawTinted(ctx, em.img, 'edge', `edge_${em.key}`, img.width, img.height);
       // Alpha / Comp in a stage with its own mask = exactly the mask of the stage, the one „Maska: …” names (matteFor –
       // SAM 3.1 core, mask 1+2, the stage's version; user report 2026-10-22: stage SAM 3.1 showed the active soft alpha)
       const stageMask = stageMaskView();
@@ -1229,29 +1456,29 @@
       } else if (sw) {   // linked objects: one layer (whole + filled seam) in the selected layer's colour
         const src = selWholeSrc(), vr = src === 'alpha' && S.viewRun ? S.viewRun : '';
         const ov = wholeOverlay(sw, f, src, vr, S.obj);
-        if (ov === 'missing') noteTxt = `Brak masek „${sw}” i jego części w klatce ${f}` + (src === 'alpha' ? '' : ` (${src === 'core' ? 'rdzeń' : 'maska 1+2'})`);
+        if (ov === 'missing') noteTxt = `Brak masek „${sw}” i jego części w klatce ${f}` + (src === 'alpha' ? '' : ` (${src === 'core' ? 'rdzeń' : 'rdzeń + poprawki'})`);
         else if (ov) drawTinted(ctx, ov, coreView() ? 'core' : 'alpha', wholeKey(sw, f, src, vr, S.obj), img.width, img.height);
-        if (!noteTxt) noteTxt = `Grupa „${sw}” – całość ze szwem: ${src === 'core' ? 'rdzeń SAM 3.1' : src === 'core_fix' ? 'maska 1+2' : (vr ? `wersja ${vr} (${S.obj})` : 'aktywne wersje')}`;
+        if (!noteTxt) noteTxt = `Grupa „${sw}” – całość ze szwem: ${src === 'core' ? 'rdzeń SAM 3.1' : src === 'core_fix' ? 'rdzeń + poprawki' : (vr ? `wersja ${vr} (${S.obj})` : 'aktywne wersje')}`;
       } else if (S.obj && !S.auxMode) {
         if (S.view === 'comp' || S.view === 'alpha') {
           const ov = overlayFor('alpha', f);
-          if (ov === 'missing') noteTxt = `Brak wyniku w klatce ${f} – „▶ Przelicz MatAnyone2” (etap ${ST.MATANYONE}) albo „Przelicz finalnie” (etap ${ST.EXPERIMENTS})`;
+          if (ov === 'missing') noteTxt = `Brak wyniku w klatce ${f} – „▶ Przelicz MatAnyone2”${orFinal()}`;
           else if (ov) { const vk = S.viewRun ? '@' + S.viewRun : ''; if (S.view === 'comp') { ctx.drawImage(compCanvas(img, ov, `${S.obj}${vk}${exportCtx() ? '#x' : ''}_${f}`, f), 0, 0); mmOver(ctx, img); } else drawLayer(ctx, 'alpha', ov, 'alpha', f, img); }
         } else if (coreView()) {
           const kf = keyOf(f);   // in a key frame the result IS the key – show it, not the old core
           const ck = coreKind(f);  // stage 2: the mask 1+2 when „Zastosuj poprawki” made it
           // Final Touch: the core overlay shows base + this frame's hand corrections, like Alpha / Comp (user report 2026-10-24)
-          const ftRef = S.stage === ST.FINAL_TOUCH && window.MD_FT && window.MD_FT.ready ? window.MD_FT.matteRef(f) : null;
+          const ftRef = null;   // UI v5: Final Touch = the Edge layer / Alpha / Comp (live strokes); Core = core + fixes
           const ftOv = ftRef ? ftLoad(ftRef, f) : null;
           if (ftOv && ftOv !== 'missing') drawTinted(ctx, ftOv.img, 'core', `core_${ftOv.key}`, img.width, img.height);
           // stage 2: core + this frame's brush fix drawn in the browser at once (brush.js liveMatte, as Final Touch)
           const b2 = !ftRef && S.stage === ST.BRUSH && window.MD_BRUSH && window.MD_BRUSH.ready ? window.MD_BRUSH.liveMatte(f) : null;
           if (b2) drawTinted(ctx, b2.img, 'core', `core_${b2.key}`, img.width, img.height);
           const ov = (ftOv && ftOv !== 'missing') || b2 ? null : overlayFor(ck, f);
-          if (ov === 'missing') noteTxt = ck === 'core_fix' ? `Brak maski 1+2 w klatce ${f} – „▶▶ Zastosuj poprawki” (etap ${ST.BRUSH})`
-            : `Brak rdzenia w klatce ${f} – „▶▶ Przelicz nieaktualne” (etap ${ST.SAM3})`;
+          if (ov === 'missing') noteTxt = ck === 'core_fix' ? `Brak rdzenia + poprawek w klatce ${f} – „▶▶ Zastosuj poprawki”`
+            : `Brak rdzenia w klatce ${f} – „▶▶ Przelicz nieaktualne”`;
           else if (ov) drawLayer(ctx, ck, ov, 'core', f, img);
-          if (ck === 'core_fix' && !noteTxt && stageState('cotracker').state !== 'done') noteTxt = 'Maska 1+2 nieaktualna (poprawki zmienione) – „▶▶ Zastosuj poprawki”';
+          if (ck === 'core_fix' && !noteTxt && stageState('cotracker').state !== 'done') noteTxt = 'Rdzeń + poprawki nieaktualna (poprawki zmienione) – „▶▶ Zastosuj poprawki”';
           if (S.stage === ST.SAM3 && kf && kf.kind === 'correction') {
             for (const [kind, rgb] of [['delta_add', [60, 255, 90]], ['delta_remove', [255, 60, 80]]]) {
               const d = overlayFor(kind, f);
@@ -1447,14 +1674,14 @@
         txt = `Maska: podgląd ${spvLabel(st)} F${m.frames[0]}–${m.frames[m.frames.length - 1]} (nie wynik etapu)${m.stale ? ' · nieaktualny' : ''}`;
         warn = !!m.stale;
       } else if (S.stage === ST.SAM3) txt = 'Maska: rdzeń SAM 3.1';
-      else if (S.stage === ST.BRUSH) txt = has12 ? 'Maska: maska 1+2 (rdzeń + poprawki)' : 'Maska: rdzeń SAM 3.1';
+      else if (S.stage === ST.BRUSH) txt = has12 ? 'Maska: rdzeń + poprawki (rdzeń + poprawki)' : 'Maska: rdzeń SAM 3.1';
       else if (S.stage === ST.FINAL_TOUCH) {
         const ref = window.MD_FT && window.MD_FT.ready ? window.MD_FT.matteRef(f) : null;
         const n = window.MD_FT && window.MD_FT.ready && window.MD_FT.hasKeyAt(f);
-        txt = ref ? `Maska: Final Touch – baza ${ref.run === 'core' ? 'maska 1+2' : ref.run}${n ? ' + korekty tej klatki' : ' (bez korekt w tej klatce)'}` : 'Maska: brak bazy Final Touch';
+        txt = ref ? `Maska: Final Touch – baza ${ref.run === 'core' ? 'rdzeń + poprawki' : ref.run}${n ? ' + korekty tej klatki' : ' (bez korekt w tej klatce)'}` : 'Maska: brak bazy Final Touch';
         warn = !ref;
       }
-      else if (run === '') txt = `Maska: ${has12 ? 'maska 1+2' : 'rdzeń SAM 3.1'} – ${(S.stage === ST.VITMATTE ? EDGE_ENGINE_LABEL[vmEngine()] : STAGE_NAME()[S.stage]) || 'etap'} jeszcze niepoliczony`;
+      else if (run === '') txt = `Maska: ${has12 ? 'rdzeń + poprawki' : 'rdzeń SAM 3.1'} – ${(S.stage === ST.VITMATTE ? EDGE_ENGINE_LABEL[vmEngine()] : STAGE_NAME()[S.stage]) || 'etap'} jeszcze niepoliczony`;
       else if (run) {
         const r = (S.runs || []).find((x) => x.run === run);
         const cov = r && r.coverage ? r.coverage : null;
@@ -1622,40 +1849,55 @@
   if (window.MD_SLIDER_UNDO) window.MD_SLIDER_UNDO.ctx = () => `${S.obj || ''}|${S.stage}`;   // slider history per object + stage
   window.MD_OBJ = { get name() { return S.obj; }, reload: () => loadStages().then(() => renderKeysLane()), matteFor,
                     get matteNote() { return S.matteNote || ''; }, maskHidden: () => selMaskHidden(),
-                    stagePreview: (stage, btn) => stagePreview(stage, btn) };   // static/life.js, app.js
+                    stagePreview: (stage, btn) => stagePreview(stage, btn), updateRunPairs: () => updateRunPairs() };   // static/life.js, app.js
+  // „👁 Podgląd klatek” / „▶ Policz” of the edge stages (user request 2026-12-06): one look everywhere (.md-run-pair) and
+  // the next step lit like a stage lamp – no current result: the preview first; a current preview (settings unchanged
+  // since): the whole run; a current result: nothing lit. LTX-2.5 has no preview: its run is lit until computed.
+  const RUN_PAIRS = () => [[ST.MATANYONE, 'matanyone', 'epStagePv', 'epCompute'], [ST.VIDEOMAMA, 'videomama', 'vmStagePv', 'vmRun'],
+                           [ST.VITMATTE, 'vitmatte', 'zpStagePv', 'zpApply'], [ST.LTX, 'ltx', null, 'lx6Run']];
+  function runNext(stage, key, hasPv) {
+    if (!S.obj || S.stage !== stage) return null;
+    const state = (stageState(key) || {}).state;
+    if (state === 'done' || state === 'locked') return null;
+    const pv = hasPv ? spvOf(key) : null;
+    return !hasPv || (pv && !pv.stale) ? 'go' : 'pv';
+  }
+  function updateRunPairs() {
+    for (const [stage, key, pvId, goId] of RUN_PAIRS()) {
+      const next = runNext(stage, key, !!pvId);
+      const pv = pvId && $(pvId), go = $(goId);
+      if (pv) pv.classList.toggle('md-next', next === 'pv');
+      if (go) go.classList.toggle('md-next', next === 'go');
+    }
+  }
   function updateStageButtons() {
     const st = (id) => stageState(id).state;
     const set = (id, state, primaryWhen) => { const b = $(id); if (!b) return; b.disabled = !S.obj || state === 'locked'; b.classList.toggle('btn-primary', !!primaryWhen); b.classList.toggle('btn-secondary', !primaryWhen); };
     set('st2Crops', st('crops'), false);
-    set('st3Rerun', st('core'), false);
-    set('st3Ma', st('matanyone'), st('matanyone') !== 'done');
-    { const b = $('st3Ma'); if (b) b.classList.toggle('btn-cta', !!S.obj && st('matanyone') === 'todo'); }
     set('st4Final', st('final'), st('final') !== 'done');
-    set('lx6Run', st('ltx'), st('ltx') !== 'done');
-    set('vmRun', st('videomama'), st('videomama') !== 'done');
+    set('lx6Run', st('ltx'), false);   // emphasis: updateRunPairs
+    set('vmRun', st('videomama'), false);
     {   // a stage that already has a result: „Policz ponownie” – a new version replaces the stage result (the old one stays
         // on the version list) – user request 2026-10-17
       const sr = (S.info && S.info.stage_runs) || {};
-      for (const [id, k, first] of [['st3Ma', 'matanyone', '▶ Przelicz MatAnyone2'], ['vmRun', 'videomama', '▶ Policz VideoMaMa'],
+      for (const [id, k, first] of [['vmRun', 'videomama', '▶ Policz VideoMaMa'],
                                      ['lx6Run', 'ltx', '▶ Policz LTX-2.5']]) {
         const b = $(id); if (!b) continue;
         if (b.dataset.t0 == null) { b.dataset.t0 = b.title; b.dataset.l0 = b.textContent; }
         const prev = sr[k];
         b.textContent = prev ? '▶ Policz ponownie' : (b.dataset.l0 || first);
-        b.title = prev ? `Policz etap od nowa – nowa wersja zastąpi wynik etapu ${prev} (${prev} zostaje na liście wersji, można do niego wrócić)` : b.dataset.t0;
+        b.title = prev ? `Policz od nowa – nowa wersja zastąpi wersję ${prev} (${prev} zostaje na liście wersji, można do niego wrócić)` : b.dataset.t0;
       }
     }
     const ex = $('st5Export');
     if (ex) {   // the export = the selected object / group (user decision 2026-10-29)
       ex.disabled = !S.obj || st('export') === 'locked';
+      ex.classList.toggle('md-next', !ex.disabled && st('export') !== 'done');   // lit like the other stages' run (2026-12-06)
       ex.textContent = S.obj ? `⇪ Eksport: ${S.obj}` : '⇪ Eksport';
-      ex.title = ex.disabled ? (stageState('export').why || 'Wybierz obiekt albo grupę (najpierw rdzeń, etap 1)') : `Eksport maski „${S.obj}” z wybranego źródła (liczony w kontekście wszystkich obiektów: z przodu odejmowane od tych z tyłu)`;
+      ex.title = ex.disabled ? (stageState('export').why || 'Wybierz obiekt albo grupę (najpierw „Rdzeń”)') : `Eksport maski „${S.obj}” z wybranego źródła (liczony w kontekście wszystkich obiektów: z przodu odejmowane od tych z tyłu)`;
     }
     const gm = $('e5MembersL'); if (gm) gm.style.display = isGroup(objByName(S.obj)) ? '' : 'none';
-    const canCore = st('core') !== 'locked';
-    for (const id of ['st3KeySave', 'st3KeyDel']) { const b = $(id); if (b) b.disabled = !S.obj; }
-    const si = (S.info && S.info.stale_intervals) || [];
-    const r = $('st3Rerun'); if (r) r.title = canCore ? `Przelicza tylko przedziały zmienione przez klucze: ${si.length ? si.map(([a, b]) => `F${a}–${b}`).join(', ') : 'brak zmian'}` : 'Najpierw „Licz ujęcie”';
+    updateRunPairs();
   }
 
   // New object (user request 2026-10-15): a dialog in the middle of the window – name (required) + prompt (optional, EN).
@@ -1704,7 +1946,7 @@
     if ($('newObjName')) { $('newObjName').focus(); return; }
     if (!(V() && V().projectLoaded)) { toast('Najpierw otwórz projekt (📁 Projekt)'); return; }
     window.UI.form({
-      title: '＋ Nowy obiekt', ok: 'Dodaj obiekt', okTitle: 'Dodaj obiekt i przejdź do etapu 1 (Enter)', cancelTitle: 'Zamknij bez dodawania (Esc)', focus: 'newObjName',
+      title: '＋ Nowy obiekt', ok: 'Dodaj obiekt', okTitle: 'Dodaj obiekt i przejdź do „Rdzeń” (Enter)', cancelTitle: 'Zamknij bez dodawania (Esc)', focus: 'newObjName',
       html: `<label class="md-field">Nazwa <span class="muted">(litery bez polskich znaków, cyfry, _ i -)</span>
           <input id="newObjName" class="form-input" placeholder="np. osoba" maxlength="64" autocomplete="off" title="Nazwa obiektu = nazwa folderu i plików masek"></label>
         <label class="md-field">Prompt SAM 3.1 <span class="muted">(opcjonalnie, EN – krótka fraza rzeczownikowa)</span>
@@ -1832,14 +2074,16 @@
     toast(`Maska ${d.whole_shot ? 'w każdej klatce' : `w F${d.frames[0]}–${d.frames[1]}`} gotowa${d.uncertain.length ? ` – niepewnych: ${d.uncertain.length}` : ''}` +
       ((d.front_missing || []).length ? ` · ⚠ obiekt z przodu bez rdzenia: ${d.front_missing.map((m) => m.object).join(', ')}` : ''), 5000);
     // the mask 1+2 after the core failed (2026-11-20): said aloud – stage 3 / the export will compute it again (slow)
-    if (d.mask12_error) toast(`⚠ Maska 1+2 nie zapisana po rdzeniu: ${d.mask12_error} – etapy 3–5 / eksport policzą ją od nowa (stabilizacja rdzenia)`, 9000);
+    if (d.mask12_error) toast(`⚠ Rdzeń + poprawki nie zapisana po rdzeniu: ${d.mask12_error} – silniki krawędzi / eksport policzą ją od nowa (stabilizacja rdzenia)`, 9000);
     renderPointsPalette();
   }
   async function refreshList(select) {
     const d = await api('GET', '/api/objects');
     S.objects = d.objects;
     const sel = $('objSelect');
-    sel.innerHTML = d.objects.length ? d.objects.map((o) => `<option value="${esc(o.name)}">${isGroup(o) ? `🔗 ${esc(o.name)} (grupa)` : `${o.depth_order}. ${o.group ? '↳ ' : ''}${esc(o.name)}${o.group ? ` (w grupie ${esc(o.group)})` : ''}`}</option>`).join('')
+    // 2026-12-05 (user: a clean list): group = 🔗 name, its members indented under it with tree lines (├ / └), no numbers
+    const lastOf = {}; d.objects.forEach((o) => { if (o.group) lastOf[o.group] = o.name; });
+    sel.innerHTML = d.objects.length ? d.objects.map((o) => `<option value="${esc(o.name)}" title="${esc(isGroup(o) ? `Grupa „${o.name}”` : o.group ? `„${o.name}” – w grupie „${o.group}”` : `„${o.name}”`)}">${isGroup(o) ? `🔗 ${esc(o.name)}` : o.group ? ` ${lastOf[o.group] === o.name ? '└' : '├'} ${esc(o.name)}` : esc(o.name)}</option>`).join('')
                                      : '<option value="">— brak obiektów —</option>';
     if (select) sel.value = select;
     S.obj = sel.value || null;
@@ -1950,23 +2194,12 @@
       const nx = stageOfId(S.info.next);
       if (nx && nx.n !== n) { toast(`${S.obj}: etap „${cur.label}” jeszcze zablokowany – przechodzę do ${nx.n}. ${nx.label}`); n = nx.n; }
     }
-    const ss = sourceStage(name);   // a group member opens on the stage of its „Do grupy z:” mask (user request 2026-10-29)
-    if (ss != null) n = ss;
+    // UI v5 (user 2026-12-05): a group member no longer jumps to the stage of its „Do grupy z:” mask (Core + fixes
+    // opened Core fixes) – the stage stays the user's; the Edge layer shows the mask the group takes
     setStage(n, { keepView: true });
-    // a stage-3+ source: Plate / Core would show nothing / the core there – its Alpha is the mask the group takes
-    const w = ss != null && ss !== ST.SAM3 && ss !== ST.BRUSH && (want === 'none' || want === 'core') ? 'alpha' : want;
-    const order = { comp: ['comp', 'alpha', 'core'], alpha: ['alpha', 'core'], core: ['core'] }[w] || [];
+    // UI v5: the view stays the user's (the Edge layer on Plate shows the member's mask)
+    const order = { comp: ['comp', 'alpha'], alpha: ['alpha'] }[want] || [];
     setView(order.find((v) => viewAllowed(v)) || 'none', true, false);
-  }
-  // the stage whose mask a group member brings into its group („Do grupy z:”), so the preview of the selected member
-  // is what the group uses (user request 2026-10-29); null = not a member / nothing to bring yet
-  const SOURCE_STAGE = { matanyone: 'MATANYONE', videomama: 'VIDEOMAMA', vitmatte: 'VITMATTE', ltx: 'LTX', version: 'EXPERIMENTS', final_touch: 'FINAL_TOUCH' };
-  function sourceStage(name) {
-    const o = objByName(name), mi = o && o.group ? memberInfo(o) : null;
-    if (!mi || !mi.run) return null;
-    if (mi.source === 'core') return S.info && S.info.has && S.info.has.core_fix ? ST.BRUSH : ST.SAM3;
-    const n = ST[SOURCE_STAGE[mi.source]];
-    return n == null ? null : n;
   }
   async function loadObject() {
     renderOrder();
@@ -1995,7 +2228,7 @@
     $('st1Name').textContent = me.name;
     $('st1Prompt').value = (me.detect && me.detect.prompts || [])[0] || '';
     $('st1Status').textContent = isGroup(me)
-      ? `Grupa: etapy ${ST.SAM3} + ${ST.BRUSH} = złożenie członków (${((me.group_info || {}).members || []).map((m) => m.member).join(', ')}) ze szwami – punkty, klucze i pędzel na członkach; tu przeliczenie całości (etapy ${ST.MATANYONE}–${ST.LTX}), pas i Final Touch`
+      ? `Grupa: rdzeń + poprawki = złożenie członków (${((me.group_info || {}).members || []).map((m) => m.member).join(', ')}) ze szwami – punkty, klucze i pędzel na członkach; tu przeliczenie całości (silniki krawędzi), pas i Final Touch`
       : me.tool && me.tool.status ? `Stan: ${me.tool.status}` : '';
   }
 
@@ -2113,7 +2346,7 @@
     },
   };
   const keyMod = () => (S.stage === ST.SAM3 ? sam3KeyMod : stageKeyMod());
-  const KIND_NAME = { sam3: 'SAM 3.1', brush: 'poprawki (etap 2)', zone: 'strefy', band: 'pasa', ft: 'Final Touch' };
+  const KIND_NAME = { sam3: 'SAM 3.1', brush: 'poprawki rdzenia', zone: 'strefy', band: 'pasa', ft: 'Final Touch' };
   function copyStageKey(f, pref) {
     const m = keyMod();
     if (!S.obj || S.auxMode || cleanMode() || !m || !m.copyKeyAt) { status('W tym etapie nie ma kluczy do kopiowania', 'warn'); return false; }
@@ -2229,17 +2462,17 @@
   async function fillBandSources(pfx) {
     const sel = $(`${pfx}BandSrc`), btn = $(`${pfx}BandCopy`); if (!sel || !S.obj) return;
     const me = { ep: 'matanyone', vm: 'videomama', lx: 'ltx' }[pfx];
-    const label = { matanyone: `etap ${ST.MATANYONE} MatAnyone2`, videomama: `etap ${ST.VIDEOMAMA} VideoMaMa`, ltx: `etap ${ST.LTX} LTX-2.5` };
+    const label = { matanyone: 'MatAnyone2', videomama: 'VideoMaMa', ltx: 'LTX-2.5' };
     const opts = [];
     try {
       const d = await api('GET', `/api/object/${S.obj}/band`);
       if (d.points) opts.push('<option value="band">pas obiektu (wspólny)</option>');
       for (const o of d.owners || []) {
         if (o.mode !== 'own' || o.key === me || !o.points) continue;
-        opts.push(`<option value="${o.key}">${o.key.startsWith('zone:') ? `strefa ${o.key.slice(5)} (etap ${ST.VITMATTE})` : label[o.key]} – własny pas</option>`);
+        opts.push(`<option value="${o.key}">${o.key.startsWith('zone:') ? `ViTMatte – strefa ${o.key.slice(5)}` : label[o.key]} – własny pas</option>`);
       }
     } catch (e) { /* no band */ }
-    sel.innerHTML = opts.join('') || '<option value="">— brak punktów w innych etapach —</option>';
+    sel.innerHTML = opts.join('') || '<option value="">— brak punktów w innych silnikach —</option>';
     if (btn) btn.disabled = !opts.length;
     if (window.MD_BANDPTS && window.MD_BANDPTS.ready) window.MD_BANDPTS.renderMode();   // badge + copy row only when detached
   }
@@ -2442,21 +2675,7 @@
   }
 
   // ------------------------------------------------------------------------------------------------ points (stage 1)
-  function updatePointsBox() {
-    const v = V(); if (!v || !$('st1PtsInfo')) return;
-    const f = v.currentFrame; const pts = S.points[f] || [];
-    const pos = pts.filter((p) => p[2] > 0).length, neg = pts.length - pos;
-    const k = S.keys.find((x) => x.frame === f);
-    const busy = S.pointsBusy[f];
-    $('st1PtsInfo').innerHTML = `Klatka <b>${f}</b>: ${pts.length ? `${pos} punkt(y) +, ${neg} −` : 'brak punktów'}` +
-      (k ? ` · <span class="ok">🔑 klucz (${{ points: 'z punktów', mask: k.author === 'auto' ? 'kandydat' : 'maska', brush: 'pędzel', polygon: 'wielokąt', correction: 'korekta' }[k.kind] || k.kind})</span>` : '') +
-      (busy ? ' · <span class="busy">⏳ SAM 3.1 liczy…</span>' : '') +
-      (!busy && (S.pointsDirty[f] || S.pointsFailed[f]) && pts.length ? ' · <span class="err">⚠ niezapisane – jeszcze nie klucz</span>' : '');
-    $('st1PtsClear').disabled = !pts.length;
-    const dirty = !!(S.pointsDirty[f] || S.pointsFailed[f]);
-    const promptOnly = !pts.length && !!promptField() && !k;   // prompt alone (e.g. from the „Nowy obiekt” dialog)
-    $('st1PtsRedo').disabled = !!busy || (!dirty && !pts.length && !promptField());
-    $('st1PtsRedo').classList.toggle('btn-cta', (dirty || promptOnly) && !busy);
+  function updatePointsBox() {   // UI v4: the points state lives on the palette only (ppInfo / ppCompute / ppClear)
     renderPointsPalette();
   }
   // Points (user request 2026-10-15): a click only places / removes a point; SAM3 runs on „▶ Przelicz klatkę” (palette, panel, Enter).
@@ -2483,12 +2702,14 @@
     get: () => { try { return JSON.parse(localStorage.getItem('md_points_palette') || 'null'); } catch (e) { return null; } },
     set: (p) => { try { if (p) localStorage.setItem('md_points_palette', JSON.stringify(p)); else localStorage.removeItem('md_points_palette'); } catch (e) { /* storage blocked */ } },
   };
+  // the how-to of the points and of the key correction (was in the stage-1 panel, UI v4: behind (i) on this palette)
+  window.UI.infoText('md-sam3-howto', { title: 'Punkty SAM 3.1 – jak to działa', html: `<h4>Punkty → klucz klatki</h4><ul><li><b class="ok">Punkt + <kbd>G</kbd></b> dodaje to, co wskazujesz, <b class="err">Punkt − <kbd>R</kbd></b> odejmuje.</li><li><kbd>PPM</kbd> odwrotny znak · klik na punkt = usuń · <kbd>Alt</kbd> łapka · <kbd>Esc</kbd> wyłącza narzędzie.</li><li>Prompt (opcjonalny) mówi SAM 3.1, od czego zacząć maskę.</li><li><b>▶ Przelicz klatkę</b> <kbd>Enter</kbd> – maska tej klatki staje się kluczem (różowa nakładka). Pomarańczowe punkty = jeszcze nieprzeliczone.</li><li>Usunięcie klucza: <b>✕ Wyczyść punkty</b>, potem <b>▶ Przelicz klatkę</b>.</li></ul><h4>Zła klatka – korekta klucza</h4><ul><li><b class="ok">Korekta + <kbd>K</kbd></b> – klik w dziurę, <b class="err">Korekta − <kbd>L</kbd></b> – klik na wyciek. Reszta maski bez zmian.</li><li><b>Pędzel klucza ±</b> – domaluj / zmaż; od razu zapisuje klucz.</li><li>Na koniec <b>▶▶ Przelicz nieaktualne</b> – rdzeń w pozostałych klatkach.</li></ul><p class="md-info-note">Poprawki bez SAM 3.1 (pędzel śledzony CoTrackerem3): zakładka „Poprawki rdzenia”.</p>` });
   function buildPointsPalette() {   // once, at start (hidden): wire() attaches the prompt / detect handlers to its controls
     const w = $('canvasWrapper'); if (!w) return null;
     let box = $('pointsPalette');
     if (!box) {
       box = el(`<div class="pts-palette" id="pointsPalette" style="display:none">
-        <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> Punkty SAM 3.1</div>
+        <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> Punkty SAM 3.1${window.UI.infoBtn('md-sam3-howto', 'Punkty SAM 3.1 – jak to działa')}</div>
         <div class="pp-empty">
           <button type="button" class="btn btn-primary" id="ppFirstObj" title="Nazwij obiekt i (opcjonalnie) opisz go promptem – potem punkty / prompt w klatce i „▶ Przelicz klatkę”">＋ Dodaj pierwszy obiekt</button>
           <div class="muted">W ujęciu nie ma jeszcze obiektów. Dodaj obiekt, potem zaznacz go punktami albo opisz promptem i policz klatkę.</div>
@@ -2500,12 +2721,9 @@
         </div>
         <input id="st1Prompt" class="form-input" placeholder="prompt EN (opcjonalnie), np. woman with long hair" autocomplete="off"
           title="Prompt = baza maski klatki; punkty + dodają, punkty − odejmują. Zapisywany w obiekcie (Enter / wyjście z pola)">
-        <div class="pp-btns">
-          <button type="button" class="btn btn-primary btn-sm" id="ppCompute" title="Policz maskę tej klatki: prompt (baza) + punkty + (dodaj) − punkty − (odejmij); zapis jako klucz (Enter)">▶ Przelicz klatkę</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="ppClear" title="Usuń wszystkie punkty tej klatki (klucz zniknie po „Przelicz klatkę”)">✕ Wyczyść punkty</button>
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" id="ppAll" title="Liczy tylko to, co nieaktualne po ostatnim przeliczeniu: odcinki ze zmienionymi kluczami (reszta z cache). Za pierwszym razem – całe ujęcie (kadry automatycznie, gdy trzeba + rdzeń SAM 3.1)">▶▶ Przelicz nieaktualne</button>
-        <div class="pp-hint muted">Klik = punkt + · PPM = punkt − · Alt = łapka · klik na punkt = usuń · Delete = ostatni</div>
+        <div class="pp-clear-row"><button type="button" class="btn btn-ghost btn-xs pp-clear" id="ppClear" title="Usuń wszystkie punkty tej klatki (klucz zniknie po „Przelicz klatkę”)">✕ Wyczyść punkty</button></div>
+        <!-- frame / whole-shot run: the same pair as the edge stages (user request 2026-12-06), the next step lit -->
+        <div class="pp-btns md-run-pair"><button type="button" class="btn btn-secondary btn-sm" id="ppCompute" title="Policz maskę tej klatki: prompt (baza) + punkty + (dodaj) − punkty − (odejmij); zapis jako klucz (Enter)">▶ Przelicz klatkę</button><button type="button" class="btn btn-secondary btn-sm" id="ppAll" title="Liczy tylko to, co nieaktualne po ostatnim przeliczeniu: odcinki ze zmienionymi kluczami (reszta z cache). Za pierwszym razem – całe ujęcie (kadry automatycznie, gdy trzeba + rdzeń SAM 3.1)">▶▶ Przelicz nieaktualne</button></div>
         <div class="pp-life pp-ext" id="ppExt"></div>
       </div>`);
       w.appendChild(box);
@@ -2541,15 +2759,16 @@
     // "typed here", so the button stayed disabled until the user retyped it)
     const promptOnly = !pts.length && !!promptField() && !k;
     $('ppCompute').disabled = !!busy || (!dirty && !pts.length && !promptField());
-    $('ppCompute').classList.toggle('btn-cta', (dirty || promptOnly) && !busy);
+    const frameNext = (dirty || promptOnly) && !busy;   // the lamp: this frame first, then the whole shot (updateRunPairs style)
+    $('ppCompute').classList.toggle('md-next', frameNext && !$('ppCompute').disabled);
     $('ppClear').disabled = !pts.length || !!busy;
     box.querySelectorAll('.pp-tool').forEach((b) => b.classList.toggle('active', S.tool === b.dataset.t));
     const core = stageState('core').state, canAll = stageState('detect').state === 'done';
     const imp = S.info && S.info.core_import;   // the core = the user's external mask: SAM 3.1 would overwrite it
-    for (const id of ['ppAll', 'st1All']) {
+    for (const id of ['ppAll']) {
       const b = $(id); if (!b) continue;
       b.disabled = !canAll || !!imp || document.body.classList.contains('job-busy');
-      b.classList.toggle('btn-cta', canAll && !imp && core !== 'done');
+      b.classList.toggle('md-next', canAll && !imp && core !== 'done' && !frameNext && !b.disabled);
       b.textContent = '▶▶ Przelicz nieaktualne';
       if (imp) b.title = 'Rdzeń = wczytana maska zewnętrzna – SAM 3.1 by ją nadpisał. „↩ Wróć do SAM 3.1” poniżej, potem przelicz.';
     }
@@ -2564,13 +2783,13 @@
     const busy = document.body.classList.contains('job-busy') ? 'disabled' : '';
     const st = S.info && (S.info.steps || []).find((x) => x.id === 'sam3');
     const file = imp ? String(imp.pattern || imp.path || '').split('/').pop() : '';
-    box.innerHTML = '<div class="sec-title">Maska zewnętrzna</div>' + (imp
+    box.innerHTML = (imp ? '<div class="pp-sec-row"><span class="sec-title">Maska zewnętrzna</span></div>' : '') + (imp
       ? `<div class="muted" title="${esc(imp.pattern || imp.path || '')}">Rdzeń z pliku: <b>${esc(file)}</b>` +
         `${imp.offset ? ` · klatki przesunięte o ${imp.offset > 0 ? '+' : ''}${imp.offset}` : ''} · próg ${imp.threshold}` +
         `${st && st.state === 'stale' ? ` · <span class="warn">${esc(st.why || 'nieaktualny')}</span>` : ''}</div>
         <div class="row"><button class="btn btn-ghost btn-sm" data-ext="load" ${busy} title="Wczytaj maskę jeszcze raz (np. poprawioną w Nuke) – zastępuje rdzeń, kadry i klucze">⟳ Wczytaj ponownie</button>` +
         `<button class="btn btn-ghost btn-sm" data-ext="sam" ${busy} title="Usuń wczytany rdzeń z dysku (klucze zostają) – potem „▶▶ Przelicz nieaktualne” liczy SAM 3.1">↩ Wróć do SAM 3.1</button></div>`
-      : `<div class="row"><button class="btn btn-ghost btn-sm" data-ext="load" ${busy} title="Własna maska (sekwencja EXR / PNG / TIFF – kanał A albo R) jako rdzeń zamiast SAM 3.1: rdzeń, kadry i klucze z pliku. Stabilizacja rdzenia policzy się później (etapy 3–5 / 7 albo eksport).">📂 Wczytaj maskę zewnętrzną…</button></div>`);
+      : `<div class="pp-sec-row"><span class="sec-title">Maska zewnętrzna</span><button class="btn btn-ghost btn-sm" data-ext="load" ${busy} title="Własna maska (sekwencja EXR / PNG / TIFF – kanał A albo R) jako rdzeń zamiast SAM 3.1: rdzeń, kadry i klucze z pliku. Stabilizacja rdzenia policzy się później (silniki krawędzi albo eksport).">📂 Wczytaj…</button></div>`);
   }
   function coreImportDialog() {
     if (!S.obj || $('extPath')) return;
@@ -2587,7 +2806,7 @@
         <label class="md-field">Próg rdzenia <span class="muted">(alfa powyżej = rdzeń; miękka alfa zostaje jako start pasa)</span>
           <input id="extThr" class="form-input" type="number" min="0.01" max="0.99" step="0.05" value="${imp ? imp.threshold : 0.5}" title="Próg binarnego rdzenia 0,01–0,99"></label>
         <div class="muted md-modal-tip">Kanał: A (gdy niestały), inaczej R. Inna rozdzielczość o tych samych proporcjach jest skalowana do plate'u. Numery klatek: jak w ujęciu albo sekwencja tej samej długości od innego numeru (przesunięta).</div>
-        <div class="muted md-modal-tip">⚠ Zastępuje rdzeń, kadry${nk ? ` i klucze tego obiektu (${nk} – klucze cofa Ctrl+Z)` : ''}; nowe klucze = maska na początku każdego odcinka kadru. Stabilizacja rdzenia nie liczy się teraz – policzą ją etapy 3–5 / 7 albo eksport (raz, potem z pamięci).</div>`,
+        <div class="muted md-modal-tip">⚠ Zastępuje rdzeń, kadry${nk ? ` i klucze tego obiektu (${nk} – klucze cofa Ctrl+Z)` : ''}; nowe klucze = maska na początku każdego odcinka kadru. Stabilizacja rdzenia nie liczy się teraz – policzą ją silniki krawędzi albo eksport (raz, potem z pamięci).</div>`,
       check: () => {
         if (!$('extPath').value.trim()) return null;
         const t = +$('extThr').value;
@@ -2612,7 +2831,7 @@
         const emp = (d.empty || []).map(([x, y]) => (x === y ? `F${x}` : `F${x}–${y}`)).join(', ');
         status(`Rdzeń z maski zewnętrznej: F${d.frames[0]}–${d.frames[1]} (${d.visible} kl.), odcinków kadru ${d.segments}, kluczy ${d.keys.length}` +
           (d.offset ? `, klatki przesunięte o ${d.offset}` : '') + (emp ? `\nPusta maska w: ${emp}` : '') +
-          '\nStabilizacja rdzenia policzy się w etapach 3–5 / 7 albo w eksporcie.', emp ? 'warn' : 'ok');
+          '\nStabilizacja rdzenia policzy się w silnikach krawędzi albo w eksporcie.', emp ? 'warn' : 'ok');
         toast(`Maska zewnętrzna wczytana jako rdzeń (${d.visible} kl.)`, 4000);
       });
     });
@@ -2710,6 +2929,22 @@
   // ------------------------------------------------------------------------------------------------ draw tools (left bar)
   const CLICK_TOOLS = { pt_add: ST.SAM3, pt_remove: ST.SAM3, corr_add: ST.SAM3, corr_remove: ST.SAM3 };   // tool -> stage
   const clickTool = () => CLICK_TOOLS[S.tool] === S.stage;
+  // THE canvas cursor of the cut-out tools (user report 2026-12-05: a brush still showed the hand). The hand (CSS `grab`
+  // of #mainCanvas) only when no tool is on; brushes (circle drawn around it), click tools and band-point tools = a
+  // crosshair; a hovered SAM 3.1 candidate = pointer. Every module that changes a tool or hover calls applyCursor.
+  const BRUSH_TOOLS = ['brush_add', 'brush_remove', 'brush_erase'];
+  function toolCursor() {
+    const bp = window.MD_BANDPTS;
+    if (bp && bp.toolOn && bp.toolOn()) return 'crosshair';   // band points (stages 3 / 4 / 7, zone, Cleanup C1 / 3D)
+    if (!S.obj || S.auxMode) return '';
+    if (S.cands && S.stage === ST.SAM3 && S.cands.hover != null) return 'pointer';
+    if (clickTool()) return 'crosshair';
+    if (drawStage() && BRUSH_TOOLS.includes(S.tool)) return 'crosshair';
+    // a band tool picked where it has nothing to act on (ViTMatte without a whole-outline zone): say so, no hand
+    if (String(S.tool || '').startsWith('band_')) return bp && bp.toolOn ? 'not-allowed' : 'crosshair';
+    return '';
+  }
+  function applyCursor() { const cv = V() && V().canvas; if (cv) cv.style.cursor = toolCursor(); }
   // ---- Z23: brush size (log slider 1–200 px of the plate, per stage in localStorage), pen pressure
   const R_MIN = 1, R_MAX = 200;
   const radiusKey = () => `md_brush_r_${STAGES[S.stage].id}`;
@@ -2749,20 +2984,25 @@
     S.tool = S.tool === t ? 'none' : t;
     updateDrawTools();
   }
-  function updateDrawTools() {
+  // one tool at a time (user report 2026-12-05): „Przesuń” (✋) is active only when no drawing / click tool is on
+  function syncPanBtn() { const pb = $('toolSelectBtn'); if (pb) pb.classList.toggle('active', !S.tool || S.tool === 'none'); }
+  function updateDrawTools() { updateDrawToolsInner(); syncPanBtn(); }
+  function updateDrawToolsInner() {
     const box = $('drawTools'); const title = $('drawToolsTitle'); if (!box) return;
     const band = S.obj && !S.auxMode && bandStage();
     const show = S.obj && !S.auxMode && (drawStage() || band);
     box.style.display = show ? '' : 'none'; title.style.display = show ? '' : 'none';
     renderPointsPalette();
-    if (!show) { S.tool = 'none'; return; }
-    const cvs = V() && V().canvas; if (cvs) cvs.style.cursor = clickTool() ? 'crosshair' : '';
+    if (!show) { S.tool = 'none'; applyCursor(); return; }   // no tools here: no stale crosshair either
+    applyCursor();
     const tb = (t, icon, label, title) => `<button class="tool-btn ${S.tool === t ? 'active' : ''}" data-t="${t}" title="${title}"><span class="tool-icon">${icon}</span><span class="tool-label">${label}</span></button>`;
     const wireTools = () => box.querySelectorAll('.tool-btn').forEach((b) => b.addEventListener('click', () => {
       if (b.dataset.t === 'clear') {
         const f = V().currentFrame;
         // Final Touch: the strokes are saved at once – „Wyczyść” removes this frame's corrections (user decision 2026-10-22)
         if (S.stage === ST.FINAL_TOUCH && window.MD_FT && window.MD_FT.ready) { run('btnDelKey', () => window.MD_FT.deleteKeysAt(f)); return; }
+        if (S.stage === ST.BRUSH && window.MD_BRUSH && window.MD_BRUSH.ready) { run('btnDelKey', () => window.MD_BRUSH.deleteKeysAt(f)); return; }
+        if (S.stage === ST.SAM3) { run('btnDelKey', () => stripBrush(f)); return; }
         S.strokes[f] = []; S.polys[f] = []; S.poly = null; V().render(); return;
       }
       setTool(b.dataset.t);
@@ -2781,9 +3021,8 @@
       title.textContent = 'Korekta klucza SAM 3.1';
       tools = tb('corr_add', '⊕', 'Korekta + K', 'Korekta + [K]: klik w dziurę / pominięty fragment = SAM 3.1 dodaje tylko ten fragment (reszta maski bez zmian; PPM = odwrotnie). Zapis jako klucz SAM 3.1 tej klatki. Przeciąganie = przesuwanie obrazu') +
         tb('corr_remove', '⊖', 'Korekta − L', 'Korekta − [L]: klik na wyciek = SAM 3.1 usuwa tylko ten fragment (reszta maski bez zmian; PPM = odwrotnie). Zapis jako klucz SAM 3.1 tej klatki') +
-        tb('brush_add', '🖌+', 'Klucz +', 'Pędzel klucza SAM 3.1 (dodaj): domalowana maska tej klatki staje się kluczem SAM 3.1 – potem „Przelicz zmienione przedziały”. Poprawka bez SAM 3.1 (CoTracker3) = etap 2') +
-        tb('brush_remove', '🖌−', 'Klucz −', 'Pędzel klucza SAM 3.1 (usuń): wymazana maska tej klatki staje się kluczem SAM 3.1') +
-        tb('poly', '⬠', 'Wielokąt P', 'Wielokąt klucza SAM 3.1 [P]: klikaj punkty, Enter zamyka (PPM na 1. punkcie = usuwający) – zapis jako klucz');
+        tb('brush_add', '🖌+', 'Klucz +', 'Pędzel klucza SAM 3.1 (dodaj): domalowana maska tej klatki staje się kluczem SAM 3.1 – potem „▶▶ Przelicz nieaktualne”. Poprawka bez SAM 3.1 (CoTracker3) = zakładka „Poprawki rdzenia”') +
+        tb('brush_remove', '🖌−', 'Klucz −', 'Pędzel klucza SAM 3.1 (usuń): wymazana maska tej klatki staje się kluczem SAM 3.1');   // polygon removed from stage 1 (user request 2026-12-05: worked badly)
     } else if (S.stage === ST.BRUSH) {
       title.textContent = 'Pędzel poprawek (CoTracker3)';
       tools = tb('brush_add', '🖌+', 'Dodaj G', 'Dodaj do maski [G]: domaluj brakujący fragment obiektu (tylko piksele połączone z maską). Kreska = klucz poprawki tej klatki, CoTracker3 przenosi ją na inne klatki') +
@@ -2798,16 +3037,22 @@
       title.textContent = S.stage === ST.VITMATTE ? 'Obszar strefy ViTMatte' : 'Rysowanie (strefy progowe, lupa)';
       tools = `
       <button class="tool-btn ${S.tool === 'brush_add' ? 'active' : ''}" data-t="brush_add" title="Pędzel dodaj [G]; rozmiar [ ]"><span class="tool-icon">🖌+</span><span class="tool-label">Dodaj G</span></button>
-      <button class="tool-btn ${S.tool === 'brush_remove' ? 'active' : ''}" data-t="brush_remove" title="Pędzel usuń [R]"><span class="tool-icon">🖌−</span><span class="tool-label">Usuń R</span></button>
-      <button class="tool-btn ${S.tool === 'poly' ? 'active' : ''}" data-t="poly" title="Wielokąt [P]: klikaj punkty, Enter zamyka, PPM na 1. punkcie = usuwający"><span class="tool-icon">⬠</span><span class="tool-label">Wielokąt P</span></button>`;
+      <button class="tool-btn ${S.tool === 'brush_remove' ? 'active' : ''}" data-t="brush_remove" title="Pędzel usuń [R]"><span class="tool-icon">🖌−</span><span class="tool-label">Usuń R</span></button>`;   // polygon tool removed everywhere (user request 2026-12-05)
     }
+    // „🧹 Wyczyść pędzel” right under the brushes (user request 2026-12-06): this frame's hand-drawn strokes go – in SAM 3.1
+    // the key's brush strokes (the SAM 3.1 selection of a key frame stays), in the other stages the frame's brush corrections
+    const clearTip = {
+      [ST.SAM3]: 'Wyczyść pędzel: usuwa ręczne kreski pędzla z tej klatki – także z jej klucza. Zostaje zaznaczenie SAM 3.1 (punkty, korekty ⊕ / ⊖); klucz zrobiony samym pędzlem znika. Ctrl+Z cofa',
+      [ST.BRUSH]: 'Wyczyść pędzel: usuwa poprawki pędzla (Dodaj / Usuń / Gumka) z tej klatki – jej klucz poprawki znika, maska wraca do SAM 3.1. Ctrl+Z cofa',
+      [ST.FINAL_TOUCH]: 'Wyczyść pędzel: usuwa wszystkie korekty pędzla tej klatki (klucz Final Touch) [Delete] – alfa wraca do bazy. Ctrl+Z cofa',
+    }[S.stage] || 'Wyczyść pędzel: usuwa kreski tej klatki';
     box.innerHTML = tools + `
+      <button class="tool-btn tool-clear" data-t="clear" title="${clearTip}"><span class="tool-icon">🧹</span><span class="tool-label">Wyczyść pędzel</span></button>
       <div class="tool-radius" title="Rozmiar pędzla (px plate'u): suwak, pole, [ ] albo Shift + przeciągnij w lewo / prawo na obrazie">
         <input type="range" id="brushSize" min="0" max="1000" value="${rToSlider(S.radius)}" style="width:100%">
         <input type="number" id="brushSizeN" min="1" max="200" value="${S.radius}" class="form-input" style="width:58px"> px</div>
       ${S.penSeen ? `<label class="chk" title="Piórko tabletu: siła nacisku zmienia grubość kreski (mysz – stały rozmiar)"><input type="checkbox" id="penPressure" ${S.penPressure ? 'checked' : ''}> Nacisk piórka</label>`
-        : `<div class="pen-state muted" title="Przeglądarka nie dostała jeszcze zdarzenia piórka (pointerType = pen) – tylko mysz. Wacom: Wacom Tablet Properties → Pióro → Mapowanie → zaznacz „Użyj Windows Ink” (Use Windows Ink), potem odśwież stronę. Bez tego sterownik udaje mysz i nacisk nie dociera do przeglądarki.">✎ piórko: nie wykryto${S.penAsMouse ? ' (tablet jako mysz – włącz Windows Ink)' : ''}</div>`}
-      <button class="tool-btn" data-t="clear" title="${S.stage === ST.FINAL_TOUCH ? 'Usuń wszystkie korekty tej klatki (klucz Final Touch) [Delete]; Ctrl+Z cofa' : 'Wyczyść kreski i wielokąty tej klatki'}"><span class="tool-icon">${S.stage === ST.FINAL_TOUCH ? '🗑' : '⌫'}</span><span class="tool-label">${S.stage === ST.FINAL_TOUCH ? 'Usuń klucz' : 'Wyczyść'}</span></button>`;
+        : `<div class="pen-state muted" title="Przeglądarka nie dostała jeszcze zdarzenia piórka (pointerType = pen) – tylko mysz. Wacom: Wacom Tablet Properties → Pióro → Mapowanie → zaznacz „Użyj Windows Ink” (Use Windows Ink), potem odśwież stronę. Bez tego sterownik udaje mysz i nacisk nie dociera do przeglądarki.">✎ piórko: nie wykryto${S.penAsMouse ? ' (tablet jako mysz – włącz Windows Ink)' : ''}</div>`}`;
     wireTools();
     const bs = $('brushSize'), bn = $('brushSizeN'), pp = $('penPressure');
     if (bs) bs.addEventListener('input', () => setRadius(sliderToR(+bs.value), 'slider'));
@@ -2820,14 +3065,20 @@
   // ------------------------------------------------------------------------------------------------ panes
   const nextBtn = (n) => `<button class="btn btn-primary next-btn" id="st${n}Next" disabled>Dalej →</button>`;
   // what the stage does / what it is best for – at the top of every stage pane (user request 2026-10-15)
-  const descHtml = (key) => `<div class="stage-desc" title="Opis etapu">${STAGES[ST[key]].desc}</div>`;
-  const paneTitle = (key, sub) => `<div class="pane-title">${ST[key]} · ${esc(STAGES[ST[key]].label)}${sub ? ` <span class="muted">(${sub})</span>` : ''}</div>`;
+  // UI v4 (user decision 2026-12-04): the „Co robi / Najlepsze do” description of a stage is behind (i) next to its title
+  // (UI.infoText registered once per stage from STAGES[].desc, text unchanged)
+  const stageInfoKey = (key) => `md-stage-${STAGES[ST[key]].id}`;
+  STAGES.forEach((st) => { if (st.desc) window.UI.infoText(`md-stage-${st.id}`, { title: st.label, html: st.desc }); });
+  // (i) with its text registered on the spot – a long tooltip of the right panel / a palette (UI v4: > ~200 characters)
+  const tipBtn = (key, title, html) => { window.UI.infoText(key, { title, html }); return window.UI.infoBtn(key, title); };
+  const paneTitle = (key, sub) => `<div class="pane-title">${esc(STAGES[ST[key]].label)}${sub ? ` <span class="muted">(${sub})</span>` : ''}${window.UI.infoBtn(stageInfoKey(key), 'Co robi / najlepsze do')}</div>`;
   // ONE band palette (static/bandpoints.js slider, user decision 2026-10-24): the four band sliders of stages 3 / 4 / 7
   // share label, range and wording; a stage passes its element ids (kept: the wiring and the tests know them) and its model
   const bandRow = (kind, model, rangeId, numId, cls = '') => {
     const sl = window.MD_BANDPTS.slider(kind, model);
     // the inset row: off with „cały rdzeń”; the outer band / outer feather rows: the feather hidden there while the band is 0
-    const c2 = [cls, { in: 'band-in-row', out: 'band-out-row', outFeather: 'band-outf-row' }[kind] || ''].filter(Boolean).join(' ');
+    const c2 = [cls, { in: 'band-in-row', out: 'band-out-row', outFeather: 'band-outf-row' }[kind] || '',
+      kind === 'feather' || kind === 'outFeather' ? 'band-feather-row' : ''].filter(Boolean).join(' ');
     return `<label class="edge-px${c2 ? ' ' + c2 : ''}" title="${sl.title}">${esc(sl.label)} <input id="${rangeId}" ${sl.range}><input id="${numId}" ${sl.num}> px</label>`;
   };
   // edge settings shared by stage MatAnyone and Eksperymenty: a floating palette over the view, left, like „Punkty SAM3”
@@ -2835,28 +3086,43 @@
   function edgeSettingsHtml() {
     return `<div class="pts-palette edge-palette" id="edgePalette" style="display:none">
       <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> Krawędź (MatAnyone2)</div>
-      <div class="pp-chk"><label class="chk" title="Podgląd przed liczeniem: przerywane linie = krawędzie pasa, w którym MatAnyone2 decyduje o alfie (ten sam pas co w etapach 4 / 5 / 7: suwaki + punkty pasa), cienkie przerywane = koniec wtopień; w środku zostaje maska 1+2. Wyłącz, gdy oglądasz policzony wynik"><input type="checkbox" id="ePv" title="Podgląd pasa krawędzi na obrazie (wł. / wył.)"> 👁 podgląd pasa</label>
-        <label class="chk" title="Zielona alfa etapu na obrazie (widok Plate): podgląd klatek etapu na jego klatkach, inaczej wynik etapu (albo wersja z porównania). Wyłącz, żeby widzieć same linie pasa i plate. W widokach Alpha / Comp zawsze widać samą maskę – bez zielonego nalotu."><input type="checkbox" id="ePvAlpha" title="Zielona alfa etapu na obrazie (wł. / wył.)"> 👁 alfa</label></div>
+      <div class="pp-chk"><label class="chk" title="Podgląd przed liczeniem: przerywane linie = krawędzie pasa, w którym MatAnyone2 decyduje o alfie (ten sam pas co w VideoMaMa / ViTMatte / LTX-2.5: suwaki + punkty pasa), cienkie przerywane = koniec wtopień; w środku zostaje rdzeń + poprawki. Wyłącz, gdy oglądasz policzony wynik"><input type="checkbox" id="ePv" title="Podgląd pasa krawędzi na obrazie (wł. / wył.)"> 👁 podgląd pasa</label>
+        <label class="chk" hidden title="Zielona alfa etapu na obrazie (widok Plate): podgląd klatek etapu na jego klatkach, inaczej wynik etapu (albo wersja z porównania). Wyłącz, żeby widzieć same linie pasa i plate. W widokach Alpha / Comp zawsze widać samą maskę – bez zielonego nalotu."><input type="checkbox" id="ePvAlpha" title="Zielona alfa etapu na obrazie (wł. / wył.)"> 👁 alfa</label>${UI.infoBtn('md-band-ep', 'Pas – co widać na podglądzie')}</div>
       <div class="band-seed" id="epBandSeed"></div>
-      <div class="muted pp-hint" id="ePvInfo"></div>
+      <div class="muted pp-hint" id="ePvInfo" hidden></div>
       <div class="pp-sec edge-settings" id="edgeSettings">
       <div class="zp-sub band-exp-h" title="Pas krawędzi tego etapu: suwaki i punkty pasa">Pas ${UI.exportBtn({ bandexp: "1" }, "Pas tego etapu (krawędzie pasa + końce wtopień, wszystkie klatki obszaru roboczego) jako Roto w Nuke'u (schowek / plik .nk) albo maski w After Effects (skrypt .jsx)")}</div>
       ${bandRow('out', 'MatAnyone2', 'o4Out', 'o4OutV')}
       ${bandRow('in', 'MatAnyone2', 'o4In', 'o4InV')}
       ${bandRow('feather', 'MatAnyone2', 'o4Feather', 'o4FeatherV')}
       ${bandRow('outFeather', 'MatAnyone2', 'o4OutFeather', 'o4OutFeatherV')}
+      </div>
+      <details class="zp-adv md-adv" id="epAdv"><summary title="Ustawienia dla zaawansowanych: wspólny / własny pas, punkty pasa, ustawienia modelu. Działają też zwinięte – zwinięcie tylko je chowa">Zaawansowane</summary>
       <div class="pp-sec vm-band-pts"><div class="band-mode" id="epBandMode"></div><span class="muted pp-hint" id="epBandInfo"></span>
         <button type="button" class="btn btn-ghost btn-xs" id="epBandClear" title="Usuń wszystkie punkty bieżącej klatki kluczowej pasa (= usuń klatkę kluczową)">🗑 Usuń wszystkie punkty (ta klatka)</button>
-        <label title="Punkty pasa z innego etapu (np. strefy „cały obrys” etapu 5) zastępują punkty tego pasa – szerokości takie, jak tam widać">Kopiuj punkty pasa z <select id="epBandSrc" class="form-input" title="Skąd skopiować punkty pasa"></select></label>
+        <label title="Punkty pasa z innego silnika (np. strefy „cały obrys” ViTMatte) zastępują punkty tego pasa – szerokości takie, jak tam widać">Kopiuj punkty pasa z <select id="epBandSrc" class="form-input" title="Skąd skopiować punkty pasa"></select></label>
         <button type="button" class="btn btn-secondary btn-xs" id="epBandCopy" title="Skopiuj punkty pasa (z kluczami) z wybranego miejsca">⇩ Kopiuj</button></div>
       <div class="row">
         <label title="Migotanie vs duchy przy ruchu">Wygładzanie<select id="o4Smooth" class="form-input"><option value="weak">słabe</option><option value="normal">normalne</option><option value="strong">mocne</option></select></label>
-        <label title="Lupa na cienkich częściach (czułki, rogi, druty)">Lupa<select id="o4Lupa" class="form-input"><option value="auto">auto</option><option value="off">wył.</option><option value="box">ramka (ostatni wielokąt)</option></select></label>
+        <label title="Lupa na cienkich częściach (czułki, rogi, druty)">Lupa<select id="o4Lupa" class="form-input"><option value="auto">auto</option><option value="off">wył.</option><option value="box" disabled>ramka (zapisana wcześniej)</option></select></label>
       </div>
       <label id="o4MaScaleL" title="Rozdzielczość, w której liczy MatAnyone2">Skala MatAnyone2<select id="o4MaScale" class="form-input"><option value="auto">auto</option><option value="1.0">1.0</option><option value="0.75">0.75</option><option value="0.5">0.5</option></select><span class="muted pp-hint" id="o4MaScaleHint" style="display:block;font-size:10px">auto = próba 9 klatek; długie ujęcie może i tak przelać się do RAM (bardzo wolno) – wtedy 0.75 / 0.5</span></label>
-      </div>
-      <div class="pp-btns"><button type="button" class="btn btn-secondary btn-sm" id="epStagePv" title="Policz MatAnyone2 tylko na kilku klatkach wokół bieżącej (±4 kl.) – szybkie sprawdzenie ustawień przed długim liczeniem całości. To NIE jest wynik etapu: nic się nie zapisuje jako wersja i nic się nie odblokowuje. Modele czasowe dostają mniej kontekstu niż w pełnym przebiegu – krawędź może się trochę różnić">👁 Podgląd klatek</button><button type="button" class="btn btn-primary btn-sm" id="epCompute" title="Policz z tymi ustawieniami (etap ${ST.MATANYONE}: „▶ Przelicz MatAnyone2”, etap ${ST.EXPERIMENTS}: „✔ Przelicz finalnie”)">▶ Przelicz</button></div>
+      </details>
+      <div class="pp-btns md-run-pair"><button type="button" class="btn btn-secondary btn-sm" id="epStagePv" title="Policz MatAnyone2 tylko na kilku klatkach wokół bieżącej (±4 kl.) – szybkie sprawdzenie ustawień przed długim liczeniem całości. To NIE jest wynik etapu: nic się nie zapisuje jako wersja i nic się nie odblokowuje. Modele czasowe dostają mniej kontekstu niż w pełnym przebiegu – krawędź może się trochę różnić">👁 Podgląd klatek</button><button type="button" class="btn btn-secondary btn-sm" id="epCompute" title="Policz z tymi ustawieniami (${STN(ST.MATANYONE)}: „▶ Przelicz MatAnyone2”${expOn() ? `, ${STN(ST.EXPERIMENTS)}: „✔ Przelicz finalnie”` : ''})">▶ Przelicz</button></div>
     </div>`;
+  }
+  // UI (user request 2026-12-06): the band description of the edge palettes behind (i), the band mode / points / model
+  // settings under a collapsed „Zaawansowane” (open state per palette in this browser)
+  for (const [key, id] of [['md-band-ep', 'ePvInfo'], ['md-band-vm', 'vmPvInfo'], ['md-band-lx', 'lxPvInfo']]) {
+    window.UI.infoText(key, { title: 'Pas – co widać na podglądzie', html: () => ($(id) && $(id).innerHTML) || 'Pas pojawi się po wybraniu klatki z rdzeniem.' });
+  }
+  function wireAdv(root) {
+    (root || document).querySelectorAll('details.md-adv').forEach((d) => {
+      if (d.dataset.wired) return;
+      d.dataset.wired = '1';
+      try { d.open = localStorage.getItem(`md_adv_${d.id}`) === '1'; } catch (e) { /* storage blocked */ }
+      d.addEventListener('toggle', () => { try { localStorage.setItem(`md_adv_${d.id}`, d.open ? '1' : '0'); } catch (e) { /* storage blocked */ } });
+    });
   }
   const epPos = {
     get: () => { try { return JSON.parse(localStorage.getItem('md_edge_palette') || 'null'); } catch (e) { return null; } },
@@ -2870,6 +3136,7 @@
   // live result with the palette's sliders (4 / 7), else the stage result (or the version picked for comparison);
   // off = only the band lines and the tools. Alpha / Comp show the matte itself, never a tint over it (matteFor)
   function stageAlphaOn(st) {
+    if (st) return false;   // UI v5 (2026-12-05): the stage alpha is the Edge layer (header slider), no green tint here
     if (st === 'matanyone') return edgePvGet('alpha', true);
     if (st === 'videomama') return vmmPvGet('alpha', true);
     if (st === 'ltx') return ltxPvGet('alpha', true);
@@ -2912,10 +3179,9 @@
     const b = $('epCompute');
     const maPrev = S.info && S.info.stage_runs && S.info.stage_runs.matanyone;
     b.textContent = S.stage === ST.MATANYONE ? (maPrev ? '▶ Policz ponownie' : '▶ Przelicz MatAnyone2') : '✔ Przelicz finalnie';
-    if (S.stage === ST.MATANYONE && maPrev) b.title = `Policz MatAnyone2 od nowa – nowa wersja zastąpi wynik etapu ${maPrev} (zostaje na liście wersji)`;
-    const src = S.stage === ST.MATANYONE ? $('st3Ma') : $('st4Final');
+    if (S.stage === ST.MATANYONE && maPrev) b.title = `Policz MatAnyone2 od nowa – nowa wersja zastąpi wersję ${maPrev} (zostaje na liście wersji)`;
+    const src = S.stage === ST.MATANYONE ? { disabled: !S.obj || stageState('matanyone').state === 'locked' } : $('st4Final');
     b.disabled = !src || src.disabled || document.body.classList.contains('job-busy');
-    b.classList.toggle('btn-cta', S.stage === ST.MATANYONE && stageState('matanyone').state === 'todo');
     if (S.stage === ST.MATANYONE) $('o4MaScaleL').style.display = '';   // stage 3 always runs MatAnyone
     if (!S.edgePv) $('ePvInfo').textContent = 'Podgląd wyłączony – widać policzony wynik';
     placeFloating(box, w, epPos.get());
@@ -2960,7 +3226,7 @@
       const st = Array.isArray(s) ? s[0] : s, eng = Array.isArray(s) ? s[1] : null;
       try { const d = await api('GET', `/api/object/${obj}/stage_preview/${st}${eng ? `?engine=${eng}` : ''}`); if (S.obj === obj && d.exists) S.spv[spvKey(st, eng)] = d; } catch (e) { /* none */ }
     }
-    if (S.obj === obj) { updateViewTabs(); restoreUserView(); }   // a preview unlocks Alpha / Comp of its stage
+    if (S.obj === obj) { updateViewTabs(); restoreUserView(); updateRunPairs(); }   // a preview unlocks Alpha / Comp of its stage
     if (S.obj === obj && V()) V().render();
   }
   async function stagePreview(stage, btnId) {
@@ -2972,6 +3238,7 @@
       const d = await api('POST', `/api/object/${S.obj}/stage_preview/${f}?stage=${stage}`);
       S.spv = { ...(S.spv || {}), [spvKey(stage, d.engine || eng)]: d };
       if (stage === 'vitmatte') S.vmPick = null;   // show what was just computed
+      updateRunPairs();   // preview done: the whole run is the next step
       updateViewTabs(); restoreUserView();
       const cmpWasOn = !!(S.viewRun || S.cmpDiff);
       if (cmpWasOn) cmpOff();   // a picked version would hide the new preview (user request 2026-10-26)
@@ -3084,7 +3351,7 @@
   // keep = a saved value that stays selectable even without a result (its state is told next to the picker).
   // the base „mask 1+2” of a group = the composition of its members (one base of the group, user decision 2026-10-29):
   // every base / source picker and its caption names the group instead of stages 1 + 2
-  const coreLabel = () => (isGroup(objByName(S.obj)) ? `🔗 ${S.obj} – złożenie grupy` : `Maska 1+2 (etapy ${ST.SAM3} + ${ST.BRUSH})`);
+  const coreLabel = () => (isGroup(objByName(S.obj)) ? `🔗 ${S.obj} – złożenie grupy` : 'Rdzeń + poprawki');
   // engine of the stage 5 RESULT (its run.json edge_engine; a run computed with BiRefNet stays BiRefNet after an engine
   // switch), else the stage's current engine – the name of the stage 5 base / source in every picker (user report 2026-10-30)
   function edgeResultLabel() {
@@ -3098,11 +3365,11 @@
     const sr = (S.info && S.info.stage_runs) || {};
     const vb = (S.info && S.info.vitmatte_base) || 'matanyone';
     return [
-      { k: 'core', label: coreLabel(), run: sr.core_base || '', todo: `najpierw etapy ${ST.SAM3} + ${ST.BRUSH}` },
-      { k: 'matanyone', label: `MatAnyone2 (etap ${ST.MATANYONE})`, run: sr.matanyone || '', todo: `najpierw etap ${ST.MATANYONE} („▶ Przelicz MatAnyone2”)` },
-      { k: 'videomama', label: `VideoMaMa (etap ${ST.VIDEOMAMA})`, run: sr.videomama || '', todo: `najpierw etap ${ST.VIDEOMAMA} („▶ Policz VideoMaMa”)` },
-      { k: 'vitmatte', label: `${edgeResultLabel()} (etap ${ST.VITMATTE})`, run: sr[`vitmatte@${vb}`] || sr.vitmatte || '', todo: `najpierw etap ${ST.VITMATTE} („Zastosuj na ujęcie”)` },
-      { k: 'ltx', label: `LTX-2.5 (etap ${ST.LTX})`, run: sr.ltx || '', todo: `najpierw etap ${ST.LTX} LTX-2.5` },
+      { k: 'core', label: coreLabel(), run: sr.core_base || '', todo: `najpierw rdzeń + poprawki` },
+      { k: 'matanyone', label: 'MatAnyone2', run: sr.matanyone || '', todo: `najpierw ${STN(ST.MATANYONE)} („▶ Przelicz MatAnyone2”)` },
+      { k: 'videomama', label: 'VideoMaMa', run: sr.videomama || '', todo: `najpierw ${STN(ST.VIDEOMAMA)} („▶ Policz VideoMaMa”)` },
+      { k: 'vitmatte', label: edgeResultLabel(), run: sr[`vitmatte@${vb}`] || sr.vitmatte || '', todo: `najpierw ${STN(ST.VITMATTE)} („Zastosuj na ujęcie”)` },
+      { k: 'ltx', label: 'LTX-2.5', run: sr.ltx || '', todo: `najpierw LTX-2.5` },
     ];
   }
   const T = (t) => (window.mdT ? window.mdT(t) : t);
@@ -3125,7 +3392,7 @@
       const listed = new Set(value === 'run' ? maskSources().filter((x) => keys.includes(x.k)).map((x) => x.run) : []);
       const rs = (S.runs || []).filter((r) => (versions === 'all' || r.stage === 'experiment') && !listed.has(r.run)).slice().reverse();
       if (rs.length) {
-        html += `<optgroup label="${esc(versions === 'all' ? 'Wszystkie wersje' : `Eksperymenty (etap ${ST.EXPERIMENTS})`)}">`
+        html += `<optgroup label="${esc(versions === 'all' ? 'Wszystkie wersje' : `Eksperymenty${expRef()}`)}">`
           + rs.map((r) => `<option value="${esc(r.run)}">${esc(runLabel(r))}</option>`).join('') + '</optgroup>';
       }
     }
@@ -3190,30 +3457,34 @@
   function ltxPaletteHtml() {
     return `<div class="pts-palette ltx-palette" id="ltxPalette" style="display:none">
       <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> LTX-2.5 Alpha-Gen</div>
-      <label title="Maska, która przycina i kieruje LTX-2.5: maska 1+2 (SAM 3.1 + poprawki; grupa = całość ze szwem) albo wynik etapu ${ST.MATANYONE} / ${ST.VITMATTE} (alfa > 0,5)">Maska<select id="lx6Mask" class="form-input" title="Z której maski korzysta LTX-2.5">
-        <option value="core">Maska 1+2 (etapy ${ST.SAM3} + ${ST.BRUSH})</option><option value="matanyone">MatAnyone2 (etap ${ST.MATANYONE})</option><option value="vitmatte">ViTMatte (etap ${ST.VITMATTE})</option></select></label>
+      <label title="Maska, która przycina i kieruje LTX-2.5: rdzeń + poprawki (SAM 3.1 + poprawki; grupa = całość ze szwem) albo wynik MatAnyone2 / ViTMatte (alfa > 0,5)">Maska<select id="lx6Mask" class="form-input" title="Z której maski korzysta LTX-2.5">
+        <option value="core">Rdzeń + poprawki</option><option value="matanyone">MatAnyone2</option><option value="vitmatte">ViTMatte</option></select></label>
       <div class="pp-chk"><label class="chk" title="Przerywane linie = krawędzie obszaru, w którym zostaje alfa LTX-2.5 (maska + pas na zewnątrz; w środku wymuszone 1 przy „+ wnętrze” / „pas”), cienkie = koniec wtopień"><input type="checkbox" id="lxPvBand" title="Podgląd pasa LTX-2.5 (wł. / wył.)"> 👁 podgląd pasa</label>
-        <label class="chk" title="Zielona alfa etapu na obrazie (widok Plate): podgląd klatek etapu na jego klatkach, inaczej wynik etapu (albo wersja z porównania). Wyłącz, żeby widzieć same linie pasa i plate. W widokach Alpha / Comp zawsze widać samą maskę – bez zielonego nalotu. Wynik LTX-2.5 idzie przycięty bieżącymi suwakami (z zapisanej surowej alfy LTX-2.5 – bez liczenia modelu)"><input type="checkbox" id="lxPvAlpha" title="Zielona alfa etapu na obrazie (wł. / wył.)"> 👁 alfa</label></div>
+        <label class="chk" hidden title="Zielona alfa etapu na obrazie (widok Plate): podgląd klatek etapu na jego klatkach, inaczej wynik etapu (albo wersja z porównania). Wyłącz, żeby widzieć same linie pasa i plate. W widokach Alpha / Comp zawsze widać samą maskę – bez zielonego nalotu. Wynik LTX-2.5 idzie przycięty bieżącymi suwakami (z zapisanej surowej alfy LTX-2.5 – bez liczenia modelu)"><input type="checkbox" id="lxPvAlpha" title="Zielona alfa etapu na obrazie (wł. / wył.)"> 👁 alfa</label>${UI.infoBtn('md-band-lx', 'Pas – co widać na podglądzie')}</div>
       <div class="band-seed" id="lxBandSeed"></div>
-      <div class="muted pp-hint" id="lxPvInfo"></div>
+      <div class="muted pp-hint" id="lxPvInfo" hidden></div>
       <div class="pp-sec">
-      <label title="Co model dostaje jako obraz. Izoluj = kadr z zamalowanymi INNYMI obiektami projektu (ich maski 1+2) – model sam wybiera pierwszy plan, więc tak go kierujemy na ten obiekt. Czysty kadr = obraz bez zmian. Izoluj + rozmyj tło = dodatkowo rozmyte wszystko poza obiektem (gdy obiekt nie jest najbliżej kamery)">Przewodnik<select id="lx6Guide" class="form-input" title="Obraz, który dostaje model (izolacja innych obiektów)">
+<label title="Jak wynik modelu staje się alfą obiektu. Pas = ten sam pas co w MatAnyone2 / VideoMaMa / ViTMatte (suwaki, punkty pasa, wtopienia w rdzeń): LTX-2.5 decyduje tylko w pasie, środek = rdzeń + poprawki. Surowy = bez pasa – model sam decyduje, co wycina">Wynik<select id="lx6Combine" class="form-input" title="Jak wynik modelu staje się alfą obiektu"><option value="band">pas (jak w innych silnikach)</option><option value="raw">surowy (bez pasa – decyduje model)</option></select></label>        <div class="zp-sub band-exp-h lx-band-only" title="Pas krawędzi tego etapu: suwaki i punkty pasa">Pas ${UI.exportBtn({ bandexp: "1" }, "Pas tego etapu (krawędzie pasa + końce wtopień, wszystkie klatki obszaru roboczego) jako Roto w Nuke'u (schowek / plik .nk) albo maski w After Effects (skrypt .jsx)")}</div>
+      ${bandRow('out', 'LTX-2.5', 'lx6RegionS', 'lx6Region', 'lx-band-only')}
+        ${bandRow('in', 'LTX-2.5', 'lx6ErodeS', 'lx6Erode', 'lx-band-only')}
+        ${bandRow('feather', 'LTX-2.5', 'lx6FeatherS', 'lx6Feather', 'lx-band-only')}
+        ${bandRow('outFeather', 'LTX-2.5', 'lx6SoftS', 'lx6Soft', 'lx-band-only')}
+      </div>
+      <details class="zp-adv md-adv" id="lxAdv"><summary title="Ustawienia dla zaawansowanych: wspólny / własny pas, punkty pasa, ustawienia modelu. Działają też zwinięte – zwinięcie tylko je chowa">Zaawansowane</summary>
+        <div class="vm-band-pts lx-band-only"><div class="band-mode" id="lxBandMode"></div><span class="muted pp-hint" id="lxBandInfo"></span>
+          <button type="button" class="btn btn-ghost btn-xs" id="lxBandClear" title="Usuń wszystkie punkty bieżącej klatki kluczowej pasa (= usuń klatkę kluczową)">🗑 Usuń wszystkie punkty (ta klatka)</button>
+          <label title="Punkty pasa z innego silnika (np. strefy „cały obrys” ViTMatte) zastępują punkty tego pasa – szerokości takie, jak tam widać">Kopiuj punkty pasa z <select id="lxBandSrc" class="form-input" title="Skąd skopiować punkty pasa"></select></label>
+          <button type="button" class="btn btn-secondary btn-xs" id="lxBandCopy" title="Skopiuj punkty pasa (z kluczami) z wybranego miejsca">⇩ Kopiuj</button></div>
+      <div class="pp-sec">
+      <label title="Co model dostaje jako obraz. Izoluj = kadr z zamalowanymi INNYMI obiektami projektu (ich rdzenie + poprawki) – model sam wybiera pierwszy plan, więc tak go kierujemy na ten obiekt. Czysty kadr = obraz bez zmian. Izoluj + rozmyj tło = dodatkowo rozmyte wszystko poza obiektem (gdy obiekt nie jest najbliżej kamery)">Przewodnik<select id="lx6Guide" class="form-input" title="Obraz, który dostaje model (izolacja innych obiektów)">
         <option value="plain">Czysty kadr (domyślnie)</option>
         <option value="isolate">Izoluj (inne obiekty zamalowane – tylko obiekty OBOK, nie zasłaniające)</option>
         <option value="steer">Izoluj + rozmyj tło</option></select></label>
       <label title="Dłuższy bok obrazu dla LTX-2.5 (tylko w dół; potem dopełnienie do wielokrotności 32, krótszy bok ≤ 1088). Więcej = więcej detalu, więcej VRAM / czasu">Rozdzielczość LTX-2.5<select id="lx6Side" class="form-input" title="Dłuższy bok obrazu dla LTX-2.5"><option value="768">768 px</option><option value="1024">1024 px</option><option value="1280">1280 px</option><option value="1536">1536 px</option><option value="1920">1920 px</option></select></label>
       <label title="Klatki w jednej paczce modelu (8k+1, maks. 145 – dłuższe paczki: model wpuszcza RGB do maski). Paczki zachodzą na siebie 8 klatek z przenikaniem. Dłuższa = stabilniej w czasie, więcej pamięci">Długość paczki<select id="lx6Frames" class="form-input" title="Klatki w jednej paczce modelu (8k+1)"><option value="25">25 kl.</option><option value="49">49 kl.</option><option value="73">73 kl.</option><option value="97">97 kl.</option><option value="121">121 kl.</option></select></label>
-      <label title="Jak wynik modelu staje się alfą obiektu. Pas = ten sam pas co w etapach 3 / 4 / 5 (suwaki, punkty pasa, wtopienia w rdzeń): LTX-2.5 decyduje tylko w pasie, środek = maska 1+2. Surowy = bez pasa – model sam decyduje, co wycina">Wynik<select id="lx6Combine" class="form-input" title="Jak wynik modelu staje się alfą obiektu"><option value="band">pas (jak w etapach 3 / 4 / 5)</option><option value="raw">surowy (bez pasa – decyduje model)</option></select></label>        <div class="zp-sub band-exp-h lx-band-only" title="Pas krawędzi tego etapu: suwaki i punkty pasa">Pas ${UI.exportBtn({ bandexp: "1" }, "Pas tego etapu (krawędzie pasa + końce wtopień, wszystkie klatki obszaru roboczego) jako Roto w Nuke'u (schowek / plik .nk) albo maski w After Effects (skrypt .jsx)")}</div>
-      ${bandRow('out', 'LTX-2.5', 'lx6RegionS', 'lx6Region', 'lx-band-only')}
-        ${bandRow('in', 'LTX-2.5', 'lx6ErodeS', 'lx6Erode', 'lx-band-only')}
-        ${bandRow('feather', 'LTX-2.5', 'lx6FeatherS', 'lx6Feather', 'lx-band-only')}
-        ${bandRow('outFeather', 'LTX-2.5', 'lx6SoftS', 'lx6Soft', 'lx-band-only')}
-        <div class="vm-band-pts lx-band-only"><div class="band-mode" id="lxBandMode"></div><span class="muted pp-hint" id="lxBandInfo"></span>
-          <button type="button" class="btn btn-ghost btn-xs" id="lxBandClear" title="Usuń wszystkie punkty bieżącej klatki kluczowej pasa (= usuń klatkę kluczową)">🗑 Usuń wszystkie punkty (ta klatka)</button>
-          <label title="Punkty pasa z innego etapu (np. strefy „cały obrys” etapu 5) zastępują punkty tego pasa – szerokości takie, jak tam widać">Kopiuj punkty pasa z <select id="lxBandSrc" class="form-input" title="Skąd skopiować punkty pasa"></select></label>
-          <button type="button" class="btn btn-secondary btn-xs" id="lxBandCopy" title="Skopiuj punkty pasa (z kluczami) z wybranego miejsca">⇩ Kopiuj</button></div>
       </div>
-      <div class="pp-btns"><button type="button" class="btn btn-primary btn-sm" id="lx6Run" title="LTX-2.5 Alpha-Gen na zakresie pracy (oś czasu) → nowa wersja (wynik etapu ${ST.LTX}, źródło eksportu „LTX-2.5”)">▶ Policz LTX-2.5</button></div>
+      </details>
+      <div class="pp-btns md-run-pair"><button type="button" class="btn btn-secondary btn-sm" id="lx6Run" title="LTX-2.5 Alpha-Gen na zakresie pracy (oś czasu) → nowa wersja (źródło eksportu „LTX-2.5”)">▶ Policz LTX-2.5</button></div>
     </div>`;
   }
   const ltxPos = {
@@ -3264,7 +3535,7 @@
       }
     }
     const info = $('lxPvInfo');
-    if (info) info.textContent = `F${f}: pas na zewnątrz ${p.region_px} px, wcięcie ${p.core_erode_px} px, maska: ${{ core: '1+2', matanyone: 'MatAnyone2', vitmatte: 'ViTMatte' }[p.mask_source]}`;
+    if (info) info.textContent = `F${f}: pas na zewnątrz ${p.region_px} px, wcięcie ${p.core_erode_px} px, maska: ${{ core: 'rdzeń + poprawki', matanyone: 'MatAnyone2', vitmatte: 'ViTMatte' }[p.mask_source]}`;
     return note;
   }
   // ---- palette „VideoMaMa” (stage between MatAnyone and ViTMatte, 2026-10-16): base, the band sliders with a live
@@ -3272,12 +3543,12 @@
   function vmmPaletteHtml() {
     return `<div class="pts-palette vmm-palette" id="vmmPalette" style="display:none">
       <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> VideoMaMa</div>
-      <label title="Na co nakłada się wynik VideoMaMa. Maska 1+2 (domyślnie) – VideoMaMa robi całą krawędź (na CLIP2_A najspokojniejsza twarda krawędź). MatAnyone2 (etap ${ST.MATANYONE}) – twarda krawędź MatAnyone2 zostaje w pasie ochrony, VideoMaMa dokłada kosmyki dalej. VideoMaMa zawsze prowadzi maska 1+2">Baza<select id="vmBase" class="form-input" title="Na co nakłada się wynik VideoMaMa">
-        <option value="core">Maska 1+2 (etapy ${ST.SAM3} + ${ST.BRUSH})</option><option value="matanyone">MatAnyone2 (etap ${ST.MATANYONE})</option></select></label>
+      <label title="Na co nakłada się wynik VideoMaMa. Rdzeń + poprawki (domyślnie) – VideoMaMa robi całą krawędź (na CLIP2_A najspokojniejsza twarda krawędź). MatAnyone2 – twarda krawędź MatAnyone2 zostaje w pasie ochrony, VideoMaMa dokłada kosmyki dalej. VideoMaMa zawsze prowadzi rdzeń + poprawki">Baza<select id="vmBase" class="form-input" title="Na co nakłada się wynik VideoMaMa">
+        <option value="core">Rdzeń + poprawki</option><option value="matanyone">MatAnyone2</option></select></label>
       <div class="pp-chk"><label class="chk" title="Przerywane linie = krawędzie pasa, w którym decyduje VideoMaMa (pas na zewnątrz + wcięcie), cienkie = koniec wtopień; w środku zostaje baza"><input type="checkbox" id="vmPvBand" title="Podgląd pasa VideoMaMa (wł. / wył.)"> 👁 podgląd pasa</label>
-        <label class="chk" title="Zielona alfa etapu na obrazie (widok Plate): podgląd klatek etapu na jego klatkach, inaczej wynik etapu (albo wersja z porównania). Wyłącz, żeby widzieć same linie pasa i plate. W widokach Alpha / Comp zawsze widać samą maskę – bez zielonego nalotu. Wynik VideoMaMa idzie z bieżącymi suwakami (z zapisanej surowej alfy – bez liczenia modelu)"><input type="checkbox" id="vmPvAlpha" title="Zielona alfa etapu na obrazie (wł. / wył.)"> 👁 alfa</label></div>
+        <label class="chk" hidden title="Zielona alfa etapu na obrazie (widok Plate): podgląd klatek etapu na jego klatkach, inaczej wynik etapu (albo wersja z porównania). Wyłącz, żeby widzieć same linie pasa i plate. W widokach Alpha / Comp zawsze widać samą maskę – bez zielonego nalotu. Wynik VideoMaMa idzie z bieżącymi suwakami (z zapisanej surowej alfy – bez liczenia modelu)"><input type="checkbox" id="vmPvAlpha" title="Zielona alfa etapu na obrazie (wł. / wył.)"> 👁 alfa</label>${UI.infoBtn('md-band-vm', 'Pas – co widać na podglądzie')}</div>
       <div class="band-seed" id="vmBandSeed"></div>
-      <div class="muted pp-hint" id="vmPvInfo"></div>
+      <div class="muted pp-hint" id="vmPvInfo" hidden></div>
       <div class="pp-sec">
         <div class="zp-sub band-exp-h" title="Pas krawędzi tego etapu: suwaki i punkty pasa">Pas ${UI.exportBtn({ bandexp: "1" }, "Pas tego etapu (krawędzie pasa + końce wtopień, wszystkie klatki obszaru roboczego) jako Roto w Nuke'u (schowek / plik .nk) albo maski w After Effects (skrypt .jsx)")}</div>
       ${bandRow('out', 'VideoMaMa', 'vmReachS', 'vmReach')}
@@ -3285,16 +3556,18 @@
         ${bandRow('feather', 'VideoMaMa', 'vmFeatherS', 'vmFeather')}
         ${bandRow('outFeather', 'VideoMaMa', 'vmOuterFeatherS', 'vmOuterFeather')}
       </div>
+      <details class="zp-adv md-adv" id="vmAdv"><summary title="Ustawienia dla zaawansowanych: wspólny / własny pas, punkty pasa, ustawienia modelu. Działają też zwinięte – zwinięcie tylko je chowa">Zaawansowane</summary>
       <div class="pp-sec vm-band-pts"><div class="band-mode" id="vmBandMode"></div><span class="muted pp-hint" id="vmBandInfo"></span>
         <button type="button" class="btn btn-ghost btn-xs" id="vmBandClear" title="Usuń wszystkie punkty bieżącej klatki kluczowej pasa (= usuń klatkę kluczową)">🗑 Usuń wszystkie punkty (ta klatka)</button>
-        <label title="Punkty pasa z innego etapu (np. strefy „cały obrys” etapu 5) zastępują punkty tego pasa – szerokości takie, jak tam widać">Kopiuj punkty pasa z <select id="vmBandSrc" class="form-input" title="Skąd skopiować punkty pasa"></select></label>
+        <label title="Punkty pasa z innego silnika (np. strefy „cały obrys” ViTMatte) zastępują punkty tego pasa – szerokości takie, jak tam widać">Kopiuj punkty pasa z <select id="vmBandSrc" class="form-input" title="Skąd skopiować punkty pasa"></select></label>
         <button type="button" class="btn btn-secondary btn-xs" id="vmBandCopy" title="Skopiuj punkty pasa (z kluczami) z wybranego miejsca">⇩ Kopiuj</button></div>
       <div class="pp-sec">
         <label title="Dłuższy bok kadru dla VideoMaMa (tylko w dół – kadr nigdy nie jest powiększany). Więcej = więcej detalu, więcej VRAM / czasu (1280 px: ~16 GB, 448 px: ~8 GB)">Rozdzielczość<select id="vmSide" class="form-input" title="Dłuższy bok kadru dla VideoMaMa"><option value="512">512 px</option><option value="768">768 px</option><option value="1024">1024 px</option><option value="1280">1280 px</option><option value="1536">1536 px</option><option value="2048">2048 px</option></select></label>
         <label title="Klatki w jednym przebiegu modelu. Sąsiednie paczki zachodzą na siebie o „zakładkę” z przenikaniem – bez zakładki początek każdej paczki skacze">Paczka<select id="vmBatch" class="form-input" title="Klatki w jednym przebiegu modelu"><option value="12">12 kl.</option><option value="16">16 kl.</option><option value="24">24 kl.</option><option value="32">32 kl.</option></select></label>
         <label title="Klatki wspólne sąsiednich paczek (płynne przejście). 8 przy paczce 24: szwy praktycznie znikają (+35 % czasu)">Zakładka<select id="vmOverlap" class="form-input" title="Klatki wspólne sąsiednich paczek"><option value="0">0 (bez)</option><option value="4">4 kl.</option><option value="8">8 kl.</option><option value="12">12 kl.</option></select></label>
       </div>
-      <div class="pp-btns"><button type="button" class="btn btn-secondary btn-sm" id="vmStagePv" title="Policz VideoMaMa tylko na kilku klatkach wokół bieżącej (±6 kl., jedna paczka) – szybkie sprawdzenie ustawień przed długim liczeniem całości. To NIE jest wynik etapu: nic się nie zapisuje jako wersja i nic się nie odblokowuje. Modele czasowe dostają mniej kontekstu niż w pełnym przebiegu – krawędź może się trochę różnić">👁 Podgląd klatek</button><button type="button" class="btn btn-primary btn-sm" id="vmRun" title="VideoMaMa na zakresie pracy (oś czasu) → nowa wersja (wynik etapu ${ST.VIDEOMAMA}: baza ViTMatte do wyboru, źródło eksportu „VideoMaMa”)">▶ Policz VideoMaMa</button></div>
+      </details>
+      <div class="pp-btns md-run-pair"><button type="button" class="btn btn-secondary btn-sm" id="vmStagePv" title="Policz VideoMaMa tylko na kilku klatkach wokół bieżącej (±6 kl., jedna paczka) – szybkie sprawdzenie ustawień przed długim liczeniem całości. To NIE jest wynik etapu: nic się nie zapisuje jako wersja i nic się nie odblokowuje. Modele czasowe dostają mniej kontekstu niż w pełnym przebiegu – krawędź może się trochę różnić">👁 Podgląd klatek</button><button type="button" class="btn btn-secondary btn-sm" id="vmRun" title="VideoMaMa na zakresie pracy (oś czasu) → nowa wersja (wynik ${STN(ST.VIDEOMAMA)}: baza ViTMatte do wyboru, źródło eksportu „VideoMaMa”)">▶ Policz VideoMaMa</button></div>
     </div>`;
   }
   const vmmPos = {
@@ -3356,7 +3629,7 @@
       }
     }
     const info = $('vmPvInfo');
-    if (info) info.textContent = `F${f}: baza ${p.base === 'matanyone' ? 'MatAnyone2' : 'maska 1+2'}, pas na zewnątrz ${p.reach_px} px, wcięcie ${p.inset_px} px, wtopienie ${p.feather_px} / ${p.outer_feather_px || 0} px`;
+    if (info) info.textContent = `F${f}: baza ${p.base === 'matanyone' ? 'MatAnyone2' : 'rdzeń + poprawki'}, pas na zewnątrz ${p.reach_px} px, wcięcie ${p.inset_px} px, wtopienie ${p.feather_px} / ${p.outer_feather_px || 0} px`;
     return note;
   }
   // stage VideoMaMa: settings (object field `videomama`), weights / nodes, the stage result
@@ -3373,7 +3646,7 @@
       if (s.base === 'matanyone' && !sr.matanyone) {
         $('vmBase').value = 'core';
         vmmSetting({ base: 'core' }).catch((er) => status(`Błąd: ${er.message}`, 'err'));
-        status(`Baza VideoMaMa: maska 1+2 – wyniku MatAnyone2 (etap ${ST.MATANYONE}) jeszcze nie ma`, 'warn');
+        status(`Baza VideoMaMa: rdzeń + poprawki – wyniku MatAnyone2 jeszcze nie ma`, 'warn');
       }
     }
     for (const [id, v] of [['vmReach', s.reach_px], ['vmInset', s.inset_px ?? 0], ['vmFeather', s.feather_px ?? 0], ['vmOuterFeather', s.outer_feather_px ?? 0]]) { $(id).value = v; $(`${id}S`).value = v; }
@@ -3415,26 +3688,11 @@
 
     add(ST.SAM3, `<div class="stage-pane" data-stage="sam3">
       ${paneTitle('SAM3', 'wykryj + rdzeń')}
-      ${descHtml('SAM3')}
       <div class="pane-section" id="st1ObjBox">
         <div class="row"><b id="st1Name"></b><button class="btn btn-ghost btn-xs" id="st1Delete" title="Usuń obiekt – folder z dysku na stałe (przed usunięciem pokażę rozmiar i zapytam)">🗑 usuń</button></div>
         <div class="muted" id="st1Status"></div>
       </div>
-      <div class="muted pane-section">Lista obiektów (wybór, kolejność głębi, grupy 🔗, zaznaczenie do eksportu) – w palecie „Obiekty” nad obrazem.</div>
       <button class="btn btn-secondary" id="st1Create" title="Nowy obiekt do wycięcia – okno z nazwą i promptem">＋ Nowy obiekt</button>
-      <div class="pane-section">
-        <div class="sec-title">Punkty na klatce → klucz</div>
-        <div class="muted">Narzędzia na pływającej palecie: <b class="ok">Punkt + (G)</b> – dodaj to, co wskazujesz, albo <b class="err">Punkt − (R)</b> – odejmij – bez narzędzia klik niczego nie dodaje (przeciąganie = przesuwanie). PPM = odwrotny znak, Alt (przytrzymaj) = łapka, klik na punkt = usuń, Esc = wyłącz narzędzie. Prompt (opcjonalny) to baza maski. Postaw punkty, potem <b>„▶ Przelicz klatkę” (Enter)</b> – SAM 3.1 liczy maskę i zapisuje ją jako klucz tej klatki (różowa nakładka). Punkty jeszcze nieprzeliczone są pomarańczowe. „✕ Wyczyść punkty” + „Przelicz klatkę” usuwa klucz. Te same przyciski i pole promptu są na pływającej palecie.</div>
-        <div id="st1PtsInfo"></div>
-        <div class="row"><button class="btn btn-primary btn-sm" id="st1PtsRedo" title="Policz maskę tej klatki: prompt (baza) + punkty + (dodaj) − punkty − (odejmij); zapis jako klucz (Enter)">▶ Przelicz klatkę</button><button class="btn btn-secondary btn-sm" id="st1PtsClear" title="Usuń wszystkie punkty tej klatki (klucz zniknie po „Przelicz”)">✕ Wyczyść punkty</button></div>
-        <div class="row"><button class="btn btn-primary" id="st1All" title="Liczy tylko to, co nieaktualne po ostatnim przeliczeniu: odcinki ze zmienionymi kluczami (reszta z cache). Za pierwszym razem – całe ujęcie (kadry automatycznie, gdy trzeba + rdzeń SAM 3.1)">▶▶ Przelicz nieaktualne</button>
-          <button class="btn btn-secondary" id="st3Rerun" title="Przelicza tylko przedziały zmienione przez klucze">↻ Przelicz zmienione przedziały</button></div>
-      </div>
-      <div class="pane-section">
-        <div class="sec-title">Korekta klucza SAM 3.1 (zła klatka)</div>
-        <div class="muted">Popraw <b>tylko</b> złe miejsce (lewy pasek): <b>Korekta + (K)</b> – klik w dziurę / pominięty fragment = dodaj, <b>Korekta − (L)</b> – klik na wyciek = usuń (PPM = odwrotnie) (SAM 3.1, reszta maski bez zmian; zielone = dodane, czerwone = usunięte). Pędzel klucza + / − i wielokąt P (Enter) – też od razu klucz SAM3. Potem „Przelicz zmienione przedziały”. W klatce z kluczem wynik = klucz. Poprawka bez SAM 3.1 (pędzel propagowany CoTrackerem) = etap ${ST.BRUSH}.</div>
-        <div class="row"><button class="btn btn-secondary" id="st3KeySave" title="Zapisz bieżące kreski / wielokąty jako klucz SAM 3.1 tej klatki (zwykle zapisuje się samo)">🔑 Zapisz klucz (ta klatka)</button><button class="btn btn-ghost" id="st3KeyDel" title="Usuwa klucz bieżącej klatki (Ctrl+Z cofa)">🗑 Usuń klucz</button></div>
-      </div>
       <div class="pane-section"><div id="st1Keys" class="muted"></div></div>
       <details class="pane-section" id="st1CropsBox"><summary title="Kadry pod obiekt dla SAM 3.1 – liczone same przez „▶▶ Przelicz nieaktualne”; rozwinięcie pokazuje ramki na podglądzie (żółte)">Kadry SAM 3.1 (automatyczne)</summary>
         <div class="muted">SAM 3.1 liczy maskę na obrazie <b>najwyżej 1008 px</b>; kadr przycięty pod obiekt daje mu dużo więcej szczegółu niż cała klatka 4K. „▶▶ Przelicz nieaktualne” liczy kadry sam, gdy ich brak albo klucz z nich wychodzi.</div>
@@ -3446,17 +3704,13 @@
 
     add(ST.BRUSH, `<div class="stage-pane" data-stage="cotracker">
       ${paneTitle('BRUSH', 'poprawki pędzlem')}
-      ${descHtml('BRUSH')}
       <div id="b2Panel"></div>
       <div class="stage-status" id="st${ST.BRUSH}Status"></div>
       ${nextBtn(ST.BRUSH)}
     </div>`, { show() { if (window.MD_BRUSH && window.MD_BRUSH.ready) window.MD_BRUSH.onShow(); } });
 
     add(ST.MATANYONE, `<div class="stage-pane" data-stage="matanyone">
-      ${paneTitle('MATANYONE', 'krawędź z maski 1+2')}
-      ${descHtml('MATANYONE')}
-      <div class="muted">Suwaki krawędzi i podgląd pasa: paleta „Krawędź (MatAnyone2)” na podglądzie (przeciągnij za ⠿).</div>
-      <button class="btn btn-primary" id="st3Ma" title="MatAnyone2 na masce 1+2 (rdzeń SAM 3.1 + poprawki pędzlem z etapu ${ST.BRUSH}), bez stref ViTMatte → nowa wersja (baza etapu ${ST.VITMATTE}); zakres pracy z osi czasu">▶ Przelicz MatAnyone2</button>
+      ${paneTitle('MATANYONE', 'krawędź z rdzenia + poprawek')}
       <div class="muted" id="st3MaInfo"></div>
       <div class="cmp-slot"></div>
       <div class="stage-status" id="st${ST.MATANYONE}Status"></div>
@@ -3464,10 +3718,8 @@
     </div>`, { show() { renderEdgePalette(); renderStageInfo(); } });
 
     add(ST.VIDEOMAMA, `<div class="stage-pane" data-stage="videomama">
-      ${paneTitle('VIDEOMAMA', 'kosmyki z maski 1+2 na bazie')}
-      ${descHtml('VIDEOMAMA')}
+      ${paneTitle('VIDEOMAMA', 'kosmyki z rdzenia + poprawek na bazie')}
       <div class="muted" id="vmModels"></div>
-      <div class="muted">Ustawienia i podgląd: paleta „VideoMaMa” na obrazie (po lewej, przeciągnij za ⠿).</div>
       <div class="muted" id="vmInfo"></div>
       <div class="cmp-slot"></div>
       <div class="stage-status" id="st${ST.VIDEOMAMA}Status"></div>
@@ -3475,12 +3727,11 @@
     </div>`, { show() { loadVmm().then(renderVmmPalette).catch((e) => status(`VideoMaMa: ${e.message}`, 'err')); } });
 
     add(ST.VITMATTE, `<div class="stage-pane" data-stage="vitmatte">
-      ${paneTitle('VITMATTE', 'strefy na bazie: MatAnyone2 albo maska 1+2')}
-      ${descHtml('VITMATTE')}
-      <div id="st4BaseBox" class="zp-base"><label title="Na czym ViTMatte kładzie swoje strefy (poza strefami zostaje baza). MatAnyone2 (etap ${ST.MATANYONE}) = miękka krawędź modelu wszędzie poza strefą; maska 1+2 = twarda maska SAM 3.1 + poprawki pędzla – etap dostępny zaraz po etapach ${ST.SAM3} + ${ST.BRUSH}, bez liczenia MatAnyone2. Każda baza ma własny wynik – porównaj je niżej">Baza ViTMatte<select id="st4BaseSel" class="form-input">
-        <option value="matanyone" title="Wersja MatAnyone2 z etapu ${ST.MATANYONE} (musi być aktualna)">MatAnyone2 (etap ${ST.MATANYONE})</option>
-        <option value="core" title="Maska 1+2: rdzeń SAM 3.1 + poprawki pędzla (etapy ${ST.SAM3} + ${ST.BRUSH}), twarda 0 / 1 poza strefą">Maska 1+2 (etapy ${ST.SAM3} + ${ST.BRUSH})</option>
-        <option value="videomama" title="Wynik VideoMaMa z etapu ${ST.VIDEOMAMA} (musi być aktualny) – kosmyki VideoMaMa poza strefą">VideoMaMa (etap ${ST.VIDEOMAMA})</option></select></label>
+      ${paneTitle('VITMATTE', 'pas krawędzi na bazie: MatAnyone2, VideoMaMa albo rdzeń + poprawki')}
+      <div id="st4BaseBox" class="zp-base"><label><span class="lbl-row">Baza ViTMatte${tipBtn('md-vm-base', 'Baza ViTMatte', `Na czym ViTMatte kładzie swoje strefy (poza strefami zostaje baza). MatAnyone2 = miękka krawędź modelu wszędzie poza strefą; rdzeń + poprawki = twarda maska SAM 3.1 + poprawki pędzla – etap dostępny zaraz po rdzeń + poprawki, bez liczenia MatAnyone2. Każda baza ma własny wynik – porównaj je niżej`)}</span><select id="st4BaseSel" class="form-input">
+        <option value="matanyone" title="Wersja MatAnyone2 (musi być aktualna)">MatAnyone2</option>
+        <option value="core" title="Rdzeń + poprawki: rdzeń SAM 3.1 + poprawki pędzla, twarda 0 / 1 poza strefą">Rdzeń + poprawki</option>
+        <option value="videomama" title="Wynik VideoMaMa (musi być aktualny) – kosmyki VideoMaMa poza strefą">VideoMaMa</option></select></label>
       <div class="muted" id="st4Base"></div></div>
       <div class="pane-section" id="st4ZonePanel"><div id="z4Panel"></div></div>
       <div class="cmp-slot"></div>
@@ -3490,15 +3741,13 @@
 
     add(ST.EXPERIMENTS, `<div class="stage-pane" data-stage="experiments">
       ${paneTitle('EXPERIMENTS', 'tryby krawędzi, QA, wersje')}
-      ${descHtml('EXPERIMENTS')}
-      <div class="muted">Paleta „Eksperymenty” na obrazie: <b>maska bazowa</b> (wynik etapu ${ST.MATANYONE} / ${ST.VITMATTE} / ${ST.LTX}, maska 1+2 albo dowolna wersja) → „▶ Analizuj” (QA + propozycje krawędzi) → „▶ Przelicz z tej bazy” (silnik krawędzi, strefy progowe, opcjonalnie poprawka krawędzi bazy) = nowa wersja z zapisanym pochodzeniem. Ustawienia pasa krawędzi: paleta „Krawędź” w etapie ${ST.MATANYONE}.</div>
       <div style="display:none">      <label title="Źródło krawędzi (SPEC 5.5); zmiana = nowa wersja przy „Przelicz finalnie”">Krawędź<select id="st4Edge" class="form-input"></select></label>
       <div class="muted" id="st4EdgeWhy"></div>
       <label id="o4BacklitL" class="chk" title="Pozwól użyć backlitu jako źródła krawędzi (gdy jest wczytany)"><input type="checkbox" id="o4Backlit" checked> Użyj backlit</label>
       <button class="btn btn-primary" id="st4Final" title="Policz finalną alphę z rdzenia: wybrany tryb krawędzi + WSZYSTKIE strefy (pędzel, ViTMatte, progowe) → nowa wersja (poprzednie zostają)">✔ Przelicz finalnie</button>
       </div>
       <details class="pane-section" id="z4Adv"><summary title="Stare kryteria progowe (ciemne / jasne / kolor / wszystko); działają na masce bazy przy „▶ Przelicz z tej bazy”">Zaawansowane: strefa progowa (ciemne / jasne / kolor / wszystko)</summary>
-        <div class="muted">Narysuj obszar wielokątem (P) albo pędzlem na tej klatce, ustaw kryterium i zastosuj – działa na rdzeniu przed krawędzią, podąża za obiektem.</div>
+        <div class="muted">Narysuj obszar pędzlem na tej klatce, ustaw kryterium i zastosuj – działa na rdzeniu przed krawędzią, podąża za obiektem.</div>
         <div class="row"><select id="z4Mode" class="form-input"><option value="add">Dodaj</option><option value="remove">Usuń</option></select>
           <select id="z4Crit" class="form-input"><option value="dark">ciemne</option><option value="bright">jasne</option><option value="color">kolor</option><option value="all">wszystko</option></select></div>
         <div class="row" id="z4ColorRow" style="display:none"><span id="z4Swatch" title="Kolor strefy (brak = mediana narysowanego obszaru)" style="display:inline-block;width:22px;height:22px;border-radius:4px;border:1px solid var(--text-dim);background:repeating-linear-gradient(45deg,#3c3c42 0 4px,#2a2a2e 4px 8px)"></span>
@@ -3524,9 +3773,7 @@
 
     add(ST.LTX, `<div class="stage-pane" data-stage="ltx">
       ${paneTitle('LTX', 'generatywna alfa LTX-2.5 Alpha-Gen')}
-      ${descHtml('LTX')}
       <div class="muted" id="lx6Models"></div>
-      <div class="muted">Ustawienia LTX-2.5 i podgląd: paleta „LTX-2.5” na obrazie (po lewej, przeciągnij za ⠿).</div>
       <div class="muted" id="lx6Info"></div>
       <div class="cmp-slot"></div>
       <div class="stage-status" id="st${ST.LTX}Status"></div>
@@ -3535,40 +3782,38 @@
 
     add(ST.FINAL_TOUCH, `<div class="stage-pane" data-stage="final_touch">
       ${paneTitle('FINAL_TOUCH', 'ręczne korekty')}
-      ${descHtml('FINAL_TOUCH')}
       <div id="ftPanel"></div>
       <div class="stage-status" id="st${ST.FINAL_TOUCH}Status"></div>
       ${nextBtn(ST.FINAL_TOUCH)}
     </div>`, { show() { if (window.MD_FT && window.MD_FT.ready) window.MD_FT.onShow(); } });
     add(ST.EXPORT, `<div class="stage-pane" data-stage="export">
       ${paneTitle('EXPORT')}
-      ${descHtml('EXPORT')}
       <div id="e6Main">
-      <label title="Z którego etapu wziąć maskę. Rdzeń (1+2) = SAM 3.1 + poprawki pędzlem (twarda maska; nieaktualna maska 1+2 liczy się przy eksporcie); MatAnyone2 / ViTMatte = wynik etapu 3 / 4 (musi być aktualny); wersja z listy = dowolna wersja z etapu ${ST.EXPERIMENTS}; aktywna = jak dotąd (aktualny wynik finalny)">Źródło maski<select id="e6Source" class="form-input">
-        <option value="core" title="Rdzeń SAM 3.1 + poprawki pędzlem z etapu ${ST.BRUSH} – twarda maska 0/1; dostępne zaraz po etapie ${ST.SAM3}">Rdzeń (1+2)</option>
-        <option value="matanyone" title="Miękka krawędź MatAnyone2 z etapu ${ST.MATANYONE}">MatAnyone2 (etap ${ST.MATANYONE})</option>
-        <option value="videomama" title="VideoMaMa na bazie (maska 1+2 albo MatAnyone2) z etapu ${ST.VIDEOMAMA}">VideoMaMa (etap ${ST.VIDEOMAMA})</option>
-        <option value="vitmatte" title="Baza + strefy ViTMatte z etapu ${ST.VITMATTE}">ViTMatte (etap ${ST.VITMATTE})</option>
-        <option value="ltx" title="Generatywna alfa LTX-2.5 Alpha-Gen z etapu ${ST.LTX}">LTX-2.5 (etap ${ST.LTX})</option>
-        <option value="version" title="Wersja wybrana z listy niżej (lista wersji z etapu ${ST.EXPERIMENTS})">Wersja z listy (etap ${ST.EXPERIMENTS})</option>
+      <label><span class="lbl-row">Źródło maski${tipBtn('md-export-source', 'Źródło maski', `Z którego etapu wziąć maskę. Rdzeń + poprawki = SAM 3.1 + poprawki pędzlem (twarda maska; nieaktualna rdzeń + poprawki liczy się przy eksporcie); MatAnyone2 / ViTMatte = ich wynik (musi być aktualny); wersja z listy = dowolna policzona wersja (także z Eksperymentów)${expRef()}; aktywna = jak dotąd (aktualny wynik finalny)`)}</span><select id="e6Source" class="form-input">
+        <option value="core" title="Rdzeń SAM 3.1 + poprawki pędzlem – twarda maska 0/1; dostępne zaraz po rdzeniu">Rdzeń + poprawki</option>
+        <option value="matanyone" title="Miękka krawędź MatAnyone2">MatAnyone2</option>
+        <option value="videomama" title="VideoMaMa na bazie (rdzeń + poprawki albo MatAnyone2)">VideoMaMa</option>
+        <option value="vitmatte" title="Baza + strefy ViTMatte">ViTMatte</option>
+        <option value="ltx" title="Generatywna alfa LTX-2.5 Alpha-Gen">LTX-2.5</option>
+        <option value="version" title="Wersja wybrana z listy niżej (lista policzonych wersji)">Wersja z listy${expRef()}</option>
         <option value="active" title="Aktywna wersja z aktualnym wynikiem finalnym (zachowanie sprzed 2026-10-15)">Aktywna wersja</option>
-        <option value="final_touch" title="Baza + ręczne korekty z etapu ${ST.FINAL_TOUCH} (obiekt bez korekt = sama baza)">Final Touch (etap ${ST.FINAL_TOUCH})</option></select></label>
+        <option value="final_touch" title="Baza + ręczne korekty Final Touch (obiekt bez korekt = sama baza)">Final Touch</option></select></label>
       <label id="e6RunL" style="display:none" title="Która wersja wybranego obiektu (tylko „⇪ Ten obiekt” / „⇪ Całość”; przy eksporcie wszystkich – aktywne wersje)">Wersja<select id="e6Run" class="form-input"></select></label>
       <div class="muted pp-hint" id="e6SrcInfo"></div>
-      <label id="e6FtNukeL" style="display:none" title="Jak korekty Final Touch trafiają do skryptu Nuke'a. Wpalony = alfa eksportu już z kreskami i wykończeniem. Grade jako węzły = kreski wpalone, czerń / biel / gamma, erode i blur jako węzły Grade / Dilate / Blur. + RotoPaint = także kreski pędzla jako RotoPaint (każda kreska tylko na swojej klatce). Alfa w programie się nie zmienia; kanał obiektu w multi-EXR zostaje wpalony">Final Touch w Nuke'u<select id="e6FtNuke" class="form-input" title="wpalony / Grade jako węzły / Grade + pędzel jako RotoPaint – działa przy eksporcie ze źródła Final Touch">
+      <label id="e6FtNukeL" style="display:none"><span class="lbl-row">Final Touch w Nuke'u${tipBtn('md-export-ftnuke', 'Final Touch w Nuke’u', `Jak korekty Final Touch trafiają do skryptu Nuke'a. Wpalony = alfa eksportu już z kreskami i wykończeniem. Grade jako węzły = kreski wpalone, czerń / biel / gamma, erode i blur jako węzły Grade / Dilate / Blur. + RotoPaint = także kreski pędzla jako RotoPaint (każda kreska tylko na swojej klatce). Alfa w programie się nie zmienia; kanał obiektu w multi-EXR zostaje wpalony`)}</span><select id="e6FtNuke" class="form-input" title="wpalony / Grade jako węzły / Grade + pędzel jako RotoPaint – działa przy eksporcie ze źródła Final Touch">
         <option value="bake">wpalony w alfę</option><option value="grade">Grade jako węzły (kreski wpalone)</option><option value="paint">Grade + pędzel jako RotoPaint</option></select></label>
       <div class="muted pp-hint" id="e6FtNukeWhy"></div>
       <div class="muted pp-hint">Alpha / Comp pokazują maskę tego źródła (bez odejmowania obiektów z przodu – to robi eksport).</div>
       </div>
-      <div class="muted">Pełne klatki z wycinków: <code>mattes/&lt;obiekt&gt;/</code> (alpha: EXR albo PNG 8-bit – wg formatu) + przy EXR multi-EXR ujęcia (<code>&lt;obiekt&gt;.alpha</code>, <code>union.alpha</code>) i <code>outputs.json</code>. Obiekty z przodu są odejmowane od tych z tyłu (z tego samego źródła, a gdy go nie mają – z niższego etapu).</div>
+      <div class="muted lbl-row">Pliki eksportu${tipBtn('md-export-files', 'Pliki eksportu', `Pełne klatki z wycinków: <code>mattes/&lt;obiekt&gt;/</code> (alpha: EXR albo PNG 8-bit – wg formatu) + przy EXR multi-EXR ujęcia (<code>&lt;obiekt&gt;.alpha</code>, <code>union.alpha</code>) i <code>outputs.json</code>. Obiekty z przodu są odejmowane od tych z tyłu (z tego samego źródła, a gdy go nie mają – z niższego etapu).`)}</div>
       <div id="e6Main2">
       <div class="row"><label class="chk" title="Jeden plik EXR na klatkę z kanałami wszystkich obiektów"><input type="checkbox" id="e5Multi" checked> multi-EXR</label><label class="chk" title="Dodaj też rdzeń SAM 3.1 (twarda maska) do eksportu"><input type="checkbox" id="e5Core"> rdzeń</label><label class="chk" title="Dodaj kanał głębi"><input type="checkbox" id="e5Depth"> głębia</label></div>
       <label title="Format masek (project.json → export_format; manifest bez zmian). Auto: PNG 8-bit dla źródeł 8-bit (MP4 / PNG / JPG), EXR dla EXR. Multi-EXR tylko przy EXR">Format masek<select id="e5Format" class="form-input"><option value="auto">auto</option><option value="png">PNG 8-bit</option><option value="exr">EXR (half)</option></select></label>
       <label title="Katalog eksportu (project.json → export_dir; manifest bez zmian). Poza projektem – potwierdzenie">Katalog eksportu<input id="e5Dir" class="form-input" readonly></label>
       <div class="row"><button class="btn btn-secondary btn-sm" id="e5DirPick" title="Wybierz katalog eksportu">📁 Wybierz…</button><button class="btn btn-ghost btn-sm" id="e5DirDefault" title="Przywróć domyślny katalog &lt;work&gt;/matte_desk/export">domyślny</button><button class="btn btn-ghost btn-sm" id="e5NkOnly" title="Skrypt istniejącego eksportu (backdrop MASKI, anchory + stampy, węzły Final Touch) – do schowka albo jako plik .nk, bez ponownego zapisu EXR">⇪ Export .nk</button></div>
-      <label title="Które klatki eksportować. „całość” wymaga wyniku na całym ujęciu – inaczej okno z listą brakujących klatek (nic nie zapisuje się z dziurami). Zakres pracy = znaczniki [ ] na osi czasu (Shift+B / Shift+N, Alt+X = całe ujęcie)">Zakres eksportu<select id="e5Scope" class="form-input" title="całość = całe ujęcie (wymaga wyniku na wszystkich klatkach); work area = tylko zakres pracy z osi czasu"><option value="all">całość (całe ujęcie)</option><option value="work_area">work area (zakres pracy)</option></select></label>
+      <label><span class="lbl-row">Zakres eksportu${tipBtn('md-export-scope', 'Zakres eksportu', `Które klatki eksportować. „całość” wymaga wyniku na całym ujęciu – inaczej okno z listą brakujących klatek (nic nie zapisuje się z dziurami). Zakres pracy = znaczniki [ ] na osi czasu (Shift+B / Shift+N, Alt+X = całe ujęcie)`)}</span><select id="e5Scope" class="form-input" title="całość = całe ujęcie (wymaga wyniku na wszystkich klatkach); work area = tylko zakres pracy z osi czasu"><option value="all">całość (całe ujęcie)</option><option value="work_area">work area (zakres pracy)</option></select></label>
       <label class="chk" id="e5MembersL" style="display:none" title="Przy eksporcie grupy zapisz też osobno maski jej członków włączonych w palecie Obiekty (checkbox przy członku)"><input type="checkbox" id="e5Members" title="Zapisz też osobno maski włączonych członków grupy"> + osobno członkowie grupy (włączeni)</label>
-      <button class="btn btn-primary" id="st5Export" style="width:100%" title="Eksport maski wybranego obiektu albo grupy z wybranego źródła (liczony w kontekście wszystkich obiektów: z przodu odejmowane od tych z tyłu)">⇪ Eksport</button>
+      <div class="md-run-pair"><button class="btn btn-secondary" id="st5Export" title="Eksport maski wybranego obiektu albo grupy z wybranego źródła (liczony w kontekście wszystkich obiektów: z przodu odejmowane od tych z tyłu)">⇪ Eksport</button></div>
       </div>
       <div class="pane-section">
         <div class="sec-title">Biblioteka i kolejka</div>
@@ -3585,6 +3830,7 @@
     if (cw) { const pal = el(edgeSettingsHtml()); cw.appendChild(pal); makeFloating(pal, cw, '.pp-head', epPos); }
     if (cw) { const lp = el(ltxPaletteHtml()); cw.appendChild(lp); makeFloating(lp, cw, '.pp-head', ltxPos); }
     if (cw) { const vp = el(vmmPaletteHtml()); cw.appendChild(vp); makeFloating(vp, cw, '.pp-head', vmmPos); }
+    wireAdv(cw);
     if (cw) { const xp = el(expPaletteHtml()); cw.appendChild(xp); makeFloating(xp, cw, '.pp-head', expPos); }
     if (cw) {   // stage Export: its main controls moved (same ids / listeners) into a palette on the left (2026-10-30)
       const ep = el(`<div class="pts-palette e6-palette" id="e6Palette" style="display:none"><div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> Eksport</div></div>`);
@@ -3617,28 +3863,28 @@
       if (base === 'core') {
         const cs = stageState('cotracker');
         vb.textContent = isGroup(objByName(S.obj)) ? `Baza: ${coreLabel()}` + res
-          : `Baza: maska 1+2 (etapy ${ST.SAM3} + ${ST.BRUSH}) ${cs.state === 'done' ? '✔' : '↻ najpierw „▶▶ Zastosuj poprawki” (etap ' + ST.BRUSH + ')'}` + res;
+          : `Baza: rdzeń + poprawki ${cs.state === 'done' ? '✔' : '↻ najpierw „▶▶ Zastosuj poprawki”'}` + res;
       } else if (base === 'videomama') {
         const vs2 = stageState('videomama');
-        vb.textContent = runs.videomama ? `Baza: ${runs.videomama} (VideoMaMa, etap ${ST.VIDEOMAMA}) ${vs2.state === 'done' ? '✔' : '↻ nieaktualna – ' + (vs2.why || 'najpierw przelicz etap ' + ST.VIDEOMAMA)}` + res
-          : `Brak bazy – „▶ Policz VideoMaMa” (etap ${ST.VIDEOMAMA}) albo inna baza`;
+        vb.textContent = runs.videomama ? `Baza: ${runs.videomama} (VideoMaMa) ${vs2.state === 'done' ? '✔' : '↻ nieaktualna – ' + (vs2.why || 'najpierw przelicz VideoMaMa')}` + res
+          : `Brak bazy – „▶ Policz VideoMaMa” albo inna baza`;
       } else {
         const ms = stageState('matanyone');
-        vb.textContent = runs.matanyone ? `Baza: ${runs.matanyone} (MatAnyone2, etap ${ST.MATANYONE}) ${ms.state === 'done' ? '✔' : '↻ nieaktualna – najpierw przelicz etap ' + ST.MATANYONE}` + res
-          : `Brak bazy – „▶ Przelicz MatAnyone2” (etap ${ST.MATANYONE}) albo baza = maska 1+2`;
+        vb.textContent = runs.matanyone ? `Baza: ${runs.matanyone} (MatAnyone2) ${ms.state === 'done' ? '✔' : '↻ nieaktualna – najpierw przelicz MatAnyone2'}` + res
+          : `Brak bazy – „▶ Przelicz MatAnyone2” albo baza = rdzeń + poprawki`;
       }
     }
   }
   // ---- comparison of two versions (stage 4, 2026-10-15): A / B on the view, or |A − B| in red over A
-  const baseName = (b) => ({ core: 'masce 1+2', videomama: 'VideoMaMa' }[b] || 'MatAnyone2');
-  const stageOfRun = (r) => (r.stage === 'matanyone' ? `etap ${ST.MATANYONE} MatAnyone2`
-    : r.stage === 'vitmatte' ? `etap ${ST.VITMATTE} ViTMatte na ${baseName(r.base)}`
-    : r.stage === 'videomama' ? `etap ${ST.VIDEOMAMA} VideoMaMa na ${r.base === 'matanyone' ? 'MatAnyone2' : 'masce 1+2'}`
-    : r.stage === 'core' ? 'maska 1+2 (baza ViTMatte)' : r.stage === 'ltx' ? `etap ${ST.LTX} LTX-2.5 Alpha-Gen`
+  const baseName = (b) => ({ core: 'rdzeniu + poprawkach', videomama: 'VideoMaMa' }[b] || 'MatAnyone2');
+  const stageOfRun = (r) => (r.stage === 'matanyone' ? 'MatAnyone2'
+    : r.stage === 'vitmatte' ? `ViTMatte na ${baseName(r.base)}`
+    : r.stage === 'videomama' ? `VideoMaMa na ${r.base === 'matanyone' ? 'MatAnyone2' : 'rdzeniu + poprawkach'}`
+    : r.stage === 'core' ? 'Rdzeń + poprawki (baza ViTMatte)' : r.stage === 'ltx' ? 'LTX-2.5 Alpha-Gen'
     : r.stage === 'experiment' ? `eksperyment z ${r.base_run || '?'}` : r.stage);
   const runLabel = (r) => `${r.run}${r.active ? ' ★' : ''} · ${r.stage === 'vitmatte' ? `ViTMatte na ${baseName(r.base)}`
-    : r.stage === 'videomama' ? `VideoMaMa na ${r.base === 'matanyone' ? 'MatAnyone2' : 'masce 1+2'}`
-    : r.stage === 'matanyone' ? 'MatAnyone2' : r.stage === 'core' ? 'maska 1+2' : r.stage === 'ltx' ? 'LTX-2.5 Alpha-Gen'
+    : r.stage === 'videomama' ? `VideoMaMa na ${r.base === 'matanyone' ? 'MatAnyone2' : 'rdzeniu + poprawkach'}`
+    : r.stage === 'matanyone' ? 'MatAnyone2' : r.stage === 'core' ? 'Rdzeń + poprawki' : r.stage === 'ltx' ? 'LTX-2.5 Alpha-Gen'
     : r.stage === 'experiment' ? `eksperyment z ${r.base_run || '?'}` : (r.edge_mode || '')}${r.motion_blur ? ` + motion blur ×${r.motion_blur.strength}` : ''}`;
   // one comparison block for the stages 3 / 4 / 5 / 6 / 7 (user decision 2026-10-26): the list = versions of THIS stage
   // (click = A, 🗑 only here), B = any version, grouped this stage first; A / B / D keys, the same key again = active ★
@@ -3685,12 +3931,12 @@
     const { runs, own, a, b } = cmpCur();
     const nm = CMP_NAME();
     const lbl = (v) => { const r = runs.find((x) => x.run === v); return r ? runLabel(r) : '–'; };
-    $('cmpNameA').textContent = a ? lbl(a) : `brak wersji etapu ${S.stage}`;
+    $('cmpNameA').textContent = a ? lbl(a) : `brak wersji ${nm[S.stage] || ''}`;
     $('cmpNameB').textContent = b ? lbl(b) : '–';
     // B: this stage first, then the other stages in the bar's order (no 🗑 here)
     const groups = [S.stage, ...CMP_STAGES().filter((n) => n !== S.stage)].map((n) => {
       const rs = runs.filter((r) => runStageNo(r) === n); if (!rs.length) return '';
-      return `<optgroup label="${esc(`${n} · ${nm[n]}${n === S.stage ? ' (ten etap)' : ''}`)}">${rs.map((r) => `<option value="${esc(r.run)}">${r.run === b ? '● ' : ''}${esc(runLabel(r))}</option>`).join('')}</optgroup>`;
+      return `<optgroup label="${esc(`${nm[n]}${n === S.stage ? ' (ten silnik)' : ''}`)}">${rs.map((r) => `<option value="${esc(r.run)}">${r.run === b ? '● ' : ''}${esc(runLabel(r))}</option>`).join('')}</optgroup>`;
     }).join('');
     // the name stands in the field's header only: the chooser keeps a fixed caption, the current B marked ● inside
     const sel = $('cmpB'); sel.innerHTML = `<option value="" disabled hidden>zmień wersję B ▾</option>${groups}`; sel.value = '';
@@ -3703,7 +3949,7 @@
     $('cmpFieldB').classList.toggle('on', on === 'b' || on === 'diff');
     $('cmpDiff').classList.toggle('on', on === 'diff');
     $('cmpShowA').disabled = !a; $('cmpShowB').disabled = !b; $('cmpDiff').disabled = !a || !b || a === b;
-    $('cmpRunsTitle').textContent = `Wersje etapu ${S.stage} · ${nm[S.stage]} (klik = A, 🗑 = usuń)`;
+    $('cmpRunsTitle').textContent = `Wersje ${nm[S.stage]} (klik = A, 🗑 = usuń)`;
     // delete (2026-10-25): a version the object still uses (active, a stage's current result, base of another version)
     // cannot go – the server also checks every other reference before deleting it for good
     const sr = (S.info && S.info.stage_runs) || {};
@@ -3717,7 +3963,7 @@
         <span class="cmp-run-txt"><span class="cmp-run-name">${esc(runLabel(r))}</span>${w ? `<span class="cmp-run-why">${esc(w)}</span>` : ''}</span>
         ${act ? '' : `<button type="button" class="btn btn-ghost btn-xs cmp-run-act" data-act-run="${esc(r.run)}" title="${esc(`Ustaw ${r.run} jako aktywną wersję (★) – eksport i obiekty zależne`)}">★</button>`}
         <button type="button" class="btn btn-ghost btn-xs cmp-run-del" data-del-run="${esc(r.run)}" ${w ? 'disabled' : ''} title="${esc(w ? `Wersja ${r.run} jest w użyciu (${w}) – nie można jej usunąć` : `Usuń wersję ${r.run} z dysku na stałe – pokażę rozmiar i zapytam przed usunięciem`)}">🗑</button></div>`; }).join('')
-      : `brak wersji – policz etap ${S.stage}`;
+      : `brak wersji – policz ${nm[S.stage]}`;
     lb.querySelectorAll('button[data-del-run]').forEach((bt) => bt.addEventListener('click', (e) => { e.stopPropagation(); run('cmpRuns', () => cmpDelete(bt.dataset.delRun)); }));
     lb.querySelectorAll('button[data-act-run]').forEach((bt) => bt.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -3777,7 +4023,7 @@
   }
   function cmpHtml() {
     return `<div class="pane-section cmp" id="stCmp">
-      <div class="sec-title" title="Porównanie dwóch wersji na podglądzie (widok Alpha / Comp): A, B albo różnica |A − B| (czerwona, ×3). Klawisze A / B / D; ten sam klawisz drugi raz = koniec porównania (podgląd klatek etapu albo wynik etapu)">Porównanie wersji</div>
+      <div class="sec-title">Porównanie wersji${tipBtn('md-cmp', 'Porównanie wersji', `Porównanie dwóch wersji na podglądzie (widok Alpha / Comp): A, B albo różnica |A − B| (czerwona, ×3). Klawisze A / B / D; ten sam klawisz drugi raz = koniec porównania (podgląd klatek etapu albo wynik etapu)`)}</div>
       <div class="cmp-fields">
         <div class="cmp-field cmp-a" id="cmpFieldA"><button type="button" class="cmp-head" id="cmpShowA" title="Pokaż wersję A (klawisz A; drugie A = koniec porównania). Wersję A wybierasz kliknięciem na liście wersji etapu niżej"><b>A</b><span id="cmpNameA">–</span></button>
           <div class="cmp-sub">wersja z listy etapu niżej</div></div>
@@ -3814,15 +4060,15 @@
       const opt = (v, label) => `<option value="${esc(v)}">🔗 ${esc(grp)} – ${esc(T(label))}</option>`;
       const html = maskSources().filter((m) => avail[m.k]).map((m) => (m.k === 'core' ? opt('core', 'złożenie członków (Do grupy z:)')
         : opt(m.k, `${m.label}${m.run ? ` · ${m.run}` : ''} – całość grupy`))).join('')
-        + (avail.version ? opt('version', `wersja z listy (etap ${ST.EXPERIMENTS})`) : '')
+        + (avail.version ? opt('version', `wersja z listy${expRef()}`) : '')
         + (avail.active ? opt('active', 'aktywna wersja') : '')
-        + (avail.final_touch ? opt('final_touch', `Final Touch (etap ${ST.FINAL_TOUCH})`) : '');
+        + (avail.final_touch ? opt('final_touch', `Final Touch`) : '');
       if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
       if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
     } else {
-      const extra = `<option value="version"${avail.version ? '' : ' disabled'}>${esc(T(`Wersja z listy (etap ${ST.EXPERIMENTS})`))}${avail.version ? '' : esc(none)}</option>`
+      const extra = `<option value="version"${avail.version ? '' : ' disabled'}>${esc(T(`Wersja z listy${expRef()}`))}${avail.version ? '' : esc(none)}</option>`
         + `<option value="active"${avail.active ? '' : ' disabled'}>${esc(T('Aktywna wersja'))}${avail.active ? '' : esc(none)}</option>`
-        + `<option value="final_touch"${avail.final_touch ? '' : ' disabled'}>${esc(T(`Final Touch (etap ${ST.FINAL_TOUCH})`))}${avail.final_touch ? '' : esc(none)}</option>`;
+        + `<option value="final_touch"${avail.final_touch ? '' : ' disabled'}>${esc(T('Final Touch'))}${avail.final_touch ? '' : esc(none)}</option>`;
       fillMaskSelect(sel, ['core', 'matanyone', 'videomama', 'vitmatte', 'ltx'], { avail: (k) => avail[k], extra });
     }
     // DECYZJA (PLAN_FINAL_TOUCH.md): an object with hand corrections exports base + corrections by default
@@ -3840,11 +4086,11 @@
       if (!S.runs) loadRuns().then(() => renderExportSource()).catch(() => {});
     }
     const runs = S.info.stage_runs || {};
-    $('e6SrcInfo').textContent = { core: `Maska 1+2 ${S.info.has && S.info.has.core_fix ? (stageState('cotracker').state === 'done' ? '(aktualna)' : '(nieaktualna – policzy się przy eksporcie)') : '(policzy się przy eksporcie)'}`,
+    $('e6SrcInfo').textContent = { core: `Rdzeń + poprawki ${S.info.has && S.info.has.core_fix ? (stageState('cotracker').state === 'done' ? '(aktualna)' : '(nieaktualna – policzy się przy eksporcie)') : '(policzy się przy eksporcie)'}`,
       matanyone: runs.matanyone ? `Wersja ${runs.matanyone}` : '', vitmatte: runs.vitmatte ? `Wersja ${runs.vitmatte}` : '',
       ltx: runs.ltx ? `Wersja ${runs.ltx} (LTX-2.5)` : '', videomama: runs.videomama ? `Wersja ${runs.videomama} (VideoMaMa)` : '',
       version: 'Przy eksporcie wszystkich obiektów: aktywne wersje', active: runs.active ? `Wersja ${runs.active}` : '',
-      final_touch: S.info.final_touch ? `Baza + korekty w ${(S.info.final_touch.frames || []).length} klatkach (bazę wybierasz w etapie ${ST.FINAL_TOUCH})` : '' }[sel.value] || '';
+      final_touch: S.info.final_touch ? `Baza + korekty w ${(S.info.final_touch.frames || []).length} klatkach (bazę wybierasz w ${STN(ST.FINAL_TOUCH)})` : '' }[sel.value] || '';
     if (grp) {   // whose mask it is (user request 2026-11-30): the group's own result vs its members' composition
       const memb = ((objByName(grp) || {}).members || []).join(', ');
       $('e6SrcInfo').textContent = sel.value === 'core'
@@ -4016,8 +4262,6 @@
       e.preventDefault(); e.stopPropagation();
       if (S.obj && V()) computePoints(V().currentFrame);   // the request carries the field; the server saves it too
     });
-    $('st1PtsClear').addEventListener('click', () => clearPoints(V().currentFrame));
-    $('st1PtsRedo').addEventListener('click', () => computePoints(V().currentFrame));
     $('st1CropsBox').addEventListener('toggle', () => { S.showCrops = $('st1CropsBox').open; renderCrops(); V().render(); });
     $('st2Crops').addEventListener('click', () => run('st2Crops', async () => {
       const d = await api('POST', `/api/object/${S.obj}/crops`);
@@ -4027,25 +4271,6 @@
       await loadStages();
       S.showCrops = true; V().render();
     }));
-    $('st1All').addEventListener('click', () => run('st1All', computeAll));
-    $('st3Rerun').addEventListener('click', () => run('st3Rerun', async () => {
-      await ensurePointsSaved();
-      const f = V().currentFrame;
-      const d = await api('POST', `/api/object/${S.obj}/rerun_from/${f}`);
-      invalidateIntervals(d.recomputed); restoreUserView();   // Z20: only the recomputed intervals reload (old overlay shown meanwhile)
-      status(`Przeliczono ${d.recomputed.length} przedz. (${d.seconds}s), z cache ${d.cached.length}.` + (d.suggested_keys.length ? `\nSugerowane klucze: ${d.suggested_keys.join(', ')}` : '') + frontMissingText(d), frontMissingKind(d));
-    }));
-    $('st3KeySave').addEventListener('click', () => run('st3KeySave', async () => {
-      const f = V().currentFrame;
-      if (!(S.strokes[f] || []).length && !(S.polys[f] || []).length && !(S.points[f] || []).length) { status('Najpierw narysuj poprawkę (G / R / P) albo postaw punkty.', 'warn'); return; }
-      const source = (S.strokes[f] || []).length || (S.polys[f] || []).length ? 'core' : 'preview';
-      const d = await api('POST', `/api/object/${S.obj}/keys/${f}`, { source, strokes: S.strokes[f] || [],
-        polygons: (S.polys[f] || []).map((p) => ({ mode: p.mode, p: p.p })), ...curPts() });
-      S.strokes[f] = []; S.polys[f] = []; clearOverlays();
-      status(`Klucz zapisany w klatce ${f} (${d.key.kind}). „Przelicz zmienione przedziały”, żeby go użyć.`, 'ok');
-      await loadKeys(); V().render();
-    }));
-    $('st3KeyDel').addEventListener('click', () => run('st3KeyDel', () => deleteKeyAt(V().currentFrame)));
     const bdk = $('btnDelKey'); if (bdk) bdk.addEventListener('click', () => run('btnDelKey', () => deleteStageKey(V().currentFrame)));   // Z6: playback bar, key of the stage
     // no interval-engine choice in stage 1 (user decision 2026-10-16): CoTracker3 is stage 2; the API (/interval_engine) stays for agents
 
@@ -4064,10 +4289,11 @@
     $('epStagePv').addEventListener('click', () => stagePreview('matanyone', 'epStagePv'));
     $('vmStagePv').addEventListener('click', () => stagePreview('videomama', 'vmStagePv'));
     $('epCompute').addEventListener('click', () => {
-      const b = S.stage === ST.MATANYONE ? $('st3Ma') : $('st4Final');
-      if (!b) return;
-      if (b.disabled) { toast(stageState(S.stage === ST.MATANYONE ? 'matanyone' : 'final').why || 'Teraz niedostępne – zobacz panel etapu', 5000); return; }   // never a silent click
-      b.click();
+      // stage 3: MatAnyone2 itself (UI v4: the panel's duplicate „▶ Przelicz MatAnyone2” is gone); stage 6: „Przelicz finalnie”
+      const ma = S.stage === ST.MATANYONE;
+      const locked = ma ? (!S.obj || stageState('matanyone').state === 'locked') : (!$('st4Final') || $('st4Final').disabled);
+      if (locked) { toast(stageState(ma ? 'matanyone' : 'final').why || 'Teraz niedostępne – zobacz panel etapu', 5000); return; }   // never a silent click
+      if (ma) runMatAnyone(); else $('st4Final').click();
     });
     // slider = shortcut, number field = the value (any, typed for experiments – user request 2026-10-16)
     // px sliders: moving one switches a legacy object (×scale / shift) to the px mode – scale 1, no shift, both px saved
@@ -4121,15 +4347,10 @@
     $('o4MaScale').addEventListener('change', () => setting({ ma_scale_mode: $('o4MaScale').value }));
     $('o4Backlit').addEventListener('change', () => setting({ use_backlit: $('o4Backlit').checked }));
     $('o4Lupa').addEventListener('change', () => {
-      const v = $('o4Lupa').value; const f = V().currentFrame; const pg = (S.polys[f] || []).slice(-1)[0];
-      if (v === 'box') {
-        if (!pg) { status('Narysuj ramkę lupy wielokątem (P), potem wybierz „ramka”', 'warn'); $('o4Lupa').value = 'auto'; return; }
-        const xs = pg.p.map((p) => p[0]), ys = pg.p.map((p) => p[1]);
-        setting({ thin_lens: 'box', lupa_box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
-      } else setting({ thin_lens: v });
+      setting({ thin_lens: $('o4Lupa').value });   // „ramka” was drawn with the polygon (removed 2026-12-05): only shown when saved earlier
     });
-    $('st3Ma').addEventListener('click', () => run('st3Ma', async () => {
-      status('MatAnyone2 na masce 1+2 (bez stref ViTMatte)…');
+    const runMatAnyone = () => run('epCompute', async () => {
+      status('MatAnyone2 na rdzeniu + poprawkach (bez stref ViTMatte)…');
       await ensurePointsSaved();
       if (window.MD_BRUSH && window.MD_BRUSH.ready) await window.MD_BRUSH.flush();
       const d = await api('POST', `/api/object/${S.obj}/finalize`, { stage: 'matanyone' });
@@ -4138,10 +4359,10 @@
       const grp = d.group ? ` · grupa liczona jako całość ze szwem: ${d.group.join(' + ')}${d.asked !== d.object ? ` (na obiekcie głównym „${d.object}”)` : ''}` : '';
       const out = d.group_outside_crop_px ? `
 ⚠ ${d.group_outside_crop_px} px całości grupy poza kadrami „${d.object}” (ucięte) – dodaj klucz obiektu głównego obejmujący część albo „Kadruj od nowa”` : '';
-      status(`Wersja ${d.run} (MatAnyone2${d.whole_shot ? '' : `, zakres pracy F${d.frames[0]}–${d.frames[1]}`}): ma_scale ${d.report.ma_scale} (${d.report.ma_scale_mode || 'auto'}), ${d.report.seconds}s – baza etapu ${ST.VITMATTE} (ViTMatte)${grp}${out}`, out ? 'warn' : 'ok');
+      status(`Wersja ${d.run} (MatAnyone2${d.whole_shot ? '' : `, zakres pracy F${d.frames[0]}–${d.frames[1]}`}): ma_scale ${d.report.ma_scale} (${d.report.ma_scale_mode || 'auto'}), ${d.report.seconds}s – baza ${STN(ST.VITMATTE)} (ViTMatte)${grp}${out}`, out ? 'warn' : 'ok');
       loadEdge(); loadQA().catch(() => {}); renderStageInfo();
-      toast(`Gotowe – wersja ${d.run} (MatAnyone2). Dalej: strefy ViTMatte (etap ${ST.VITMATTE}) albo eksport`, 6000);
-    }));
+      toast(`Gotowe – wersja ${d.run} (MatAnyone2). Dalej: strefy ViTMatte albo eksport`, 6000);
+    });
     $('lx6Guide').addEventListener('change', (e) => ltxSetting({ guide: e.target.value }).catch((er) => status(`Błąd: ${er.message}`, 'err')));
     $('lx6Side').addEventListener('change', (e) => ltxSetting({ max_side: +e.target.value }).catch((er) => status(`Błąd: ${er.message}`, 'err')));
     $('lx6Frames').addEventListener('change', (e) => ltxSetting({ max_frames: +e.target.value }).catch((er) => status(`Błąd: ${er.message}`, 'err')));
@@ -4305,7 +4526,7 @@
       // the frame preview and the cut-out follow the new base at once (user report 2026-10-17)
       if (window.MD_ZONES && window.MD_ZONES.refreshPreview) window.MD_ZONES.refreshPreview(true);
       V().render();
-      status(`Baza ViTMatte: ${v === 'core' ? 'maska 1+2 (etapy ' + ST.SAM3 + ' + ' + ST.BRUSH + ')' : 'MatAnyone2 (etap ' + ST.MATANYONE + ')'} – „Zastosuj na ujęcie” zrobi wynik na tej bazie (drugi wynik zostaje do porównania)`, 'ok');
+      status(`Baza ViTMatte: ${v === 'core' ? 'rdzeń + poprawki' : 'MatAnyone2'} – „Zastosuj na ujęcie” zrobi wynik na tej bazie (drugi wynik zostaje do porównania)`, 'ok');
     }));
     $('cmpShowA').addEventListener('click', () => cmpKey('a'));   // the field again = end of the comparison, like the key
     $('cmpShowB').addEventListener('click', () => cmpKey('b'));
@@ -4361,11 +4582,11 @@
       const file = e.target.files[0]; if (!file) return;
       const data = JSON.parse(await file.text());
       const d = await api('POST', `/api/object/${S.obj}/import_review`, data);
-      status(`Zaimportowano kreski jako klucze: ${d.keys.join(', ') || 'brak'} – etap ${ST.SAM3} „Przelicz zmienione przedziały”`, 'ok'); loadKeys();
+      status(`Zaimportowano kreski jako klucze: ${d.keys.join(', ') || 'brak'} – ${STN(ST.SAM3)} „▶▶ Przelicz nieaktualne”`, 'ok'); loadKeys();
     }));
 
     // "Dalej" buttons
-    for (const st of STAGES) { const b = $(`st${st.n}Next`); if (b) b.addEventListener('click', () => setStage(st.n + 1)); }
+    for (const st of STAGES) { const b = $(`st${st.n}Next`); if (b) b.addEventListener('click', () => { const nx = nextVisible(st.n); if (nx) setStage(nx.n); }); }
 
     // "Przesuń" (Widok) = no drawing / correction tool, only panning
     if ($('toolSelectBtn')) $('toolSelectBtn').addEventListener('click', () => { if (S.tool !== 'none') { S.tool = 'none'; updateDrawTools(); } });
@@ -4419,23 +4640,13 @@
         return;
       }
       // stage Eksperymenty without a drawing tool: a click on an edge-correction piece = (un)check it; a drag still pans
-      if (S.stage === ST.EXPERIMENTS && e.button === 0 && !['poly', 'brush_add', 'brush_remove'].includes(S.tool) && edgePieceAt(e)) {
+      if (S.stage === ST.EXPERIMENTS && e.button === 0 && !['brush_add', 'brush_remove'].includes(S.tool) && edgePieceAt(e)) {
         S.edgeClick = { x: e.clientX, y: e.clientY };
       }
       // Z10: stage SAM3 with candidates on the canvas – a click inside a frame chooses it (decided on mouseup, so a drag still pans)
       if (S.stage === ST.SAM3 && e.button === 0 && candAt(e) >= 0) { S.candClick = { x: e.clientX, y: e.clientY, i: candAt(e) }; return; }
       // stage SAM3: a click = point (SAM3 on „▶ Przelicz klatkę”, user request 2026-10-15) or, with Korekta + / −, a correction
       if (clickTool()) { S.clickStart = { x: e.clientX, y: e.clientY, b: e.button, alt: e.altKey }; return; }   // no click tool = only panning   // pan still allowed; click decided on mouseup
-      if ([ST.SAM3, ST.VITMATTE, ST.EXPERIMENTS].includes(S.stage) && S.tool === 'poly' && (e.button === 0 || e.button === 2)) {   // brush: pointer events below (Z23)
-        e.mdHandled = true; e.preventDefault();
-        const f = V().currentFrame; const p = clampPlate(canvasToPlate(e)); if (!p) return;
-        if (S.tool === 'poly') {
-          if (!S.poly || S.poly.f !== f) S.poly = { f, mode: e.button === 2 ? 'remove' : 'add', p: [] };   // PPM on the 1st point = removing polygon
-          S.poly.p.push(p); V().render(); return;
-        }
-        S.drawing = { f, mode: S.tool === 'brush_add' ? 'add' : 'remove', radius_px: S.radius, p: [p] };
-        V().render();
-      }
     }, true);
     // ---- Z23: brush on Pointer Events (pen pressure, eraser end, Shift + drag = size); mouse = constant radius as before
     cv.style.touchAction = 'none';
@@ -4447,7 +4658,7 @@
     };
     cv.addEventListener('mousemove', (e) => {   // hover over an edge piece: highlight + pointer cursor
       if (!S.edgeFix || S.stage !== ST.EXPERIMENTS || e.buttons) return;
-      const pc = ['poly', 'brush_add', 'brush_remove'].includes(S.tool) ? null : edgePieceAt(e);
+      const pc = ['brush_add', 'brush_remove'].includes(S.tool) ? null : edgePieceAt(e);
       const id = pc ? pc.id : null;
       cv.classList.toggle('edge-hot', !!pc);
       cv.title = pc ? `${pc.id} · ${pc.kind === 'halo' ? 'halo → zwęź' : 'ucięcie → poszerz'} · ${pc.median_px > 0 ? '+' : ''}${pc.median_px} px · klik = ${S.edgeFix.skip.has(pc.id) ? 'zaznacz' : 'odznacz'}` : '';
@@ -4503,7 +4714,7 @@
       if (brushOn() && !S.altPan) { S.hover = platePt(e); if (!hoverRaf) hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; V().render(); }); }
       if (S.cands && S.stage === ST.SAM3 && S.cands.f === V().currentFrame) {   // Z10: hover = highlighted candidate + its mask
         const i = candAt(e); const ci = i >= 0 ? i : null;
-        if (ci !== S.cands.hover) { S.cands.hover = ci; cv.style.cursor = ci != null ? 'pointer' : ''; document.querySelectorAll('#st1Cands .cand-row').forEach((r) => r.classList.toggle('hot', +r.dataset.i === ci)); V().render(); }
+        if (ci !== S.cands.hover) { S.cands.hover = ci; applyCursor(); document.querySelectorAll('#st1Cands .cand-row').forEach((r) => r.classList.toggle('hot', +r.dataset.i === ci)); V().render(); }
       }
     });
     cv.addEventListener('pointerleave', () => { if (S.hover) { S.hover = null; V().render(); } });
@@ -4560,7 +4771,7 @@
       }
       if (!S.obj || S.auxMode) return;
       const f = V() && V().currentFrame;
-      const brushKeys = [ST.BRUSH, ST.VITMATTE, ST.EXPERIMENTS, ST.FINAL_TOUCH].includes(S.stage);   // G / R / P = brush / polygon (SAM3: points)
+      const brushKeys = [ST.BRUSH, ST.VITMATTE, ST.EXPERIMENTS, ST.FINAL_TOUCH].includes(S.stage);   // G / R = brush (SAM3: points)
       const sam3 = S.stage === ST.SAM3;
       const plain = !e.ctrlKey && !e.metaKey;   // letter shortcuts never eat Ctrl+P / Ctrl+V / Ctrl+K… (audit 2026-11-02 #19)
       if (sam3 && (e.code === 'Enter' || e.code === 'NumpadEnter') && !S.poly && !e.ctrlKey && e.target.tagName !== 'BUTTON') { e.preventDefault(); computePoints(f); }
@@ -4568,7 +4779,6 @@
       else if (sam3 && e.code === 'KeyR' && !e.ctrlKey) setTool('pt_remove');
       else if (sam3 && plain && e.code === 'KeyK') setTool('corr_add');
       else if (sam3 && plain && e.code === 'KeyL') setTool('corr_remove');
-      else if (sam3 && plain && e.code === 'KeyP') setTool('poly');
       else if ((S.stage === ST.BRUSH || S.stage === ST.FINAL_TOUCH) && e.code === 'KeyE' && !e.ctrlKey) setTool('brush_erase');
       else if (e.code === 'Escape' && S.tool !== 'none' && !S.poly) setTool(S.tool);   // Esc = tool off (only panning) – Z6: every tool
       else if ((e.code === 'Delete' || e.code === 'Backspace') && !e.ctrlKey && !e.metaKey) {   // Z6
@@ -4582,7 +4792,6 @@
       else if (bandStage() && e.code === 'KeyR' && !e.ctrlKey) setTool('band_remove');
       else if (brushKeys && plain && e.code === 'KeyG') setTool('brush_add');
       else if (brushKeys && e.code === 'KeyR' && !e.ctrlKey) setTool('brush_remove');
-      else if (brushKeys && plain && S.stage !== ST.BRUSH && S.stage !== ST.FINAL_TOUCH && e.code === 'KeyP') setTool('poly');
       else if (e.code === 'KeyN' && !e.shiftKey && plain) nextFlag();
       else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && S.stage !== ST.PLATES && S.stage !== ST.SAM3 && (V().activePlate || 'beauty') === 'beauty') { if (!S.holdC) { S.holdC = true; V().render(); } }   // Z9
       else if (e.code === 'KeyO' && !e.ctrlKey && !e.metaKey) { S.onion = !S.onion; toast(S.onion ? 'Onion skin ±1: czerwony = poprzednia, niebieski = następna klatka' : 'Onion skin wyłączony'); V().render(); }
@@ -4598,11 +4807,6 @@
       else if (e.code === 'KeyV' && plain && viewAllowed('comp')) { const n = nextCompBg(); if (S.view !== 'comp') setView('comp', false); toast(`Tło compu: ${n}`); V().render(); }
       else if (drawStage() && e.code === 'BracketLeft') setRadius(S.radius / 1.25);
       else if (drawStage() && e.code === 'BracketRight') setRadius(S.radius * 1.25 + 1);
-      else if (e.code === 'Enter' && S.poly && S.poly.p.length >= 3) {
-        const pf = S.poly.f; S.poly.closed = true; (S.polys[pf] = S.polys[pf] || []).push(S.poly); S.poly = null; V().render();
-        if (S.stage === ST.SAM3) scheduleBrushKey(pf);
-        else if (S.stage === ST.VITMATTE && window.MD_ZONES && window.MD_ZONES.ready && window.MD_ZONES.wantsDraw()) window.MD_ZONES.onDraw(pf);
-      } else if (e.code === 'Escape' && S.poly) { S.poly = null; V().render(); }
       else if ((e.code === 'KeyC' || e.code === 'KeyV') && (e.ctrlKey || e.metaKey) && !e.altKey && !(window.getSelection && String(window.getSelection()))) {
         e.preventDefault();   // key copy / paste (2026-11-24); selected text keeps the browser's own Ctrl+C
         if (e.code === 'KeyC') copyStageKey(f); else run('btnDelKey', () => pasteStageKey(f, e.shiftKey));
@@ -4658,7 +4862,7 @@
   function setAuxMode(on) {
     S.auxMode = on;
     if (on) { if (S.stage !== ST.PLATES) S.lastObjStage = S.stage; setStage(ST.PLATES); }
-    else setStage(S.lastObjStage || ST.SAM3);
+    else setStage(S.lastObjStage || ST.SAM3);   // setStage → usableStage: a hidden / group stage opens Zaznacz / Krawędź
     updateViewTabs();
   }
 
@@ -4672,11 +4876,20 @@
     get stage() { return S.stage; }, get auxMode() { return S.auxMode; },
     updateDelKey: () => updateDelKeyBtn(),
     status(t, kind) { status(t, kind); },
+    toolCursor: () => toolCursor(), applyCursor: () => applyCursor(),   // the one canvas cursor rule (2026-12-05)
+    // UI v4 contracts (docs/PLAN_UI_PROSTY.md, Fala 0). openNewObject = the existing „＋ Nowy obiekt” dialog (A1 calls it
+    // after „Nowy…”); openProjectDialog / openPlatesView are placeholders that A1 / A2 replace with the real ones.
+    openNewObject: () => newObjectDialog(),
+    openProjectDialog: (mode) => { const b = $('openProjectModalBtn'); if (b) b.click(); },   // eslint-disable-line no-unused-vars
+    // the Plate'y view (stage PLATES, no phase in the bar since UI v4): a click on a phase leaves it; auxMode stays the
+    // path for an active plate other than beauty (setAuxMode). A2 may replace this with the real view.
+    openPlatesView: () => setStage(ST.PLATES),
+    leavePlatesView: () => setStage(S.lastObjStage || ST.SAM3),
   };
   window.addEventListener('DOMContentLoaded', () => {
     const v0 = V(); if (!v0) return;
     const bar = $('stageObjectBox');
-    bar.innerHTML = `<label class="obj-label">Obiekt</label><select id="objSelect" class="form-input"><option value="">— brak obiektów —</option></select><button class="btn btn-secondary btn-xs" id="objNewBtn" title="Nowy obiekt do wycięcia">＋</button><button class="btn btn-secondary btn-xs" id="objDelBtn" title="Usuń wybrany obiekt (z potwierdzeniem)">🗑</button>`;
+    bar.innerHTML = `<label class="obj-label">Obiekt</label><select id="objSelect" class="form-input"><option value="">— brak obiektów —</option></select><button class="btn btn-primary btn-xs obj-new" id="objNewBtn" title="Nowy obiekt do wycięcia (nazwa + opcjonalny prompt)">＋ Nowy obiekt</button><button class="btn btn-secondary btn-xs" id="objDelBtn" title="Usuń wybrany obiekt (z potwierdzeniem)">🗑</button>`;
     buildPanes();
     buildPointsPalette();   // prompt / detect controls live on the palette (wire() needs them)
     const origRender = v0.render.bind(v0);
@@ -4716,6 +4929,8 @@
     if (window.MD_FT) window.MD_FT.init(hooks);
     renderStageBar(); updateViewTabs(); updateDrawTools();
     setStage(ST.SAM3);
+    // parts switched off in this release (engine/features.py): Eksperymenty (feature_experiments) hidden from the tabs
+    api('GET', '/api/version').then((v) => { S.features = (v && v.features) || {}; if (S.stage !== ST.PLATES && stageHidden(S.stage)) setStage(ST.SAM3); else renderStageBar(); renderExpPalette(); }).catch(() => {});
     document.addEventListener('md-ws', (ev) => { const m = ev.detail; if (m.type === 'object_progress') status(`${m.step}: ${m.done}/${m.total}`); });
     setTimeout(() => { if (v0.projectLoaded && !S.objects.length) refreshList(); }, 1200);
   });

@@ -11,6 +11,8 @@ Nuke group); app.py only provides its helpers through `make_router(...)` (no imp
     GET  /api/object/{name}/merge_matte/frame/{frame}    PNG of plate region x, y, w, h over bg (= "#rrggbb" | "checker" |
                                                          "bg" = the target background plate); b = Final Touch base version
     GET  /api/object/{name}/merge_matte/edge_bg/{frame}  „tło w krawędzi” of the region before / after (QA, §11 step 5)
+    POST /api/object/{name}/merge_matte/auto/{frame}     „auto wg tła”: decon / darken / match chosen for the Comp background
+                                                         (engine/merge_matte_auto), stored and switched on; {settings, auto}
     GET  /api/object/{name}/merge_matte/nk              the object's MergeMatte group as Nuke clipboard text (Ctrl+V in the
                                                          node graph), also written to objects/<o>/final_touch/MergeMatte_<o>.nk
 """
@@ -29,6 +31,7 @@ from pydantic import BaseModel
 from engine import final_touch as ft
 from engine import log_curves as lc
 from engine import merge_matte as mm
+from engine import merge_matte_auto as mma
 from engine import merge_matte_nk as mmnk
 
 
@@ -53,10 +56,13 @@ def curves() -> list:
 
 def make_router(objects: Callable[[], Any], require_stage: Callable[[str, str], None], ft_base: Callable[[str], Dict[str, Any]],
                 ft_alpha: Callable[..., np.ndarray], plate_size: Callable[[], tuple], display_u8: Callable[[str, int], np.ndarray],
-                has_project: Callable[[], bool], project_curve: Callable[[], Optional[Dict[str, Any]]] = lambda: None) -> APIRouter:
+                has_project: Callable[[], bool], project_curve: Callable[[], Optional[Dict[str, Any]]] = lambda: None,
+                job: Callable[..., Callable] = lambda label, quiet=False: (lambda fn: fn),
+                progress: Callable[..., None] = lambda *a: None) -> APIRouter:
     """objects() = the object store; ft_alpha(obj_dir, base_run, frame, w, h) = full-res Final Touch alpha (what the export
     writes); display_u8(plate, frame) = full-res display BGR uint8 of a plate frame; project_curve() = the project's plate
-    colour profile {"id", "label", "reason"} (engine/color_profile) or None (then `project` = ACEScct)."""
+    colour profile {"id", "label", "reason"} (engine/color_profile) or None (then `project` = ACEScct); job = app.long_job
+    (a short job: the status bar shows its progress, „Przerwij” cancels), progress(done, total) = JOBS.progress."""
     r = APIRouter()
 
     def _need_project():
@@ -119,6 +125,22 @@ def make_router(objects: Callable[[], Any], require_stage: Callable[[str, str], 
         knobs = {**st["knobs"], "log_curve": st["log_curve_effective"]}
         return mm.edge_bg_region(plate, alpha, bgv, knobs, (x, y, w or W, h or H),
                                  max_px=max(100_000, min(int(max_px), 9_000_000)))
+
+    @r.post("/api/object/{name}/merge_matte/auto/{frame}")
+    @job("MergeMatte – auto wg tła: {name}", quiet=True)
+    def merge_matte_auto(name: str, frame: int, bg: str = "#1b2a4a", b: Optional[str] = None, max_px: int = 150_000):
+        """„auto wg tła” (user request 2026-12-06): the edge knobs (decon, darken, match) that bring the frame's soft edge
+        closest to a clean edge over THIS background; the result is stored as the object's knobs (MergeMatte on)."""
+        require_stage(name, "final_touch")
+        plate, alpha, bgv, W, H = _inputs(name, frame, bg, b)
+        st = ft.merge_matte_settings(ft.load(objects().dir(name)), _pc())
+        try:
+            res = mma.auto_knobs(plate, alpha, bgv, {**st["knobs"], "log_curve": st["log_curve_effective"]},
+                                 max_px=max(50_000, min(int(max_px), 2_500_000)), progress=progress)
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        settings = ft.set_merge_matte(objects().dir(name), on=True, knobs=res["knobs"], project_curve=_pc())
+        return {**settings, "auto": {**res, "bg": bg, "frame": frame}}
 
     def _inputs(name: str, frame: int, bg: str, b: Optional[str]):
         """(plate display sRGB RGB 0..1, Final Touch alpha, background, W, H) of a frame – what the preview composes."""

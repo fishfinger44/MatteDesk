@@ -43,6 +43,8 @@ class CheckItem:
     license_limited: bool = False  # commercial use only under a condition (LICENSE_LIMITED) -> highlighted, own wording
     vram: Optional[Dict[str, Any]] = None   # engine/vram_fit.assess on THIS card: {level ok|spill|unstable|no, text, ...}
     module: str = "system"         # MODULE_OF: system | alpha | cleanup | both -> the Doctor's module filter
+    group: str = "other"           # DOCTOR_GROUPS key: the engine / tool block the item belongs to (one install button)
+    install_gb: Optional[float] = None   # INSTALL_GB of its action: what „Zainstaluj” downloads (GB, upper bound)
 
 
 @dataclass
@@ -54,6 +56,7 @@ class DoctorReport:
     comfy_url: Optional[str]
     items: List[CheckItem] = field(default_factory=list)
     licences: List[Dict[str, Any]] = field(default_factory=list)   # licence_summary(): commercial vs research use
+    groups: List[Dict[str, Any]] = field(default_factory=list)     # doctor_groups(): categories → engines → their items
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -281,6 +284,74 @@ MODULE_OF = {
     "Model: Qwen3-VL-4B (asystent opisu)": "cleanup",
 }
 
+# The Doctor's layout (user decision 2026-12-06): categories like the app's phases, in each the engines / tools that can
+# be installed; an engine = ONE block with ONE „Zainstaluj wszystko” – its parts (nodes, weights, patches) are never
+# installed apart, because the engine works only with all of them. (category, key, title, required, item names)
+DOCTOR_CATEGORIES = [("system", "System i ComfyUI"), ("plates", "Plate'y"), ("select", "Zaznacz"), ("edge", "Krawędź"),
+                     ("cleanup", "Czyszczenie")]
+DOCTOR_GROUPS: List[tuple] = [
+    ("system", "mattedesk", "MatteDesk", True, ["Python Version", "Virtual Environment", "Konfiguracja", "Disk Space",
+                                                "Zgłaszanie problemów"]),
+    ("system", "tools", "GPU i narzędzia", True, ["GPU & CUDA", "ffmpeg", "Git"]),
+    ("system", "comfyui", "ComfyUI", True, ["ComfyUI (instalacja)", "ComfyUI Flavor", "ComfyUI Service",
+                                            "Aktualizacja ComfyUI", "Cofnij aktualizację ComfyUI"]),
+    ("system", "md_nodes", "Węzły MatteDesk w ComfyUI", True, ["ComfyUI-PlateMatte", "Węzły MatteDesk (pliki)",
+                                                               "Custom Nodes (Filesystem)", VHS_LABEL]),
+    ("plates", "align_gpu", "Wyrównanie clear plate'u na GPU", False, ["Wyrównanie na GPU"]),
+    ("plates", "depth", "Głębia (DepthCrafter)", False, ["ComfyUI-DepthCrafter-Nodes"]),
+    ("select", "sam3", "SAM 3.1", True, ["SAM 3.1 Core Nodes", "SAM 3.1 Node Signatures", "Model: SAM 3.1"]),
+    ("select", "cotracker3", "CoTracker3", True, ["Model: CoTracker3"]),
+    ("edge", "matanyone2", "MatAnyone2", True, ["ComfyUI-MatAnyone2", "ComfyUI-MatAnyone2-Keyframes", "Model: MatAnyone2",
+                                                "MatAnyone2 VRAM Patch"]),
+    ("edge", "videomama", "VideoMaMa", False, ["Model: VideoMaMa"]),
+    ("edge", "birefnet", "BiRefNet_HR-matting / Lucida", True, [BIREFNET_LABEL]),
+    ("edge", "vitmatte", "ViTMatte", False, ["Model: ViTMatte"]),
+    ("edge", "ltx", "LTX-2.5 Alpha-Gen", False, ["Model: LTX-2.5 Alpha-Gen"]),
+    ("edge", "sapiens2", "Propozycja pasa (Sapiens2)", False, [SAPIENS2_LABEL]),
+    ("cleanup", "lama", "LaMa", False, ["Inpaint LaMa (comfyui-inpaint-nodes)", "Model: LaMa (big-lama.pt)"]),
+    ("cleanup", "flux3_klein", "FLUX 3 Image Klein + LoRA Restore", False, [COMFY_VERSION_ITEM, KLEIN_ITEM, KLEIN_LORA_ITEM]),
+    ("cleanup", "qwen21", "Qwen-Image-2.1", False, [QWEN21_ITEM]),
+    ("cleanup", "h3", "MiniMax-H3", False, [H3_ITEM]),
+    ("cleanup", "vace", "Wan 2.2 Fun VACE", False, [VACE_ITEM, VACE_LIGHTNING_ITEM]),
+    ("cleanup", "ltx_inpaint", "LTX-2.5 (Inpaint C1)", False, [LTX_INPAINT_ITEM]),
+    ("cleanup", "void", "VOID", False, [VOID_ITEM]),
+    ("cleanup", "seedvr2", "SeedVR2", False, [SEEDVR2_ITEM]),
+    ("cleanup", "colmap", "COLMAP (kamera 3D)", False, [COLMAP_ITEM]),
+    ("cleanup", "prompt_assist", "Asystent opisu (Qwen3-VL-4B)", False, [PROMPT_ASSIST_ITEM]),
+]
+GROUP_OF = {n: g[1] for g in DOCTOR_GROUPS for n in g[4]}
+# What one install action downloads, GB (upper bound: card-dependent variants and shared encoders counted as missing) –
+# the same figures as the action texts in static/app.js DOCTOR_ACTIONS; shown on the block and in „Pobierz całość”
+INSTALL_GB: Dict[str, float] = {
+    "ffmpeg": 0.1, "git": 0.06, "nodes": 0.01, "cotracker": 0.1, "vitmatte": 0.39, "birefnet": 1.33, "sapiens2": 1.63,
+    "sam3": 1.7, "matanyone2_weights": 0.14, "matanyone2_node": 0.02, "lama": 0.2, "depthcrafter_nodes": 5.0,
+    "vhs_nodes": 0.03, "inpaint_nodes": 0.01, "videomama": 7.1, "flux3_klein": 20.3, "klein_restore_lora": 0.16,
+    "prompt_assist": 8.9, "qwen21": 17.3, "colmap": 0.42, "seedvr2": 8.7, "vace": 30.6, "ltx_inpaint": 1.31,
+    "vace_lightning": 2.46, "void": 21.3, "ltx": 40.0,
+}
+SOLO_ACTIONS = {"restart_comfy", "start_comfy", "install_comfy_update", "install_comfy_rollback"}   # never in a block's batch
+
+
+def doctor_groups(items: List["CheckItem"]) -> List[Dict[str, Any]]:
+    """The report's layout: [{category, category_title, key, title, required, items: [names]}] in display order;
+    items no group lists go to „Inne” in the system category (a new check shows up, never disappears)."""
+    names = [i.name for i in items]
+    by = {i.name: i for i in items}
+    cat_title = dict(DOCTOR_CATEGORIES)
+
+    def size(ns):   # GB the block's „Zainstaluj wszystko” downloads: its missing parts, each action once
+        acts = {by[n].action: by[n].install_gb or 0 for n in ns if n in by and by[n].status != "ok" and by[n].action
+                and by[n].action not in SOLO_ACTIONS}
+        return round(sum(acts.values()), 2)
+    out = [{"category": c, "category_title": cat_title[c], "key": k, "title": t, "required": req,
+            "items": [n for n in ns if n in names], "size_gb": size(ns)} for c, k, t, req, ns in DOCTOR_GROUPS]
+    rest = [n for n in names if n not in GROUP_OF]
+    if rest:
+        out.insert(4, {"category": "system", "category_title": cat_title["system"], "key": "other", "title": "Inne",
+                       "required": False, "items": rest, "size_gb": size(rest)})
+    return [g for g in out if g["items"]]
+
+
 KLEIN_NEED = ("Wymagane teraz: NIE – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „FLUX 3 Image Klein + "
               "LoRA Restore”; bez niego zostaje LaMa).")
 
@@ -433,6 +504,9 @@ class EnvironmentDoctor:
         items_by_name = {i.name: i for i in items}
         for item in items:
             item.module = MODULE_OF.get(item.name, "system")
+            item.group = GROUP_OF.get(item.name, "other")
+            if item.action:
+                item.install_gb = INSTALL_GB.get(item.action.replace("install_", "", 1))
         try:
             from engine import vram_fit
             card = vram_fit.card_gb(self.comfy_vram_gb) if not self.simulation.get("simulate_no_gpu") else None
@@ -462,6 +536,7 @@ class EnvironmentDoctor:
             comfy_url=active_url,
             items=items,
             licences=licence_summary(),
+            groups=doctor_groups(items),
         )
 
         return report
@@ -1013,8 +1088,8 @@ class EnvironmentDoctor:
                 ("ComfyUI-MatAnyone2", REQUIRED_MATANYONE_BASE_NODES, "error",
                  f"Kliknij „Zainstaluj” (pobiera węzeł z GitHuba do {custom_nodes_path}\\ComfyUI-MatAnyone2) albo ComfyUI Manager: „matanyone2”."),
                 ("ComfyUI-DepthCrafter-Nodes", REQUIRED_DEPTHCRAFTER_NODES, "warning",
-                 "Wymagane teraz: NIE – potrzebne tylko do funkcji „Głębia” (etap 0); bez niego reszta programu działa. "
-                 "Do czego: mapa głębi ujęcia (etap 0, 4e) – podpowiada kolejność obiektów od przodu i pomaga przy strefach. "
+                 "Wymagane teraz: NIE – potrzebne tylko do funkcji „Głębia”; bez niego reszta programu działa. "
+                 "Do czego: mapa głębi ujęcia – podpowiada kolejność obiektów od przodu i pomaga przy strefach. "
                  "Pobranie: węzeł < 1 MB, model ok. 4–6 GB pobiera się sam przy 1. użyciu. "
                  "Kliknij „Zainstaluj” albo ComfyUI Manager: „DepthCrafter Nodes”."),
                 ("Inpaint LaMa (comfyui-inpaint-nodes)", REQUIRED_INPAINT_LAMA_NODES, "warning",
@@ -1201,7 +1276,7 @@ class EnvironmentDoctor:
                       "Gemma niepotrzebna)" if ltx_cond else
                       "Modele LTX-2.5 obecne (transformer int8, Gemma int8, VAE, LoRA Alpha-Gen)") if not ltx_miss else
                      f"Brak {len(ltx_miss)} z {sum(m['needed'] for m in ltx)} plików LTX-2.5 "
-                     f"({sum(m['gb'] for m in ltx_miss):.1f} GB) – etap 7 „LTX-2.5” wyłączony"),
+                     f"({sum(m['gb'] for m in ltx_miss):.1f} GB) – „LTX-2.5” wyłączony"),
             details={"missing": [f"{m['folder']}/{m['file']}" for m in ltx_miss]},
             fix_suggestion=None if not ltx_miss else (
                 "Wymagane teraz: NIE – tylko etap 7 „LTX-2.5 Alpha-Gen” (opcjonalny). Do czego: generatywna alfa włosów, dymu, "
@@ -1220,11 +1295,11 @@ class EnvironmentDoctor:
             message=("Węzeł ComfyUI-VideoMaMa i wagi obecne (UNet VideoMaMa + części SVD-xt)" if vmm_ok else
                      "Brak " + " i ".join(([f"węzła {NODE_PACK}"] if not vmm_node else []) +
                                           ([f"{len(vmm_miss)} plików wag ({sum(m['gb'] for m in vmm_miss):.1f} GB)"] if vmm_miss else []))
-                     + " – etap 4 „VideoMaMa” wyłączony"),
+                     + " – „VideoMaMa” wyłączony"),
             details={"missing": [f"{m['dir']}/{m['file']}" for m in vmm_miss], "node": vmm_node},
             fix_suggestion=None if vmm_ok else (
                 "Wymagane teraz: NIE – tylko etap 4 „VideoMaMa” (opcjonalny). Do czego: kosmyki włosów i detal krawędzi "
-                "z maski 1+2 (model na priorze Stable Video Diffusion). Pobranie: węzeł z GitHuba + 7,1 GB wag z Hugging Face "
+                "z rdzenia + poprawek (model na priorze Stable Video Diffusion). Pobranie: węzeł z GitHuba + 7,1 GB wag z Hugging Face "
                 "(UNet VideoMaMa 6,1 GB, image encoder + VAE SVD-xt 1,5 GB) do models/videomama; po instalacji węzła restart "
                 "ComfyUI. VRAM: ~8 GB przy kadrze 448 px, ~16 GB przy 1280 px (przy < 20 GB VRAM model przelewa się do RAM-u).")))
 
@@ -1408,7 +1483,7 @@ class EnvironmentDoctor:
                 "(IC-LoRA in-/outpainting Lightricks, zielony klucz pod maską) z kotwicami Qwen-Image-2.1. „Zainstaluj”: "
                 f"{ltx_fill.LORA[1]} (1,31 GB) z huggingface.co/{ltx_fill.LORA[2]} do models/loras – repo „gated”: "
                 "potrzebne logowanie Hugging Face („hf auth login”) i akceptacja licencji LTX-2.x na stronie repo. "
-                "Reszta (transformer, Gemma, VAE ok. 40 GB) = pliki etapu 7 LTX-2.5. Licencja LTX-2.x Community "
+                "Reszta (transformer, Gemma, VAE ok. 40 GB) = pliki LTX-2.5. Licencja LTX-2.x Community "
                 "(darmowo do 10 mln USD przychodu/rok). VRAM: transformer int8 21,5 GB – na 12 GB przelewa się do RAM-u.")))
         exe = colmap_exe(self.config)
         items.append(CheckItem(
@@ -1578,7 +1653,7 @@ class EnvironmentDoctor:
                              message=f"Brak wag {', '.join(miss)}" + (f" (są: {', '.join(have)})" if have else ""),
                              details={"device": dev, "cached": cached}, fix_suggestion=need)
         return CheckItem(name=BIREFNET_LABEL, category="Models", status="warning",
-                         message=f"BiRefNet_HR-matting / Lucida niedostępne w Pythonie ComfyUI ({dev}) – etap 5 bez nich "
+                         message=f"BiRefNet_HR-matting / Lucida niedostępne w Pythonie ComfyUI ({dev}) – krawędź ViTMatte bez nich "
                                  "liczy tylko ViTMatte",
                          details={"reason": dev}, fix_suggestion=need)
 

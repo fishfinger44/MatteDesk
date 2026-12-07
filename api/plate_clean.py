@@ -212,7 +212,7 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
         enable_stage3, enable_denoise = req.enable_stage3, req.enable_denoise
         if not write_exr and (enable_stage3 or enable_denoise):
             enable_stage3 = enable_denoise = False
-            notes.append("Etap 3 / odszumianie pominięte – działają tylko przy zapisie EXR (Group w Nuke'u nakłada tylko mapy jasności).")
+            notes.append("Migotanie tekstury / odszumianie pominięte – działają tylko przy zapisie EXR (Group w Nuke'u nakłada tylko mapy jasności).")
 
         # EXR export: each cleaned frame is written as soon as it is ready (stage 3 / denoise never hold the sequence)
         sink = None

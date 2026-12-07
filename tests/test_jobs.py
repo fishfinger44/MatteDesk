@@ -305,6 +305,7 @@ def test_jobs_details_without_nvidia_smi(monkeypatch):
     c.our_prompts.add("ours_x")
     monkeypatch.setattr(shutil, "which", lambda name: None)                 # no nvidia-smi on this machine
     monkeypatch.setitem(app_module.STATE, "comfy_client", c)
+    monkeypatch.setattr(app_module, "_comfy_client", lambda: c)   # not rebuilt from this machine's comfy_port
     monkeypatch.setattr(app_module, "_DETAILS", None)
     api = TestClient(app_module.app)
     jid = JOBS.start("t", "Przelicz finalnie: x")

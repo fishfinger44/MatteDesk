@@ -205,7 +205,8 @@ const lastStatus = () => statuses[statuses.length - 1] || ['', ''];
 
 ZN.init(hooks);
 assert(ZN.ready, 'init');
-for (const id of ['st4Zones', 'z4New', 'z4Presets', 'z4Prompt', 'z4Engine', 'z4Holdout', 'z4CleanRow', 'z4Ov', 'z4Refresh', 'z4Loupe', 'z4ApplyShot', 'z4KeyDel']) assert($(id), `id ${id}`);
+// UI v4 (2026-12-04): „＋ Nowa strefa” / „✚ Zastosuj na ujęcie” only on the palette (zpNewOutline / zpApply)
+for (const id of ['st4Zones', 'z4Presets', 'z4Prompt', 'z4Engine', 'z4Holdout', 'z4CleanRow', 'z4Ov', 'z4Refresh', 'z4Loupe', 'z4KeyDel', 'zpNewOutline', 'zpApply']) assert($(id), `id ${id}`);
 assert($('z4Engine').value === 'matanyone', 'default engine matanyone');
 srv.refuseNew = [err(409, 'Obiekt „obj” jest teraz liczony')];   // a job on the object while stage ViTMatte opens (block 1)
 await ZN.load();
@@ -292,7 +293,7 @@ ZN.drawLoupe(ctx, fakeImg, 0.5); $('z4Loupe').click(); assert(!st.loupe, 'loupe 
 
 // 4. "Zastosuj": 409 missing_front -> dialog -> "bez holdoutu" -> PATCH + apply ok
 srv.hand = true; calls.length = 0; statuses.length = 0;
-$('z4ApplyShot').click(); await wait(60);
+$('zpApply').click(); await wait(60);
 const modal = $('zoneFrontModal');
 assert(modal && modal.style.display === 'flex' && modal.textContent.includes('hand'), 'objects-in-front dialog shown');
 modal.querySelector('[data-act="noholdout"]').click(); await wait(120);
@@ -401,7 +402,7 @@ assert($('timelineBrush') && $('timelineBrush').querySelectorAll('.zone-key').le
 // h. „Zastosuj poprawki” -> POST core_fix, the user's view back
 calls.length = 0; views.length = 0;
 $('b2Apply').click(); await wait(50);
-assert(srv.coreFix === 1 && views.includes('restored') && lastStatus()[0].includes('Maska 1+2'), `apply: ${lastStatus()[0]}`);
+assert(srv.coreFix === 1 && views.includes('restored') && lastStatus()[0].includes('Rdzeń + poprawki'), `apply: ${lastStatus()[0]}`);
 // i. Delete in F130 -> DELETE keys/130 of the active layer (with a confirmation)
 calls.length = 0; confirms.length = 0;
 await BR.deleteKeysAt(130);

@@ -91,8 +91,9 @@ def test_propagate_local_mode_skips_the_excluded_object():
 
 
 def test_part_of_the_object_is_cut_out_of_the_band_and_is_foreground(tmp_path, monkeypatch):
-    """A ViTMatte zone on a group entity (PLAN_GROUP_COMPOSE step 4): the member in front (the hand on the head) is
-    sure foreground – cut out of the band, 255 in the trimap; the zone works on the group's composition."""
+    """A ViTMatte zone on a group entity (PLAN_GROUP_COMPOSE step 4): the member ticked as sure foreground (the hand on
+    the head; params.sure_fg – since 2026-12-06 no member is sure by default) is cut out of the band, 255 in the trimap;
+    the zone works on the group's composition."""
     import engine.vitmatte as vm
     from engine import groups
     from test_zone_matte import _api_project
@@ -114,7 +115,7 @@ def test_part_of_the_object_is_cut_out_of_the_band_and_is_foreground(tmp_path, m
     groups.create_group(store, "grp", ["hand", "obj"])
     band = [{"p": [[int(xs.min()), y_top], [int(xs.max()), y_top]], "radius_px": 20}]
     body = {"mode": "add", "criterion": "matte", "frame": start, "polygon": [], "strokes": band, "matting": "vitmatte",
-            "preset": "hair", "params": {"temporal": "none", "track": "local"}}
+            "preset": "hair", "params": {"temporal": "none", "track": "local", "sure_fg": ["hand"]}}
     r = api.post(f"/api/object/grp/zones/new?preview_frame={start}", json=body)
     assert r.status_code == 200, r.text
     zid = r.json()["zone"]["zone_id"]

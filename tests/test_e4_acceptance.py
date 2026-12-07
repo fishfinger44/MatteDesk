@@ -127,3 +127,23 @@ def test_api_keys_flow(tmp_path, monkeypatch):
     assert f not in [k["frame"] for k in api.get("/api/object/puppet/keys").json()["keys"]]
     assert api.post("/api/object/puppet/redo").json()["success"]
     assert api.delete(f"/api/object/puppet/keys/{f}?confirm=true").status_code == 200
+
+
+def test_strip_brush_keeps_the_sam_selection(tmp_path):
+    """„Wyczyść pędzel” (2026-12-06): brush strokes of a frame go, the SAM 3.1 key (points / correction) stays; a key made
+    only by the brush is removed; Ctrl+Z (undo) brings the brushed key back."""
+    from engine.objects import ObjectStore
+    store = ObjectStore(tmp_path)
+    store.create("o")
+    hist = KeyHistory(store, "o")
+    sam = np.zeros((40, 60), bool); sam[10:30, 10:30] = True
+    hist.save_key(3, sam, author="user", kind="points", positive=[[20, 20]])
+    hist.save_key(3, sam | (np.arange(60)[None, :] > 40), author="user", kind="brush", strokes=[{"mode": "add"}])
+    hist.save_key(3, sam, author="user", kind="brush", strokes=[{"mode": "remove"}])
+    assert hist.strip_brush(3) == {"state": "selection", "kind": "points"}
+    assert store.keys("o")[3]["kind"] == "points" and (store.key_mask("o", 3) == sam).all()
+    assert hist.strip_brush(3)["state"] == "unchanged"
+    hist.undo()
+    assert store.keys("o")[3]["kind"] == "brush"
+    hist.save_key(7, sam, author="user", kind="brush", strokes=[{"mode": "add"}])   # a key from the brush only
+    assert hist.strip_brush(7)["state"] == "none" and 7 not in store.keys("o")

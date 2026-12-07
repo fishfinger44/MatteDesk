@@ -40,8 +40,8 @@ logger = logging.getLogger(__name__)
 CORE_RUN = "core"     # export source "rdzeń (1+2)" (2026-10-15): the mask 1+2 of core_fix/ instead of a run version
 
 EXPORT_SOURCES = ("active", "core", "matanyone", "videomama", "vitmatte", "ltx", "version", "final_touch")
-EXPORT_SOURCE_LABEL = {"active": "aktywna wersja", "core": "rdzeń (1+2)", "matanyone": "MatAnyone2 (etap 3)",
-                       "videomama": "VideoMaMa (etap 4)", "vitmatte": "ViTMatte (etap 5)", "ltx": "LTX-2.5 Alpha-Gen (etap 7)",
+EXPORT_SOURCE_LABEL = {"active": "aktywna wersja", "core": "rdzeń + poprawki", "matanyone": "MatAnyone2 (etap 3)",
+                       "videomama": "VideoMaMa", "vitmatte": "ViTMatte", "ltx": "LTX-2.5 Alpha-Gen",
                        "version": "wybrana wersja", "final_touch": "Final Touch (baza + korekty)"}
 # when an object of a full export / of the context has no result of the chosen source (e.g. a hand without ViTMatte
 # zones): the next source down, reported in the warning – a written object chosen by name never falls back
@@ -68,7 +68,7 @@ def core_fix_warning(outputs: Dict[str, Any]) -> str:
     holes = outputs.get("core_fix_fallback") or {}
     if not holes:
         return ""
-    return "Klatki bez maski 1+2 (rdzeń SAM 3.1 bez poprawek – „Zastosuj poprawki” na całym zakresie): " + "; ".join(
+    return "Klatki bez rdzenia + poprawek (rdzeń SAM 3.1 bez poprawek – „Zastosuj poprawki” na całym zakresie): " + "; ".join(
         f"{n}: " + ", ".join(f"F{a}–{b}" for a, b in iv) for n, iv in sorted(holes.items()))
 
 
@@ -84,7 +84,7 @@ def core_fix_loader(obj_dir: Path, w: int, h: int) -> Callable[[int], np.ndarray
             if m is not None:
                 if sub == "core" and not warned[0] and core_fix_holes(obj_dir, [f]):
                     warned[0] = True
-                    logger.warning("%s: F%d bez maski 1+2 – rdzeń SAM 3.1 bez poprawek", Path(obj_dir).name, f)
+                    logger.warning("%s: F%d bez rdzenia + poprawek – rdzeń SAM 3.1 bez poprawek", Path(obj_dir).name, f)
                 if m.shape != (h, w):
                     m = cv2.resize(m, (w, h), interpolation=cv2.INTER_NEAREST)
                 return (m > 127).astype(np.float32)

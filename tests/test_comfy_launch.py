@@ -171,14 +171,27 @@ def test_missing_desktop_app_is_a_readable_failure(monkeypatch, no_desktop2):
 
 # ---------------------------------------------------------------------------- "Przeładuj ComfyUI" (banner, 2026-10-23)
 
-def test_reload_kills_hung_comfy_on_port_then_starts(monkeypatch):
+def test_reload_kills_our_hung_comfy_only_after_confirmation(monkeypatch):
+    """Busy is not dead (2026-12-03): our silent server first answers `busy` (the UI asks), closed only with force."""
     _reset()
+    monkeypatch.setattr(cl, "clear_owned", lambda: None)
     killed, started = [], []
-    res = cl.reload_comfy({"comfy_port": 8001}, probe=lambda cfg: "busy", pid_finder=lambda port: 4242,
-                          killer=lambda pid: killed.append(pid) or "python.exe",
-                          starter=lambda cfg: started.append(cfg) or {"state": "starting"})
+    kw = dict(probe=lambda cfg: "busy", pid_finder=lambda port: 4242, owner=lambda pid: True,
+              killer=lambda pid: killed.append(pid) or "python.exe",
+              starter=lambda cfg: started.append(cfg) or {"state": "starting"})
+    res = cl.reload_comfy({"comfy_port": 8001}, **kw)
+    assert res == {"state": "busy", "pid": 4242, "owned": True} and killed == [] and started == []
+    res = cl.reload_comfy({"comfy_port": 8001}, force=True, **kw)
     assert killed == [4242] and len(started) == 1
     assert res["state"] == "starting" and res["killed"] == "python.exe (PID 4242)"
+
+
+def test_reload_never_closes_a_process_matte_desk_did_not_start():
+    _reset()
+    with pytest.raises(RuntimeError, match="nie uruchamiał"):
+        cl.reload_comfy({"comfy_port": 8000}, force=True, probe=lambda cfg: "busy", pid_finder=lambda port: 999,
+                        owner=lambda pid: False, killer=lambda pid: pytest.fail("someone else's process"),
+                        starter=lambda cfg: pytest.fail("no start"))
 
 
 def test_reload_crashed_comfy_just_starts():
@@ -238,3 +251,222 @@ def test_probe_tells_refused_from_silent():
     finally:
         srv.close()
     assert cl.comfy_probe({"comfy_port": port}, timeout=0.5) == "down"
+
+
+# ---------------------------------------------------------------------------- one local ComfyUI (issue 18, 2026-12-03)
+
+def _adopt_spy(monkeypatch):
+    saved = []
+    monkeypatch.setattr(cl, "_save_port", lambda port: saved.append(port))
+    return saved
+
+
+def test_running_comfy_on_other_port_is_used_not_a_second_started(monkeypatch):
+    """Comfy Desktop serves on 8000, config says 8189: no new server – the running one's port is adopted."""
+    _reset()
+    saved = _adopt_spy(monkeypatch)
+    heard = []
+    monkeypatch.setattr(cl, "PORT_LISTENERS", [heard.append])
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    found = {"port": 8000, "pid": 77, "comfy_dir": "D:/C/ComfyUI", "same": True}
+    st = cl.start_comfy({"comfy_flavor": "desktop", "comfy_port": 8189}, popen=lambda *a, **k: pytest.fail("no start"),
+                        finder=lambda cfg: found)
+    assert st["state"] == "running" and st["adopted_port"] == 8000 and "8000" in st["how"]
+    assert saved == [8000] and heard == [8000]
+
+
+def test_other_install_running_is_not_joined_by_a_second(monkeypatch):
+    _reset()
+    saved = _adopt_spy(monkeypatch)
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    st = cl.start_comfy({"comfy_port": 8189}, popen=lambda *a, **k: pytest.fail("no start"),
+                        finder=lambda cfg: {"port": 8188, "pid": 5, "comfy_dir": "E:/other", "same": False})
+    assert st["state"] == "failed" and "8188" in st["error"] and "E:/other" in st["error"] and saved == []
+
+
+def test_comfy_of_this_install_still_starting_is_waited_for(monkeypatch):
+    """Desktop started its server a moment before MatteDesk: no second one, its port is taken once it answers."""
+    _reset()
+    saved = _adopt_spy(monkeypatch)
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    monkeypatch.setattr(cl.time, "sleep", lambda s: None)
+    answers = iter([{"starting": True, "pid": 9, "comfy_dir": "D:/C"},          # at start
+                    {"starting": True, "pid": 9, "comfy_dir": "D:/C"},          # still loading nodes
+                    {"port": 8000, "pid": 9, "comfy_dir": "D:/C", "same": True}])
+    st = cl.start_comfy({"comfy_port": 8189}, popen=lambda *a, **k: pytest.fail("no start"),
+                        finder=lambda cfg: next(answers))
+    assert st["state"] == "starting" and "PID 9" in st["how"]
+    for _ in range(200):
+        if cl.STATE["state"] != "starting":
+            break
+        time.sleep(0.01)
+    assert cl.STATE["state"] == "running" and cl.STATE["adopted_port"] == 8000 and saved == [8000]
+
+
+def test_nothing_running_still_starts(tmp_path, monkeypatch):
+    _reset()
+    (tmp_path / "main.py").write_text("")
+    monkeypatch.setattr(cl, "_save_port", lambda port: pytest.fail("same port: nothing to save"))
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    monkeypatch.setattr(cl.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: None})())
+    started = []
+    st = cl.start_comfy({"comfy_flavor": "git", "comfy_dir": str(tmp_path), "comfy_port": 8190},
+                        popen=lambda argv, **k: started.append(argv), finder=lambda cfg: None)
+    assert st["state"] == "starting" and started[0][-2:] == ["--port", "8190"]
+
+
+def test_desktop2_started_on_its_own_launch_args_port(tmp_path, monkeypatch):
+    """The install's launchArgs say --port 8000: the headless server listens there (one --port) and it becomes ours."""
+    _reset()
+    saved = _adopt_spy(monkeypatch)
+    ad, la, comfy, _ = _fake_desktop2(tmp_path, launch_args="--enable-manager --listen 0.0.0.0 --port 8000")
+    monkeypatch.setenv("APPDATA", str(ad))
+    monkeypatch.setenv("LOCALAPPDATA", str(la))
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    monkeypatch.setattr(cl.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: None})())
+    started = []
+    cl.start_comfy({"comfy_flavor": "desktop", "comfy_port": 8189}, popen=lambda argv, **k: started.append(argv),
+                   finder=lambda cfg: None)
+    argv = started[0]
+    assert argv[-2:] == ["--port", "8000"] and cl._arg_port(argv) == 8000 and saved == [8000]
+
+
+def test_arg_port_reads_last_port():
+    assert cl._arg_port(["main.py", "--port", "8000", "--listen", "x", "--port", "8189"]) == 8189
+    assert cl._arg_port(["--port=8001"]) == 8001 and cl._arg_port(["--enable-manager"]) is None
+
+
+def test_find_running_prefers_this_install_and_skips_own_port():
+    procs = [{"pid": 1, "comfy_dir": "E:/other", "ports": [8188]},
+             {"pid": 2, "comfy_dir": "D:/Comfy/ComfyUI", "ports": [8000]}]
+    asked = []
+    f = cl.find_running({"comfy_port": 8189, "comfy_dir": r"d:\Comfy\ComfyUI"}, procs=procs,
+                        alive=lambda ports: asked.extend(ports) or [p for p in ports if p in (8000, 8188)])
+    assert f == {"port": 8000, "pid": 2, "comfy_dir": "D:/Comfy/ComfyUI", "same": True}
+    assert 8189 not in asked and asked[:2] == [8188, 8000]
+
+
+def test_find_running_unknown_owner_is_used_and_starting_process_reported():
+    f = cl.find_running({"comfy_port": 8189, "comfy_dir": "D:/C"}, procs=[], alive=lambda ports: [8000])
+    assert f["port"] == 8000 and f["same"] is None
+    f = cl.find_running({"comfy_port": 8189, "comfy_dir": "D:/C"}, procs=[{"pid": 3, "comfy_dir": "D:/C", "ports": []}],
+                        alive=lambda ports: [])
+    assert f == {"starting": True, "pid": 3, "comfy_dir": "D:/C"}
+    assert cl.find_running({"comfy_port": 8189}, procs=[], alive=lambda ports: []) is None
+    assert cl.find_running({"comfy_host": "192.168.1.5"}, procs=[], alive=lambda p: pytest.fail("remote")) is None
+
+
+def test_reload_uses_comfy_running_on_another_port(monkeypatch):
+    """'Przeładuj' with our port down but the install up elsewhere: nothing killed or started, the port adopted."""
+    _reset()
+    saved = _adopt_spy(monkeypatch)
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    res = cl.reload_comfy({"comfy_port": 8189}, probe=lambda cfg: "down", pid_finder=lambda port: None,
+                          killer=lambda pid: pytest.fail("no kill"),
+                          starter=lambda cfg: cl.start_comfy(cfg, popen=lambda *a, **k: pytest.fail("no start"),
+                                                             finder=lambda c: {"port": 8000, "pid": 4, "comfy_dir": "",
+                                                                               "same": None}))
+    assert res["state"] == "running" and saved == [8000]
+
+
+# ---------------------------------------------------------------------------- process owner (2026-12-03)
+
+class _Proc:
+    def __init__(self, pid, ct=100.0, parents=()):
+        self.pid, self._ct, self._parents = pid, ct, parents
+
+    def create_time(self):
+        return self._ct
+
+    def parents(self):
+        return [_Proc(p) for p in self._parents]
+
+
+class _FakePs:
+    def __init__(self, procs, names=()):
+        self.procs, self.names = procs, names
+
+    def Process(self, pid):
+        if pid not in self.procs:
+            raise LookupError(pid)
+        return self.procs[pid]
+
+    def process_iter(self, attrs):
+        return [type("P", (), {"info": {"name": n}})() for n in self.names]
+
+
+def test_owned_record_survives_only_with_the_same_process(tmp_path, monkeypatch):
+    monkeypatch.setattr(cl, "OWNED_FILE", tmp_path / "owned.json")
+    ps = _FakePs({10: _Proc(10, ct=100.0), 11: _Proc(11, parents=(10,)), 12: _Proc(12)})
+    monkeypatch.setattr(cl, "_psutil", lambda: ps)
+    cl._record_owned(type("Popen", (), {"pid": 10})(), 8000, "D:/C", cl.HOW_DESKTOP2)
+    assert cl.owned()["port"] == 8000
+    assert cl.is_owned_pid(10) and cl.is_owned_pid(11) and not cl.is_owned_pid(12)   # the .venv launcher's child too
+    ps.procs[10] = _Proc(10, ct=555.0)   # PID reused by another process
+    assert cl.owned() is None and not (tmp_path / "owned.json").exists()
+
+
+def test_started_server_is_recorded_as_ours(tmp_path, monkeypatch):
+    _reset()
+    monkeypatch.setattr(cl, "OWNED_FILE", tmp_path / "owned.json")
+    monkeypatch.setattr(cl, "_psutil", lambda: _FakePs({77: _Proc(77)}))
+    (tmp_path / "main.py").write_text("")
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    monkeypatch.setattr(cl.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: None})())
+    cl.start_comfy({"comfy_flavor": "git", "comfy_dir": str(tmp_path), "comfy_port": 8190},
+                   popen=lambda argv, **k: type("Popen", (), {"pid": 77})(), finder=lambda c: None,
+                   blockers=lambda c: None)
+    assert cl.owned()["pid"] == 77 and cl.owned()["port"] == 8190
+
+
+def test_desktop_app_open_blocks_a_start(monkeypatch):
+    _reset()
+    monkeypatch.setattr(cl, "_psutil", lambda: _FakePs({}, names=["explorer.exe", "Comfy Desktop.exe"]))
+    assert cl.desktop_app_running()
+    monkeypatch.setattr(cl, "comfy_probe", lambda cfg: "down")
+    assert cl.start_blockers({"comfy_flavor": "desktop"}) == cl.DESKTOP_OWNS
+    assert cl.start_blockers({"comfy_flavor": "git"}) is None   # another install: Desktop does not own it
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    st = cl.start_comfy({"comfy_flavor": "desktop"}, popen=lambda *a, **k: pytest.fail("no start"),
+                        finder=lambda c: None, blockers=cl.start_blockers)
+    assert st["state"] == "blocked" and "Comfy Desktop" in st["error"]
+
+
+def test_busy_port_blocks_a_start(monkeypatch):
+    _reset()
+    monkeypatch.setattr(cl, "_psutil", lambda: _FakePs({}, names=[]))
+    monkeypatch.setattr(cl, "comfy_probe", lambda cfg: "busy")
+    assert "nie odpowiada" in cl.start_blockers({"comfy_flavor": "desktop", "comfy_port": 8000})
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    st = cl.start_comfy({"comfy_port": 8000}, popen=lambda *a, **k: pytest.fail("no start"), finder=lambda c: None,
+                        blockers=cl.start_blockers)
+    assert st["state"] == "blocked" and "8000" in st["error"]
+
+
+def test_remote_comfy_is_never_started_here(monkeypatch):
+    _reset()
+    monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
+    st = cl.start_comfy({"comfy_host": "192.168.1.20"}, popen=lambda *a, **k: pytest.fail("no start"),
+                        finder=lambda c: None, blockers=lambda c: None)
+    assert st["state"] == "blocked" and "192.168.1.20" in st["error"]
+
+
+def test_handover_to_comfy_desktop_waits_for_idle(monkeypatch):
+    _reset()
+    rec = {"pid": 50, "how": cl.HOW_DESKTOP2, "port": 8000}
+    monkeypatch.setattr(cl, "owned", lambda: rec)
+    cleared, killed = [], []
+    monkeypatch.setattr(cl, "clear_owned", lambda: cleared.append(1))
+    kw = dict(killer=lambda pid: killed.append(pid) or "python.exe")
+    assert cl.handover_tick({}, idle=lambda: True, app_running=lambda: False, **kw) is None   # Desktop closed
+    assert cl.handover_tick({}, idle=lambda: False, app_running=lambda: True, **kw) == "waiting"
+    assert killed == [] and cl.STATE["handover"] == "waiting"
+    assert cl.handover_tick({}, idle=lambda: True, app_running=lambda: True, **kw) == "handed"
+    assert killed == [50] and cleared and cl.STATE["handover"] == "handed"
+
+
+def test_handover_ignores_servers_that_are_not_the_desktop_install(monkeypatch):
+    _reset()
+    monkeypatch.setattr(cl, "owned", lambda: {"pid": 5, "how": cl.HOW_GIT})
+    assert cl.handover_tick({}, idle=lambda: True, app_running=lambda: True,
+                            killer=lambda pid: pytest.fail("git ComfyUI is not Desktop's")) is None

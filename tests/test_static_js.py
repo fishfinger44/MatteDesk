@@ -166,9 +166,9 @@ def test_panel_controls_have_tooltips():
 
 
 # ---------------------------------------------------------------- stage-4 zone panel (static/zones.js, plan step 5)
-ZONE_PANEL_IDS = ["st4ZonePanel", "z4Panel", "z4Adv", "st4Zones", "z4New", "z4Presets", "z4Prompt", "z4Engine", "z4Holdout",
+ZONE_PANEL_IDS = ["st4ZonePanel", "z4Panel", "z4Adv", "st4Zones", "zpNewOutline", "z4Presets", "z4Prompt", "z4Engine", "z4Holdout",
                   "z4CleanRow", "z4CleanTxt", "z4CpAuto", "z4CpFile", "z4CpNone", "z4Ov", "z4Refresh", "z4Loupe", "z4PvInfo",
-                  "z4ApplyShot", "z4KeyDel", "timelineZones", "zoneFrontModal"]
+                  "zpApply", "z4KeyDel", "timelineZones", "zoneFrontModal"]
 
 
 def test_zone_panel_ids_and_hooks():
@@ -393,7 +393,7 @@ def test_job_windows_let_browser_keys_through_2026_11_02():
 def test_letter_shortcuts_ignore_ctrl_2026_11_02():
     """Audit 2026-11-02 #19: single-letter tool shortcuts never fire with Ctrl/Meta (Ctrl+P = print, Ctrl+V = paste)."""
     js = (STATIC / "objects.js").read_text(encoding="utf-8")
-    for key in ("KeyG", "KeyK", "KeyL", "KeyP", "KeyV", "KeyN"):
+    for key in ("KeyG", "KeyK", "KeyL", "KeyV", "KeyN"):   # KeyP gone with the polygon tool (2026-12-05)
         # a deliberate Ctrl shortcut (key copy / paste Ctrl+C / Ctrl+V, 2026-11-24) requires the modifier – not a letter shortcut
         hits = [l for l in js.splitlines() if f"e.code === '{key}'" in l and "else if" in l and "&& (e.ctrlKey || e.metaKey)" not in l]
         assert hits, key
@@ -421,10 +421,10 @@ def test_other_objects_layers_wired():
     """Other computed objects as extra overlay layers (user idea 2026-10-15): drawn under the selected object, never in
     Comp, per-object colour / opacity / on-off kept in localStorage, panel refreshed when the selection changes."""
     src = (STATIC / "objects.js").read_text(encoding="utf-8")
-    assert "if (!S.auxMode) drawOthers(ctx, img, f);" in src
+    assert "drawOthers(ctx, img, f, clip);   // other computed objects, under the selected one" in src   # UI v5: clipped outlines
     draw = src[src.index("function drawOverlay()"):]
     assert draw.index("drawOthers(ctx, img, f)") < draw.index("overlayFor('alpha', f)")   # under the selected object's layer
-    assert "S.view === 'none' || S.view === 'core' || S.view === 'alpha'" in src   # not in Comp
+    assert "const othersVisibleIn = () => (isCleanMode() ? S.view === 'none' : plateLayers());" in src   # UI v5: only on Plate
     assert "md_other_layers" in src and "await refreshOthersHas();" in src
     for cls in ("ol-eye", "ol-color", "ol-op", "olAll"):
         assert cls in src
@@ -450,20 +450,23 @@ def test_new_and_delete_object_dialogs_wired():
 
 def test_kadruj_is_automatic_przelicz_calosc():
     """2026-10-15: Kadruj is automatic – no stage of its own (the crops live in a collapsed box of stage SAM3),
-    „▶▶ Przelicz nieaktualne” in stage SAM3 (panel + palette) calls POST /compute_all; nothing crops by itself."""
+    „▶▶ Przelicz nieaktualne” in stage SAM3 calls POST /compute_all; nothing crops by itself. UI v4 (user decision
+    2026-12-04): the button only on the floating palette (ppAll) – the panel's duplicate st1All is gone."""
     src = (STATIC / "objects.js").read_text(encoding="utf-8")
     assert "autoCrop" not in src and "id: 'crops'" not in src and 'id="st1CropsBox"' in src
-    assert "compute_all" in src and src.count("run('st1All', computeAll)") == 1 and "run('ppAll', computeAll)" in src
+    assert "compute_all" in src and "run('st1All', computeAll)" not in src and "run('ppAll', computeAll)" in src
     # 2026-10-26: the plate in stages SAM 3.1 / CoTracker3 shows the core like the Rdzeń view (not only the key frames)
-    assert "S.view === 'none' && (S.stage === ST.SAM3 || S.stage === ST.BRUSH)" in src
+    assert "const coreView = () => plateLayers() && S.layers.core > 0;" in src   # UI v5: the Core layer on Plate in every stage
     assert src.count("if (coreView()) return 'core';") == 2 and "return 'key';" not in src
 
 
 def test_stage_layout_2026_10_15():
     """User decision 2026-10-15: 0 Plate'y · 1 SAM3 · 2 CoTracker · 3 MatAnyone · 4 ViTMatte · 5 Eksperymenty · 6 Eksport;
     2026-10-16: 6 LTX Alpha-Gen (out of the experiments' edge modes) before 7 Eksport.
-    Stage numbers are constants (STAGES order -> ST.<key>), never literals; every stage pane starts with a description
-    (what it does / what it is best for); stage 2 = static/brush.js, stage 3 = finalize stage=matanyone, stage 4 = apply
+    Stage numbers are constants (STAGES order -> ST.<key>), never literals; every stage has a description (what it does /
+    what it is best for) reachable via (i) next to its pane title – DELIBERATE change of this test per user decision
+    2026-12-04 (UI v4, docs/PLAN_UI_PROSTY.md p. 4: descriptions behind (i), text unchanged), it used to say „every stage
+    pane starts with a description”; stage 2 = static/brush.js, stage 3 = finalize stage=matanyone, stage 4 = apply
     ?stage=vitmatte, export with a source."""
     src = (STATIC / "objects.js").read_text(encoding="utf-8")
     keys = re.findall(r"\{ key: '(\w+)', id: '(\w+)'", src)
@@ -478,8 +481,12 @@ def test_stage_layout_2026_10_15():
     for z in ("zones.js", "brush.js"):
         zc = _strip_strings((STATIC / z).read_text(encoding="utf-8"))
         assert not re.search(r"stage\s*[=!]==\s*\d", zc), z
-    # every stage pane has its description at the top, every object stage has one in STAGES
-    assert src.count("${descHtml('") == 9
+    # every object stage has a description in STAGES, reachable via (i) next to the pane title (UI v4, 2026-12-04)
+    assert "descHtml" not in src and "stage-desc" not in src
+    assert "STAGES.forEach((st) => { if (st.desc) window.UI.infoText(`md-stage-${st.id}`, { title: st.label, html: st.desc }); });" in src
+    assert "${window.UI.infoBtn(stageInfoKey(key), 'Co robi / najlepsze do')}" in src
+    panes = re.findall(r"add\(ST\.(\w+), `<div class=\"stage-pane\"[^\n]*\n\s*\$\{paneTitle\('(\w+)'", src)
+    assert len(panes) == 9 and all(a == b for a, b in panes), panes
     assert all(f"key: '{k}'" in src and "desc: '<b>Co robi:</b>" in src
                for k in ("SAM3", "BRUSH", "MATANYONE", "VIDEOMAMA", "VITMATTE", "EXPERIMENTS", "LTX", "FINAL_TOUCH", "EXPORT"))
     assert src.count("desc: '<b>Co robi:</b>") == 9 and src.count("<b>Najlepsze do:</b>") >= 8
@@ -534,10 +541,12 @@ def test_points_palette_layout_v2():
 
 
 def test_next_button_goes_to_the_next_stage():
-    """„Dalej” goes to the next stage of STAGES (no hidden Kadruj any more, 2026-10-15)."""
+    """„Dalej” goes to the next stage of STAGES (no hidden Kadruj any more, 2026-10-15); UI v4 (2026-12-04): the next
+    VISIBLE stage (Eksperymenty off = skipped), named with its phase when it is in the next phase."""
     src = (STATIC / "objects.js").read_text(encoding="utf-8")
-    assert "const nx = STAGES[st.n + 1];" in src and "Dalej → ${nx.d}. ${nx.label}" in src
-    assert "addEventListener('click', () => setStage(st.n + 1))" in src
+    assert "for (let k = n + 1; k < STAGES.length; k++) if (!stageHidden(k)) return STAGES[k];" in src
+    assert "const nx = nextVisible(st.n);" in src and "`Dalej → ${ph.d}. ${ph.label}${ph.label === nx.label ? '' : `: ${tabLabel(nx)}`}`" in src
+    assert "addEventListener('click', () => { const nx = nextVisible(st.n); if (nx) setStage(nx.n); })" in src
 
 
 def test_work_area_timeline_and_shortcuts():
@@ -716,7 +725,7 @@ def test_one_stage_alpha_switch_2026_10_26():
     assert "const alphaOff = !stageAlphaOn(st);" in obj
     assert "function drawStageResultTint(ctx, img, f)" in obj and "drawStageResultTint(ctx, img, f); if (t)" in obj
     assert "bandsOnly || !tintView() ||" in obj and "!bandsOnly && tintView() &&" in obj
-    assert "const tintOk = S().view !== 'alpha' && S().view !== 'comp';" in zon
+    assert "const tintOk = false;" in zon   # UI v5: the zone alpha preview is the Edge layer
     assert "(tintOk || Z.ov !== 'alpha')" in zon
     # Comp: the stage frame preview is the matte, never tinted (drawStagePreview)
     assert "const bw = alphaBw() || S.view === 'comp';" in obj
@@ -767,20 +776,12 @@ def test_slider_undo_2026_10_28():
             assert "sliderHistory" not in f.read_text(encoding="utf-8"), f.name
 
 
-def test_group_member_opens_on_its_source_stage_2026_10_29():
-    """A selected group member shows the mask its group takes: selecting it (or changing „Do grupy z:”) switches to the
-    stage of that source (Core -> SAM 3.1 / CoTracker3, MatAnyone2 / VideoMaMa / ViTMatte / LTX-2.5 -> their stage)."""
+def test_group_member_keeps_the_stage_2026_12_05():
+    """UI v5 (user 2026-12-05): selecting a group member (or changing its „Do grupy z:”) keeps the current stage – the
+    old jump to the source's stage (2026-10-29: Core + fixes -> Core fixes) is gone; the Edge layer shows the mask."""
     src = (STATIC / "objects.js").read_text(encoding="utf-8")
-    fn = src[src.index("function sourceStage("):]
-    fn = fn[:fn.index("\n  }\n")]
-    for k in ("matanyone: 'MATANYONE'", "videomama: 'VIDEOMAMA'", "vitmatte: 'VITMATTE'", "ltx: 'LTX'"):
-        assert k in src
-    assert "ST.BRUSH : ST.SAM3" in fn
-    sel = src[src.index("async function selectObject("):]
-    sel = sel[:sel.index("\n  }\n")]
-    assert "sourceStage(name)" in sel
+    assert "sourceStage(" not in src and "SOURCE_STAGE" not in src
     chg = src[src.index("sel.addEventListener('change', () => run('olSrc'"):]
-    assert "sourceStage(n)" in chg[:chg.index("}));")]
     assert "if (S.obj === o.group)" in chg[:chg.index("}));")]   # the group stays selected, its composition reloads
 
 
@@ -988,3 +989,169 @@ def test_band_lines_refresh_2026_11_23():
     assert body.index("delete B.busy[k];") < body.index("render()")
     assert "if (gen !== (B.gen || 0))" in body and "B.gen = (B.gen || 0) + 1" in js
     assert "(!prefetch || v.currentFrame === f)" in body
+
+
+def test_ui_v4_contracts_2026_12_04():
+    """UI v4 Fala 0 (docs/PLAN_UI_PROSTY.md): the (i) popup is one component in ui.js, the containers / hooks the
+    agents of Fala 1 build into exist, each agent has its own CSS file."""
+    ui = (STATIC / "ui.js").read_text(encoding="utf-8")
+    assert "function info(anchor, html" in ui and "function infoBtn(key" in ui and "function infoText(key" in ui
+    assert "info, infoText, infoBtn, closeInfo" in ui
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for i in ("projectMenu", "stageTabs", "startScreen", "plateRepair-beauty", "plateRepair-cleanplate",
+              "plateRepair-backlit", "plateRepair-depth"):
+        assert f'id="{i}"' in html, i
+    for a in ("a1_project", "a2_plates", "a3_cutout", "a4_cleanup"):
+        assert f'href="/static/css/v4_{a}.css"' in html and (STATIC / "css" / f"v4_{a}.css").exists(), a
+    obj = (STATIC / "objects.js").read_text(encoding="utf-8")
+    assert "openNewObject: () => newObjectDialog()" in obj and "openProjectDialog:" in obj and "openPlatesView:" in obj
+    css = (STATIC / "index.css").read_text(encoding="utf-8")
+    assert ".md-info {" in css and ".md-info-pop {" in css
+
+
+def test_phases_2026_12_04():
+    """UI v4 (docs/PLAN_UI_PROSTY.md p. 3, user decision 2026-12-04): the bar shows 4 phases (Zaznacz / Krawędź / Poprawki /
+    Eksport) built from the field `phase` of STAGES; the current phase's stages are tabs in #stageTabs; PLATES has no
+    phase (entry MD.openPlatesView()); Eksperymenty hidden by features.experiments; a group never opens stages 1 + 2;
+    a stage without a model = a greyed tab with (i). STAGES order / ST.* unchanged (test_stage_layout_2026_10_15)."""
+    src = (STATIC / "objects.js").read_text(encoding="utf-8")
+    phases = dict(re.findall(r"\{ key: '(\w+)', id: '\w+', phase: (null|'\w+'),", src))
+    assert phases == {"PLATES": "null", "SAM3": "'select'", "BRUSH": "'select'", "MATANYONE": "'edge'",
+                      "VIDEOMAMA": "'edge'", "VITMATTE": "'edge'", "EXPERIMENTS": "'edge'", "LTX": "'edge'",
+                      "FINAL_TOUCH": "'fix'", "EXPORT": "'export'"}
+    assert re.findall(r"\{ id: '(\w+)', label: '([^']+)'", src[src.index("const PHASES = ["):]) [:4] == [
+        ("select", "Zaznacz"), ("edge", "Krawędź"), ("fix", "Poprawki"), ("export", "Eksport")]
+    assert "function renderStageTabs(p)" in src and "$('stageTabs')" in src and "xs.length < 2" in src
+    # hidden stages: PLATES never in the bar, Eksperymenty only with the feature flag; setStage normalises the wish
+    assert "const stageHidden = (n) => n === ST.PLATES || (n === ST.EXPERIMENTS && !expOn());" in src
+    assert "S.features.experiments === true" in src and "api('GET', '/api/version')" in src
+    assert "n = usableStage(n);" in src and "if (curIsGroup() && STAGES[n].phase === 'select') n = ST.MATANYONE;" in src
+    # a group: phase Zaznacz locked with (i); a stage without a model: greyed tab with (i) (models_missing of the gate)
+    assert "GROUP_WHY" in src and "x.models_missing" in src and "md-stage-model-" in src and "window.UI.infoBtn(infoKey" in src
+    # „Dalej” skips hidden stages; no text names the Eksperymenty stage while it is hidden
+    assert "nextVisible(st.n)" in src
+    code = src.replace("expRef()", "").replace("orFinal()", "")
+    assert "albo „Przelicz finalnie” (etap ${ST.EXPERIMENTS})`" not in code.replace("const orFinal = () => (expOn() ? ` albo „Przelicz finalnie” (etap ${ST.EXPERIMENTS})` : '');", "")
+    assert "Wersja z listy (etap ${ST.EXPERIMENTS})" not in src and "wersja z listy (etap ${ST.EXPERIMENTS})" not in src
+    css = (STATIC / "css" / "v4_a3_cutout.css").read_text(encoding="utf-8")
+    assert ".stage-tab {" in css and ".stage-tabs.empty" in css
+
+
+def _between(src: str, start: str, end: str) -> str:
+    i = src.index(start)
+    return src[i:src.index(end, i)]
+
+
+def test_right_panel_has_no_palette_duplicates_2026_12_04():
+    """UI v4 (docs/PLAN_UI_PROSTY.md p. 4, user decision 2026-12-04): the right panel keeps the object, „＋ Nowy obiekt”,
+    versions / A-B and settings no palette has; nothing that is on a floating palette or the left rail. The ids of the
+    palettes' controls never appear in the right panel, nor the duplicated buttons / how-tos (now behind (i))."""
+    obj = (STATIC / "objects.js").read_text(encoding="utf-8")
+    brush = (STATIC / "brush.js").read_text(encoding="utf-8")
+    ft = (STATIC / "finaltouch.js").read_text(encoding="utf-8")
+    zones = (STATIC / "zones.js").read_text(encoding="utf-8")
+    panel = (_between(obj, "    add(ST.SAM3, `", "    // the version comparison (2026-10-26)")
+             + _between(obj, "  function cmpHtml() {", "\n  }\n")
+             + _between(brush, "  function panelHtml()", "\n")
+             + _between(ft, "  function panelHtml() {", "\n  }\n")
+             + _between(zones, "  function panelHtml() {", "\n  }\n"))
+    # the export pane's main controls are moved into the „Eksport” palette at build time (e6Main / e6Main2)
+    for moved in ("e6Main", "e6Main2"):
+        panel = panel.replace(_between(panel, f'<div id="{moved}">', "\n      </div>\n"), "")
+    palettes = (_between(obj, "    let box = $('pointsPalette');", "w.appendChild(box);")
+                + _between(obj, "function edgeSettingsHtml", "\n  }\n") + _between(obj, "function ltxPaletteHtml", "\n  }\n")
+                + _between(obj, "function vmmPaletteHtml", "\n  }\n")
+                + _between(brush, "  function paletteHtml() {", "\n  }\n") + _between(ft, "  function paletteHtml() {", "\n  }\n")
+                + _between(zones, "  function paletteHtml() {", "\n  }\n"))
+    pal_ids = set(re.findall(r'<(?:button|input|select)\b[^>]*\bid="([\w-]+)"', palettes))
+    assert {"ppCompute", "ppClear", "ppAll", "epCompute", "vmRun", "lx6Run", "b2Apply", "zpApply", "zpNewOutline"} <= pal_ids
+    panel_ids = set(re.findall(r'\bid="([\w-]+)"', panel))
+    assert not (pal_ids & panel_ids), sorted(pal_ids & panel_ids)
+    # the duplicates the user named (SAM 3.1) and their twins in the other stages are gone from the panel
+    for gone in ('id="st1PtsRedo"', 'id="st1PtsClear"', 'id="st1All"', 'id="st3Rerun"', 'id="st3KeySave"', 'id="st3KeyDel"',
+                 'id="st1PtsInfo"', 'id="st3Ma"', 'id="z4New"', 'id="z4ApplyShot"', 'id="ftDelFrame"',
+                 "Punkty na klatce → klucz</div>", "Przelicz zmienione przedziały", "▶ Przelicz klatkę", "✕ Wyczyść punkty",
+                 "Zastosuj na ujęcie", "paleta „VideoMaMa” na obrazie", "paleta „LTX-2.5” na obrazie", "Narzędzia tego etapu"):
+        assert gone not in panel, gone
+    # kept: the object, „＋ Nowy obiekt”, versions / A-B, the key list, the crops, settings without a palette
+    for kept in ('id="st1Name"', 'id="st1Delete"', 'id="st1Create"', 'id="st1Keys"', 'id="st1CropsBox"', 'class="cmp-slot"',
+                 'id="st4BaseSel"', 'id="ftList"', 'id="st4Zones"'):
+        assert kept in panel, kept
+    # the how-tos moved behind (i): same text, on the palettes
+    assert "window.UI.infoText('md-sam3-howto'" in obj and "infoBtn('md-sam3-howto'" in obj
+    assert "<h4>Punkty → klucz klatki</h4>" in obj and "<h4>Zła klatka – korekta klucza</h4>" in obj   # 2026-12-05: short lists, <kbd> keys
+    assert "<b>▶ Przelicz klatkę</b> <kbd>Enter</kbd>" in obj
+    assert "infoBtn('md-brush-howto'" in brush and "infoText('md-brush-howto'" in brush and "„▶▶ Zastosuj poprawki”</b> w palecie" in brush
+    assert "infoBtn('md-ft-howto'" in ft and "infoText('md-ft-howto'" in ft and "<b>Poziomy i wykończenie</b>" in ft
+
+
+def test_long_titles_behind_info_2026_12_04():
+    """UI v4: a tooltip longer than ~200 characters in the right panel / the export palette is an (i) popup instead."""
+    obj = (STATIC / "objects.js").read_text(encoding="utf-8")
+    panel = _between(obj, "    add(ST.SAM3, `", "    // the version comparison (2026-10-26)") + _between(obj, "  function cmpHtml() {", "\n  }\n")
+    long = [t[:60] for t in re.findall(r'title="([^"]*)"', panel) if len(t) > 200]
+    assert not long, long
+    for k in ("md-vm-base", "md-export-source", "md-export-ftnuke", "md-export-scope", "md-export-files", "md-cmp"):
+        assert f"tipBtn('{k}'" in obj, k
+
+
+def test_select_tabs_say_what_they_do_2026_12_05():
+    """User 2026-12-05: the Zaznacz tabs are grouped under their phase and named for a newcomer – „Rdzeń” / „Poprawki
+    rdzenia” – with the model's full name as a small suffix (full model names rule still holds)."""
+    src = (STATIC / "objects.js").read_text(encoding="utf-8")
+    assert "const TAB_NAME = { SAM3: 'Rdzeń', BRUSH: 'Poprawki rdzenia' };" in src
+    assert 'class="phase-tabs" data-phase="${p.id}"' in src and "grp.appendChild(tab);" in src
+    # 2026-12-05 later: no engine name and no stage number in the tabs (a segmented control under its phase)
+    assert 'class="stage-model"' not in src and '<span class="stage-label">${esc(tabLabel(st))}</span>' in src
+    css = (STATIC / "css" / "v4_a3_cutout.css").read_text(encoding="utf-8")
+    assert ".stage-tabs .phase-tabs {" in css and ".stage-tabs .phase-tabs::before" in css
+    assert 'id="objNewBtn"' in src and "＋ Nowy obiekt</button>" in src
+    pm = (STATIC / "project_menu.js").read_text(encoding="utf-8")
+    assert "function wirePill()" in pm and "openDialog('plates')" in pm
+    css1 = (STATIC / "css" / "v4_a1_project.css").read_text(encoding="utf-8")
+    assert ".shot-info-pill .pill-value { font-weight: 400;" in css1
+
+
+def test_one_canvas_cursor_rule_2026_12_05():
+    """User report 2026-12-05: a picked brush still showed the hand. One rule (objects.js toolCursor / applyCursor): the
+    hand only with no tool; brushes, click tools and working band tools = crosshair; a band tool with nothing to act on
+    = not-allowed; the rail, the candidate hover, the band points, the zones and the wipe line all ask it."""
+    src = (STATIC / "objects.js").read_text(encoding="utf-8")
+    assert "function toolCursor()" in src and "function applyCursor()" in src
+    assert "if (drawStage() && BRUSH_TOOLS.includes(S.tool)) return 'crosshair';" in src
+    assert "cvs.style.cursor = clickTool() ? 'crosshair' : ''" not in src            # the old rule (brushes = hand)
+    assert "S.cands.hover = ci; applyCursor();" in src
+    assert "if (!show) { S.tool = 'none'; applyCursor(); return; }" in src
+    assert "toolCursor: () => toolCursor()" in src
+    bp = (STATIC / "bandpoints.js").read_text(encoding="utf-8")
+    assert "toolOn: () => !!tool()" in bp and "window.MD.toolCursor()" in bp
+    assert "window.MD.toolCursor()" in (STATIC / "zones.js").read_text(encoding="utf-8")
+    assert "window.MD.toolCursor()" in (STATIC / "app.js").read_text(encoding="utf-8")
+
+
+def test_lamp_look_and_icon_bar_2026_12_05():
+    """One meaning per colour (user decisions 2026-12-05): lit lamp = active mode / phase / tab / tool, turquoise lamps
+    in Cleanup, green adds / red subtracts, icon-only left bar with a quick name tip above the palettes."""
+    css = (STATIC / "css" / "v5_lamps.css").read_text(encoding="utf-8")
+    assert '<link rel="stylesheet" href="/static/css/v5_lamps.css">' in HTML and '<script src="/static/icon_hint.js"></script>' in HTML
+    assert "body.mode-clean { --lamp: 43,179,163; }" in css
+    assert '[data-t$="_add"] { --tc: var(--add); }' in css and '[data-t$="_remove"] { --tc: var(--sub); }' in css
+    assert "#toolsSidebar .tool-btn .tool-label { display: none !important; }" in css
+    js = (STATIC / "icon_hint.js").read_text(encoding="utf-8")
+    assert "'#toolsSidebar .tool-btn'" in js and "dataset.mdTitle" in js
+
+
+def test_view_layers_core_edge_2026_12_05():
+    """UI v5 view layers (user decisions 2026-12-05): views Plate / Alpha / Comp only; on Plate the selected object's
+    Core (core + fixes, outline over a shown Edge) and Edge (full alpha of the current mask) with their own opacity;
+    other objects = a thin outline of their chosen mask (view=chosen), clipped by the selected object; no „👁 alpha”."""
+    src = (STATIC / "objects.js").read_text(encoding="utf-8")
+    assert 'data-view="core"' not in HTML and 'id="layCore"' in HTML and 'id="layEdge"' in HTML
+    assert "localStorage.getItem('md_layers')" in src and "S._coreLine = emOk && S.layers.edge > 0;" in src
+    assert "function edgeLayerMatte(f)" in src and "return chosenMatte(f);" in src and "const m = matteFor(f);" in src
+    assert "?view=chosen&c=" in src and "g.globalCompositeOperation = 'destination-out'" in src
+    assert "const ftRef = null;" in src                          # Final Touch = the Edge layer / Alpha / Comp, live
+    assert "if (st) return false;" in src                        # the palettes' green stage alpha is the Edge layer
+    assert src.count('<label class="chk" hidden title="Zielona alfa etapu') == 3
+    app = (STATIC.parent / "app.py").read_text(encoding="utf-8")
+    assert 'if view == "chosen":' in app and "cleanup_masks.resolve(store, obj)" in app

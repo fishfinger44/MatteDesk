@@ -88,7 +88,7 @@ def make(*, STATE, long_job, objects: Callable, lines_fn: Callable, band_frames:
                     return None
                 raise
             if d.get("approx"):
-                raise HTTPException(status_code=409, detail="Maska 1+2 jeszcze się liczy (podgląd przybliżony) – spróbuj za chwilę")
+                raise HTTPException(status_code=409, detail="Rdzeń + poprawki jeszcze się liczy (podgląd przybliżony) – spróbuj za chwilę")
             p = None
             if what == "tracker" and points_fn is not None:
                 st_ = points_fn(name, stage, f)

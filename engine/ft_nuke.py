@@ -22,6 +22,12 @@ Calibration (Nuke 15.0v1 batch renders, 2026-11-16; tools: scratchpad probes, nu
   ≤ 0.01 of the alpha on a single stroke, max ≈ 0.18 at hardness 0). RotoPaint renders the FIRST stroke of the list on
   top, so the strokes are written in reverse order. add = white over, remove = black (rgba 0) over, erase = `src 2`
   (reveals the input = the base), per-point pen radius = pressure (z) of the control point.
+  Brush opacity (2026-12-06, checked in Nuke 15.0v1 batch renders): Roto `opc` builds up along the stroke (overlapping
+  dabs), so a soft stroke at opc < 1 has another profile than ours (calibrating the centre left mean |Δ| up to 0.13).
+  Exact instead: a stroke of opacity o = its own mask (a RotoPaint at full opacity on black, colour = o -> mask = o · m,
+  m = the calibrated full-opacity stroke) merged into the chain – add = `screen` (B + M − B M), remove = `out`
+  (B (1 − M)), erase = `out` + base · M (`mask`, `plus`): the same arithmetic as final_touch.layer / compose. Full-
+  opacity strokes stay in plain RotoPaints between them; without an opacity stroke the export is the single RotoPaint.
   Overlapping add / remove strokes are composited over one another in Nuke, while Final Touch sums them in a correction
   layer first – the same for single strokes, approximate where strokes overlap.
 """
@@ -68,8 +74,9 @@ def _f(v: float) -> str:
     return s if s not in ("", "-0") else "0"
 
 
-def stroke_curve(s: Dict[str, Any], f: int, idx: int, h: int) -> str:
-    """One Final Touch stroke as a RotoPaint `cubiccurve` living on frame f only (plate pixels, y down -> Nuke)."""
+def stroke_curve(s: Dict[str, Any], f: int, idx: int, h: int, mask: Optional[float] = None) -> str:
+    """One Final Touch stroke as a RotoPaint `cubiccurve` living on frame f only (plate pixels, y down -> Nuke).
+    mask = o: the stroke as the mask of an opacity stroke (painted with colour o over black, whatever its mode)."""
     r_def = float(s.get("radius_px") or 8)
     pts = s["p"]
     rmax = max([r_def] + [float(q[2]) for q in pts if len(q) >= 3])
@@ -79,7 +86,9 @@ def stroke_curve(s: Dict[str, Any], f: int, idx: int, h: int) -> str:
     attrs = [f"bs {_f(bs)}", f"h {_f(nh)}", f"bu {bu}", "str 1", "ltt 2", f"ltn {int(f)}", f"ltm {int(f)}"]
     if len(pts) and any(len(q) >= 3 for q in pts):
         attrs.append("ds 1")                       # pen pressure (z) scales the brush size
-    if s["mode"] == "remove":
+    if mask is not None:                           # the mask of an opacity stroke: colour o on black = o · m (paint_lines)
+        attrs += [f"r {_f(mask)}", f"g {_f(mask)}", f"b {_f(mask)}", f"a {_f(mask)}"]
+    elif s["mode"] == "remove":
         attrs += ["r 0", "g 0", "b 0", "a 0"]
     elif s["mode"] == "erase":
         attrs.append("src 2")                      # Nuke's eraser: reveals the input (the base)
@@ -88,16 +97,91 @@ def stroke_curve(s: Dict[str, Any], f: int, idx: int, h: int) -> str:
 
 
 def rotopaint_lines(frames: Dict[str, Sequence[Dict[str, Any]]], w: int, h: int, name: str, x: int, y: int,
-                    label: str = "") -> List[str]:
-    """`RotoPaint` node (input = the stack top) with every stroke of every frame; the list is top-first (reverse)."""
+                    label: str = "", mask: bool = False) -> List[str]:
+    """`RotoPaint` node (input = the stack top) with every stroke of every frame; the list is top-first (reverse).
+    mask = the strokes as opacity masks (colour = their opacity, paint_lines)."""
     curves: List[str] = []
     for f in sorted(frames, key=lambda k: int(k)):
         for i, s in enumerate(frames[f] or []):
-            curves.append(stroke_curve(s, int(f), i + 1, h))
+            curves.append(stroke_curve(s, int(f), i + 1, h, float(s.get("opacity", 1.0)) if mask else None))
     curves.reverse()                               # the first curve of the list renders on top
     body = "{{{v x3f99999a} {f 0} {n {layer Root {f 0} {t %s %s} {a %s} %s}}}}" % (_f(w / 2), _f(h / 2), LAYER_ATTRS,
                                                                                   " ".join(curves))
     return ["RotoPaint {", f" curves {body}", f" name {name}", f" label {_q(label)}", f" xpos {x}", f" ypos {y}", "}"]
+
+
+def _opacity_unit(s: Dict[str, Any], after_unit: bool) -> bool:
+    """A stroke that goes through its own mask + merge: opacity < 1, or an eraser after such a stroke in its frame (the
+    RotoPaint eraser reveals ITS input, which is no longer the base there)."""
+    return float(s.get("opacity", 1.0)) < 1.0 or (after_unit and s["mode"] == "erase")
+
+
+def paint_plan(frames: Dict[str, Sequence[Dict[str, Any]]]):
+    """(runs, slots): runs[j] = {frame: full-opacity strokes} of the RotoPaint before opacity slot j (len = slots + 1),
+    slots[j] = {mode: {frame: [stroke]}} – the j-th opacity stroke of every frame, by mode. Frame lifetimes keep the
+    other frames' strokes out of each node, so one chain serves every frame."""
+    runs: List[Dict[str, List[Dict[str, Any]]]] = [{}]
+    slots: List[Dict[str, Dict[str, List[Dict[str, Any]]]]] = []
+    for f in sorted(frames, key=lambda k: int(k)):
+        j, seen = 0, False
+        for st in frames[f] or []:
+            if _opacity_unit(st, seen):
+                seen = True
+                while len(slots) <= j:
+                    slots.append({})
+                    runs.append({})
+                slots[j].setdefault(st["mode"], {}).setdefault(str(f), []).append(st)
+                j += 1
+            else:
+                runs[j].setdefault(str(f), []).append(st)
+    return runs, slots
+
+
+def paint_lines(frames: Dict[str, Sequence[Dict[str, Any]]], w: int, h: int, name: str, x: int, y: int,
+                label: str = "") -> Tuple[List[str], int]:
+    """(lines, rows): the strokes of every frame as nodes after the stack top (= the base). Without an opacity stroke = one
+    RotoPaint (as before 2026-12-06); with them: RotoPaint (full strokes) → per opacity slot a mask RotoPaint on black +
+    Merge screen / out / (out + base · mask) → RotoPaint … (module docstring). No leftover on the stack."""
+    runs, slots = paint_plan(frames)
+    if not slots:
+        return rotopaint_lines(frames, w, h, name, x, y, label), 1
+    fmt = _q(f"{w} {h} 0 0 {w} {h} 1 FT_{w}x{h}")
+    out: List[str] = [f"set {name}_base [stack 0]"]
+    yy, rows = y, 0
+
+    def node(lines):
+        nonlocal yy, rows
+        out.extend(lines)
+        yy += NODE_DY
+        rows += 1
+
+    for j in range(len(slots) + 1):
+        if any(runs[j].values()):
+            node(rotopaint_lines(runs[j], w, h, f"{name}_{j}", x, yy, f"{label} · 100 %" if j else label))
+        if j == len(slots):
+            break
+        for mode in ("add", "remove", "erase"):
+            fr = slots[j].get(mode)
+            if not fr:
+                continue
+            m = f"{name}_m{j}{mode[0]}"
+            out += ["Constant {", " inputs 0", " channels rgba", " color {0 0 0 0}", f" format {fmt}",
+                    f" name {m}_black", f" xpos {x + 150}", f" ypos {yy - 30}", "}"]
+            out += rotopaint_lines(fr, w, h, m, x + 150, yy, f"krycie · {mode}", mask=True)
+            if mode == "erase":
+                out += [f"set {m} [stack 0]",
+                        "Merge2 {", " inputs 2", " operation out", " output rgba", f" name {m}_out", f" xpos {x}", f" ypos {yy}", "}",
+                        f"push ${name}_base", f"push ${m}",
+                        "Merge2 {", " inputs 2", " operation mask", " output rgba", f" name {m}_base", f" xpos {x + 150}",
+                        f" ypos {yy + 40}", "}",
+                        "Merge2 {", " inputs 2", " operation plus", " output rgba", f" name {m}_plus", f" xpos {x}",
+                        f" ypos {yy + 40}", "}"]
+            else:   # add: screen (symmetric); remove: out = A (1 − b) with A = the chain (input 1), B = the mask (input 0)
+                out += ["Merge2 {", " inputs 2", f" operation {'screen' if mode == 'add' else 'out'}", " output rgba",
+                        f" name {m}_merge", f' label "krycie · {mode}"', f" xpos {x}", f" ypos {yy}", "}"]
+            yy += NODE_DY
+            rows += 1
+    return out, rows
 
 
 def _q(s: str) -> str:
@@ -124,7 +208,8 @@ def finish_nodes(fin: Dict[str, Any]) -> List[Tuple[str, Dict[str, Any]]]:
 
 def chain_rows(spec: Dict[str, Any]) -> int:
     """Rows (NODE_DY each) the chain takes in the column between the Shuffle and the anchor."""
-    n = len(finish_nodes(spec.get("finish") or {})) + (1 if spec.get("mode") == "paint" and spec.get("frames") else 0)
+    n = len(finish_nodes(spec.get("finish") or {})) + \
+        (paint_lines(spec["frames"], 1, 1, "x", 0, 0)[1] if spec.get("mode") == "paint" and spec.get("frames") else 0)
     return n + (2 if spec.get("front") else 0)
 
 
@@ -135,9 +220,9 @@ def chain_lines(spec: Dict[str, Any], obj: str, nk_name: str, x: int, y: int, w:
     yy = y
     if spec.get("mode") == "paint" and spec.get("frames"):
         nfr = len([k for k, v in spec["frames"].items() if v])
-        out += rotopaint_lines(spec["frames"], w, h, f"FT_paint_{nk_name}", x, yy,
-                               f"Final Touch · pędzel · {nfr} kl. · {label}")
-        yy += NODE_DY
+        pl, rows = paint_lines(spec["frames"], w, h, f"FT_paint_{nk_name}", x, yy, f"Final Touch · pędzel · {nfr} kl. · {label}")
+        out += pl
+        yy += rows * NODE_DY
     tip = {"Grade": "Final Touch · black / white / gamma", "Dilate": "Final Touch · erode (≈ kwadrat)",
            "Blur": "Final Touch · blur"}
     for cls, knobs in finish_nodes(spec.get("finish") or {}):
@@ -205,8 +290,8 @@ def paste_text(part: str, d: Dict[str, Any], w: int, h: int, obj: str) -> Tuple[
     elif part == "paint":
         frames = {k: v for k, v in (d.get("frames") or {}).items() if v}
         nm = f"FT_paint_{n}"
-        names = [nm]
-        lines = rotopaint_lines(frames, w, h, nm, 0, 0, f"Final Touch · pędzel · {len(frames)} kl.")
+        lines, _rows = paint_lines(frames, w, h, nm, 0, 0, f"Final Touch · pędzel · {len(frames)} kl.")
+        names = [ln.split()[1] for ln in lines if ln.startswith(" name ")]
     else:
         raise ValueError(f"part: {' | '.join(PARTS)}")
     return "set cut_paste_input [stack 0]\nversion 15.0 v1\npush $cut_paste_input\n" + "\n".join(lines) + "\n", names

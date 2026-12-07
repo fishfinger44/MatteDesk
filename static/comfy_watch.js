@@ -1,7 +1,9 @@
 // MatteDesk – Copyright (C) 2026 Lech Gruszewski
 // SPDX-License-Identifier: GPL-3.0-or-later
 // static/comfy_watch.js - lost connection to ComfyUI (user request 2026-10-23): a banner that stays up while ComfyUI is
-// gone, with "Przeładuj ComfyUI" (POST /api/comfy/reload: a hung local ComfyUI is closed and started again).
+// gone, with "Przeładuj ComfyUI" (POST /api/comfy/reload). Who owns the process decides (2026-12-03): a closed ComfyUI
+// is started again unless Comfy Desktop is open (then: start it there); a silent one (busy ≠ dead) is closed only when
+// MatteDesk started it, after a confirmation with its PID; someone else's process gets no button.
 // GET /api/comfy/health every 4 s: up | down (refused) | busy (accepts, no answer). Shown only after ComfyUI has
 // answered once in this session (a ComfyUI that never started is the Doctor's job); hidden again when it answers.
 (function () {
@@ -27,6 +29,8 @@
   let shown = false;
   let reloading = null;     // time the reload was clicked
   let hideT = null;
+  let handedShown = false;  // toasts of the hand-over to Comfy Desktop: once each
+  let waitShown = false;
 
   function show(title, text, { btn = true, ok = false } = {}) {
     clearTimeout(hideT);
@@ -61,6 +65,14 @@
 
   async function handle(h) {
     footer(h);
+    if (h.handover === 'handed' && !handedShown) {
+      handedShown = true;
+      if (window.UI && window.UI.toast) window.UI.toast('Comfy Desktop przejął ComfyUI – serwer uruchomiony przez MatteDesk został zamknięty.', 8000);
+    }
+    if (h.handover === 'waiting' && !waitShown) {
+      waitShown = true;
+      if (window.UI && window.UI.toast) window.UI.toast('Comfy Desktop czeka na ComfyUI – MatteDesk zwolni go po zakończeniu liczenia.', 10000);
+    }
     if (h.comfy === 'up') {
       downPolls = 0; busySince = null;
       if (shown) {
@@ -88,26 +100,39 @@
     if (!wasUp && !reloading) return;
     const busyS = busySince ? (Date.now() - busySince) / 1000 : 0;
     if (h.comfy === 'down' && downPolls >= DOWN_POLLS) {
-      show('Połączenie z ComfyUI zerwane', h.local ? 'ComfyUI nie odpowiada (zamknięty albo padł). Przeładuj go – potem policz ponownie.'
-        : 'ComfyUI na drugim komputerze nie odpowiada – zrestartuj go tam.', { btn: h.local });
+      if (!h.local) show('Połączenie z ComfyUI zerwane', 'ComfyUI na drugim komputerze nie odpowiada – zrestartuj go tam.', { btn: false });
+      else if (h.desktop_app) show('Połączenie z ComfyUI zerwane', 'ComfyUI jest zamknięty. Uruchom go w Comfy Desktop – MatteDesk połączy się sam; potem policz ponownie.', { btn: false });
+      else show('Połączenie z ComfyUI zerwane', 'ComfyUI nie odpowiada (zamknięty albo padł). Przeładuj go – potem policz ponownie.');
     } else if (h.comfy === 'busy' && busyS >= BUSY_S) {
-      show('ComfyUI nie odpowiada', `Od ${Math.round(busyS)} s przyjmuje połączenie, ale nie odpowiada (zawieszony?). `
-        + (h.local ? 'Przeładuj go, jeśli to nie wczytywanie dużych danych.' : 'Zrestartuj go na drugim komputerze.'), { btn: h.local });
+      const head = `Od ${Math.round(busyS)} s przyjmuje połączenie, ale nie odpowiada – może liczy albo się zawiesił. `;
+      if (!h.local) show('ComfyUI nie odpowiada', head + 'Zrestartuj go na drugim komputerze.', { btn: false });
+      else if (h.owned) show('ComfyUI nie odpowiada', head + 'Przeładuj go, jeśli to nie wczytywanie dużych danych.');
+      else show('ComfyUI nie odpowiada', head + 'MatteDesk go nie uruchamiał, więc go nie zamyka – poczekaj albo zrestartuj go w Comfy Desktop / w jego oknie.', { btn: false });
     }
   }
 
   $('comfyLostBtn').addEventListener('click', async () => {
     const v = window.viewer;
-    const ask = 'Zawieszony ComfyUI (jeśli jeszcze działa) zostanie zamknięty i uruchomiony od nowa. To, co liczył, przepadnie – po starcie policz ponownie.';
-    if (v && v.uiConfirm && !(await v.uiConfirm(ask, { title: 'Przeładować ComfyUI?', ok: '🔁 Przeładuj' }))) return;
     $('comfyLostBtn').disabled = true;
     reloading = Date.now();
     try {
-      const r = await fetch('/api/comfy/reload', { method: 'POST' });
-      const d = await r.json();
+      let r = await fetch('/api/comfy/reload', { method: 'POST' });
+      let d = await r.json();
+      if (r.ok && d.state === 'busy') {   // our own server, silent: closing it loses what it computes -> ask
+        const busyS = busySince ? Math.round((Date.now() - busySince) / 1000) : 0;
+        const ask = `ComfyUI uruchomiony przez MatteDesk (PID ${d.pid}) nie odpowiada od ${busyS} s. Zostanie zamknięty i uruchomiony od nowa – to, co liczył, przepadnie.`;
+        if (v && v.uiConfirm && !(await v.uiConfirm(ask, { title: 'Zamknąć i uruchomić ComfyUI od nowa?', ok: '🔁 Zamknij i uruchom' }))) {
+          reloading = null; $('comfyLostBtn').disabled = false; return;
+        }
+        r = await fetch('/api/comfy/reload?force=1', { method: 'POST' });
+        d = await r.json();
+      }
       if (!r.ok) {
         reloading = null;
-        show('Nie udało się przeładować ComfyUI', d.detail || '');
+        show('Nie udało się przeładować ComfyUI', d.detail || '', { btn: false });
+      } else if (d.state === 'blocked') {
+        reloading = null;
+        show('ComfyUI – nie uruchamiam drugiego', d.error || '', { btn: false });
       } else if (d.state === 'failed') {
         reloading = null;
         show('Nie udało się uruchomić ComfyUI', d.error || '');

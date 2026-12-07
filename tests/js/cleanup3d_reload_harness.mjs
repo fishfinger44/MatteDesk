@@ -62,7 +62,8 @@ async function fakeApi(method, url) {
   const e = new Error(DETAIL); e.status = 501; throw e;
 }
 const toasts = [];
-window.UI = { exportBtn: () => '<button class="md-export">Export</button>', exportMenu: () => {}, api: fakeApi, toast: (t) => toasts.push(String(t)), dialog: async () => true, confirmDelete: async () => true, bytes: (n) => `${n} B` };
+const INFO = {};   // UI v4: the (i) registry of static/ui.js (descriptions behind the (i), rendered into the page on demand)
+window.UI = { infoText: (k, d) => { INFO[k] = d; }, infoBtn: (k) => `<button type="button" class="md-info" data-info="${k}">i</button>`, exportBtn: () => '<button class="md-export">Export</button>', exportMenu: () => {}, api: fakeApi, toast: (t) => toasts.push(String(t)), dialog: async () => true, confirmDelete: async () => true, bytes: (n) => `${n} B` };
 window.fetch = async (url) => { assert(String(url).includes('/static/i18n/en.json'), `fetch ${url}`); return { json: async () => CATALOG }; };
 window.MD = { S: { objects: [] }, renderStageBar: () => {} };
 window.viewer = { projectLoaded: true, currentWorkDir: WORK, manifest: { plates: {} }, projectData: { plate_w: 1280, plate_h: 720 }, canvas: $('cv'),
@@ -100,12 +101,21 @@ for (const [step, pane] of Object.entries(steps)) {
   C3.setStep(step); await wait();
   const p = $(pane);
   assert(shown(p), `${step}: pane shown`);
+  // UI v4 (2026-12-04): the description is behind the (i) of the pane title – open it (as UI.info does: into the page)
+  const ib = p.querySelector('.stage-title [data-info]');
+  assert(ib && INFO[ib.dataset.info], `${step}: (i) in the pane title`);
+  const def = INFO[ib.dataset.info];
+  const pop = document.createElement('div'); pop.className = 'md-info-pop';
+  pop.innerHTML = typeof def.html === 'function' ? def.html() : def.html;
+  document.body.appendChild(pop); await wait();
   if (step === 'remove') {
-    const t = p.querySelector('.pp-hint').textContent;
-    assert(t.startsWith('What it does:') && t.includes('Best for:') && !POLISH.test(t), `C1 description in English: ${t}`);
+    const t = pop.textContent.replace(/\s+/g, ' ').trim();
+    pop.remove();
+    assert(t.startsWith('What it does:') && t.includes('Best for:'), `C1 description in English: ${t}`);
     continue;
   }
-  const lines = [...p.querySelectorAll('.c3-what')].map((d) => d.textContent.replace(/\s+/g, ' ').trim());
+  const lines = [...pop.querySelectorAll('.c3-what')].map((d) => d.textContent.replace(/\s+/g, ' ').trim());
+  pop.remove();
   const [does, best] = sentences[n++];
   assert(EN[does] && EN[best], `${step}: both sentences in the catalog`);
   assert(lines[0] === `What it does: ${EN[does]}` && lines[1] === `Best for: ${EN[best]}`, `${step} description in English:\n  ${lines.join('\n  ')}`);

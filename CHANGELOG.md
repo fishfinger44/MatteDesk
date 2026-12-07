@@ -1,5 +1,36 @@
 # MatteDesk – changelog
 
+## 0.70 – 2026-12-07
+- **Simpler interface.** Project ▾ menu (New / Open / Recent / Plates… / Save / Save as…, Ctrl+O / Ctrl+S /
+  Ctrl+Shift+S) and a start screen; a new project needs only the working folder and the Beauty plate. Plate repair is
+  chosen under each plate and runs as one background chain (frame check → fixes → denoise / deflicker → clear-plate
+  alignment). Four phases instead of ten stages: 1 Select · 2 Edge · 3 Fixes · 4 Export, with stage tabs. Long
+  descriptions behind a small (i). "Save as…" copies the project to another folder.
+- **Doctor reorganised.** Categories like the app's phases (System and ComfyUI · Plates · Select · Edge · Cleanup); in
+  each, one block per engine with ONE "Install all" – an engine's parts (nodes, weights, patches) are never installed
+  apart, because it works only with all of them. Expand a block to see what it consists of; the download size is on
+  the button. The ComfyUI / MatteDesk / weights settings are clear label | field cards.
+- **A stage without its model tells you what to download.** Clicking a locked stage opens "Download all" with the
+  engine's parts, their licences, the VRAM warning for your card and the total size.
+- **MergeMatte "auto from background".** Decontaminate / darken / match edge are chosen for the Comp background (the
+  lowest "background in edge") and chosen again on every background change – about 2–4 s on a 6K frame, with a
+  progress bar.
+- **Final Touch brush opacity** (per stroke; exported to Nuke exactly – a mask RotoPaint + Merge, checked in Nuke 15.0).
+  The brush has its own palette; "Clear brush" sits right under the brushes in every stage (SAM 3.1: the hand-drawn
+  strokes go, the SAM 3.1 selection stays).
+- **Simpler edge palettes** (MatAnyone2, VideoMaMa, ViTMatte / BiRefNet, LTX-2.5): Preview frames / Run as one lit pair
+  (preview first, then the whole run), the band description behind (i), band mode / points / model settings under a
+  collapsed Advanced, softer feather sliders; ViTMatte / BiRefNet without the zone list.
+- **Groups:** the ViTMatte band runs around the whole group by default; the group's mask in the Objects palette is its
+  output – the export and Cleanup take it.
+- **Stages:** a computed core stays usable after every key is deleted; an outdated core no longer locks the later
+  stages (a warning instead).
+
+## 0.66 – 2026-12-03
+- **One local ComfyUI.** When ComfyUI is already running or starting on another port, MatteDesk uses it instead of
+  starting a second server of the same install. MatteDesk closes or restarts only the ComfyUI server it started itself,
+  and only after a confirmation; Comfy Desktop's server is never touched.
+
 ## 0.65 – 2026-12-02
 - **Fix: stage 3 MatAnyone2 still shown as unavailable in 0.64 although the Doctor said it was installed.** When
   ComfyUI is running, the stage now asks ComfyUI itself whether the MatAnyone2 nodes and the `matanyone2.pth` weights

@@ -149,11 +149,12 @@
 
   // ------------------------------------------------------------------------------------------------ panel
   function panelHtml() {
-    return `<div class="sec-title">Strefy <span class="muted">(matting lokalny: włosy, futro, dym, włókna)</span></div>
+    // user decision 2026-12-06: the zone list is gone from the panel – one „whole outline” zone per object, made / picked in the
+    // floating palette; overlapping objects cut it via depth order (holdout, palette „Zaawansowane”). Elements stay (hidden) for the code.
+    return `<div class="zone-list-wrap" hidden><div class="sec-title">Strefy <span class="muted">(matting lokalny: włosy, futro, dym, włókna)</span></div>
       <div id="st4Zones" class="zone-list"></div>
-      <div class="row zone-new-row"><button class="btn btn-secondary btn-sm" id="z4New" title="Nowa strefa ViTMatte wzdłuż całego obrysu obiektu – jedna na obiekt">＋ Nowa strefa</button>
-        <button class="btn btn-secondary btn-sm" id="z4Propose" title="Zaproponuj strefę (krok 9): SAM 3.1 z opisem strefy na kadrze obiektu minus rdzeń + miękkie krawędzie poza rdzeniem → propozycje (żółte wielokąty z numerami); ✓ tworzy strefę z wybranym presetem, ✕ odrzuca">✨ Zaproponuj</button>
-        <span class="muted zone-hint" id="z4Hint"></span></div>
+      <div class="row zone-new-row"><button class="btn btn-secondary btn-sm" id="z4Propose" title="Zaproponuj strefę (krok 9): SAM 3.1 z opisem strefy na kadrze obiektu minus rdzeń + miękkie krawędzie poza rdzeniem → propozycje (żółte wielokąty z numerami); ✓ tworzy strefę z wybranym presetem, ✕ odrzuca">✨ Zaproponuj</button>
+        <span class="muted zone-hint" id="z4Hint"></span></div></div>
       <div id="z4Props" class="zone-props"></div>
       <div id="z4Extras"${PANEL_EXTRAS ? '' : ' style="display:none"'}>
       <div class="zone-presets" id="z4Presets">${PRESETS.map((p) => `<button class="tool-btn zp" data-preset="${p[0]}" title="${esc(p[3])}"><span class="tool-icon">${p[1]}</span><span class="tool-label">${p[2]}</span></button>`).join('')}</div>
@@ -169,13 +170,12 @@
         <button class="btn btn-secondary btn-xs" id="z4CpFile">Mam plik…</button>
         <button class="btn btn-ghost btn-xs" id="z4CpNone">Bez clean plate’u</button></div>
       </div>
-      <div class="row"><label class="chk" title="Obiekty z przodu (wcześniej w kolejności głębi) są wycinane ze strefy: alfa 0 pod nimi, a silnik liczy krawędź aż do ich krawędzi"><input type="checkbox" id="z4Holdout" checked> holdout obiektów z przodu</label></div>
       <div class="zone-ov-row"><span class="muted">Nakładka</span>
         <div class="seg zone-ov" id="z4Ov">${OVS.map(([k, l, t]) => `<button data-ov="${k}" class="${k === Z.ov ? 'active' : ''}" title="${esc(t)}">${l}</button>`).join('')}</div></div>
       <div class="row"><button class="btn btn-secondary btn-xs" id="z4Refresh">↻ Podgląd</button>
         <button class="btn btn-secondary btn-xs" id="z4Loupe">🔍 Lupa L</button></div>
       <div class="muted zone-pv" id="z4PvInfo"></div>
-      <div class="row"><button class="btn btn-primary btn-sm" id="z4ApplyShot">✚ Zastosuj na ujęcie</button><button class="btn btn-ghost btn-xs" id="z4KeyDel"${DRAW_TOOLS ? '' : ' style="display:none"'}>🗑 Usuń klucz strefy (ta klatka)</button></div>`;
+      <div class="row"><button class="btn btn-ghost btn-xs" id="z4KeyDel"${DRAW_TOOLS ? '' : ' style="display:none"'}>🗑 Usuń klucz strefy (ta klatka)</button></div>`;
   }
 
   // ------------------------------------------------------------------------------------------------ floating palette „Strefa”
@@ -190,7 +190,7 @@
       <div class="zp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> <span id="zpTitle">Strefa</span></div>
       <div id="zpBaseSlot"></div>
       <div class="zp-pv"><label class="chk" title="Przerywany obrys obszaru ViTMatte (pas, w którym liczy) i podgląd „Wcięcie w rdzeń” przy przeciąganiu. Wyłącz, żeby oglądać sam wynik"><input type="checkbox" id="zpBandPv" title="Podgląd pasa ViTMatte na obrazie (wł. / wył.)"> 👁 podgląd pasa</label>
-        <label class="chk" title="Zielona alfa podglądu strefy na obrazie (w wycięciu „Na tle” podgląd zostaje – to jest wynik)"><input type="checkbox" id="zpAlphaPv" title="Zielona alfa podglądu strefy (wł. / wył.)"> 👁 alfa strefy</label></div>
+        <label class="chk" hidden title="Zielona alfa podglądu strefy na obrazie (w wycięciu „Na tle” podgląd zostaje – to jest wynik)"><input type="checkbox" id="zpAlphaPv" title="Zielona alfa podglądu strefy (wł. / wył.)"> 👁 alfa strefy</label></div>
       <div class="band-seed" id="z4BandSeed"></div>
       <div class="zp-none" id="zpNone"><span class="muted" id="zpNoneTxt">Brak aktywnej strefy „matte”.</span>
         <button type="button" class="btn btn-primary btn-sm" id="zpPickZone" style="display:none" title="Wybierz istniejącą strefę obiektu – jedna strefa „cały obrys” na obiekt; jej ustawienia zmieniasz w tej palecie"></button>
@@ -198,24 +198,30 @@
         <button type="button" class="btn btn-secondary btn-sm" id="zpNewPaint" title="Nowa strefa ViTMatte: namaluj pędzlem pas wzdłuż krawędzi włosy–tło (może wjechać na dłoń). Obszar idzie za obiektem (CoTracker3, lokalnie); poprawka pędzlem w dowolnej klatce = klucz. Części obiektu (np. dłoń) są z obszaru wycinane same">🖌 Maluj obszar włosów (ViTMatte)</button>
         </div>
       <div class="zone-tune" id="z4Tune">
-        <div class="zone-tune-sec" id="z4AreaSec"><span class="zp-sub">Obszar ViTMatte</span>
+        <div class="zone-tune-sec" id="z4AreaSec"><span class="zp-sub">Obszar ViTMatte ${UI.infoBtn('md-zone-area', 'Obszar ViTMatte – jak działa')}</span>
           <div class="seg zone-region" id="z4Region">
-            <button type="button" data-r="draw" title="Strefa = obszar namalowany pędzlem (wielokąt też działa); idzie za obiektem, poprawka = klucz">Malowany obszar</button>
+            <button type="button" data-r="draw" title="Strefa = obszar namalowany pędzlem; idzie za obiektem, poprawka = klucz">Malowany obszar</button>
             <button type="button" data-r="outline" title="Strefa = pas wokół całego obrysu rdzenia SAM 3.1; rysunek i zaznaczone obiekty są z niego WYCIĘTE">Cały obrys − wykluczenia</button></div>
           <div class="seg zone-brush" id="z4Brush">
             <button type="button" data-b="paint" title="Pędzel: maluj obszar, w którym liczy ViTMatte [G]; rozmiar: suwak pędzla po lewej albo [ ]">🖌 Maluj</button>
             <button type="button" data-b="erase" title="Pędzel: zmaż obszar (ViTMatte tu nie liczy) [R]">⌫ Zmaż</button>
             <button type="button" data-b="bg" title="Pędzel: wymuszone tło (np. linia na ścianie przechodząca przez włosy)">− Tło</button></div>
           <label class="chk" id="z4TrackRow" title="Obszar przenoszony między klatkami punktami CoTrackera lokalnie (każdy fragment za najbliższymi punktami – nadąża za ruchem i deformacją włosów); punkty nigdy na częściach obiektu (np. dłoń) ani na obiektach z przodu. Wyłączone = sztywny kształt"><input type="checkbox" id="z4Track" title="Śledzenie lokalne obszaru (CoTracker3): włączone = obszar nadąża za ruchem i deformacją włosów; wyłączone = sztywny kształt"> śledzenie lokalne (CoTracker3)</label>
-          <div class="zp-hint" id="z4RegionHint"></div>
+          <div class="zp-hint" id="z4RegionHint" hidden></div>
           <div class="zp-band" id="z4BandRow"><div class="zp-sub band-exp-h" title="Pas krawędzi tego etapu: suwaki i punkty pasa">Pas ${UI.exportBtn({ bandexp: "1" }, "Pas tego etapu (krawędzie pasa + końce wtopień, wszystkie klatki obszaru roboczego) jako Roto w Nuke'u (schowek / plik .nk) albo maski w After Effects (skrypt .jsx)")}</div><button type="button" class="btn btn-ghost btn-xs" id="z4BandTool" style="display:none" title="Dodawanie punktów kontrolnych pasa (Esc = koniec): klik na obrazie przy obrysie = nowy punkt; dwa wąsy – żółty = pas na zewnątrz (w tło), niebieski = do środka (w obiekt); przeciągnij koniec wąsa = grubość w tej klatce (klucz), przeciągnij punkt = jego położenie (klucz); 0 / 0 = przerwa w pasie (np. skóra, dłoń). Między kluczami grubość się animuje, punkty śledzi CoTracker3. PPM na punkcie = usuń klucz tej klatki (ostatni klucz usuwa punkt)">＋ Dodaj punkt pasa</button>
             <button type="button" class="btn btn-ghost btn-xs" id="z4BandClear" title="Usuń wszystkie punkty bieżącej klatki kluczowej pasa (= usuń klatkę kluczową)">🗑 Usuń wszystkie punkty (ta klatka)</button>
-            <span class="zp-hint" id="z4BandInfo"></span><div class="band-mode" id="z4BandMode"></div></div>
-          <label class="zone-slider band-out-row" id="z4OutRow">Pas na zewnątrz <input type="range" id="z4Out" min="0" max="120" step="1" title="Jak daleko poza obrys rdzenia SAM 3.1 liczy ViTMatte (px plate'u) – ten sam pas co w etapach 3 / 4 / 7. Podgląd przy przeciąganiu: przerywane linie = krawędzie pasa ViTMatte"><b id="z4OutV"></b></label>
-          <label class="zone-slider band-in-row">Wcięcie w rdzeń <input type="range" id="z4Inset" min="0" max="40" step="1" title="Ile px w głąb rdzenia SAM 3.1 oddajemy ViTMatte: pewny środek trimapy i miejsce, gdzie alfa = 1, to rdzeń zwężony o tyle px – ten sam pas co w etapach 3 / 4 / 7. Podgląd przy przeciąganiu: przerywane linie = krawędzie pasa, o którym decyduje ViTMatte (w środku pewne 1). 0–2 = twardy obrys SAM 3.1"><b id="z4InsetV"></b></label>
-          <label class="zone-slider">Wtopienie wcięcia <input type="range" id="z4Feather" min="0" max="40" step="1" title="Na ilu px wynik ViTMatte przenika się z bazą (rdzeniem) przy granicach obszaru strefy – miękkie wtopienie wcięcia zamiast twardego przejścia. Działa na żywo w podglądzie (bez modelu) i przy „Zastosuj”. Domyślnie 8 px"><b id="z4FeatherV"></b></label>
-          <label class="zone-slider band-outf-row" id="z4OutFeatherRow">Wtopienie krawędzi zewn. <input type="range" id="z4OutFeather" min="0" max="80" step="1" title="Na ilu px od ZEWNĘTRZNEJ krawędzi pasa (od strony tła) wynik strefy przechodzi w bazę – cieńsza przerywana linia na podglądzie. 0 = twarde cięcie (jak w etapach 3 / 4 / 7). Nie przelicza modelu – tylko nakładanie"><b id="z4OutFeatherV"></b></label>
-          <div class="zp-excl" id="z4ExclRow"><span class="muted" title="Maski innych policzonych obiektów (alpha aktywnej wersji, bez niej rdzeń) wycinane z pasa ViTMatte – zostaje tam wynik bazowy. Dla części tego samego obiektu (twarz, szyja). Obiekt z przodu (dłoń) lepiej ustawić w kolejności przed tym obiektem: holdout = alfa 0 pod nim, a ViTMatte liczy włosy aż do jego krawędzi (CLIP2_A v069 vs v067)">Wyklucz obiekty</span><div id="z4Excl" class="zp-excl-list"></div></div></div>
+</div>
+          <label class="zone-slider band-out-row" id="z4OutRow">Pas na zewnątrz <input type="range" id="z4Out" min="0" max="120" step="1" title="Jak daleko poza obrys rdzenia SAM 3.1 liczy ViTMatte (px plate'u) – ten sam pas co w MatAnyone2 / VideoMaMa / LTX-2.5. Podgląd przy przeciąganiu: przerywane linie = krawędzie pasa ViTMatte"><b id="z4OutV"></b></label>
+          <label class="zone-slider band-in-row">Wcięcie w rdzeń <input type="range" id="z4Inset" min="0" max="40" step="1" title="Ile px w głąb rdzenia SAM 3.1 oddajemy ViTMatte: pewny środek trimapy i miejsce, gdzie alfa = 1, to rdzeń zwężony o tyle px – ten sam pas co w MatAnyone2 / VideoMaMa / LTX-2.5. Podgląd przy przeciąganiu: przerywane linie = krawędzie pasa, o którym decyduje ViTMatte (w środku pewne 1). 0–2 = twardy obrys SAM 3.1"><b id="z4InsetV"></b></label>
+          <label class="zone-slider band-feather-row">Wtopienie wcięcia <input type="range" id="z4Feather" min="0" max="40" step="1" title="Na ilu px wynik ViTMatte przenika się z bazą (rdzeniem) przy granicach obszaru strefy – miękkie wtopienie wcięcia zamiast twardego przejścia. Działa na żywo w podglądzie (bez modelu) i przy „Zastosuj”. Domyślnie 8 px"><b id="z4FeatherV"></b></label>
+          <label class="zone-slider band-outf-row band-feather-row" id="z4OutFeatherRow">Wtopienie krawędzi zewn. <input type="range" id="z4OutFeather" min="0" max="80" step="1" title="Na ilu px od ZEWNĘTRZNEJ krawędzi pasa (od strony tła) wynik strefy przechodzi w bazę – cieńsza przerywana linia na podglądzie. 0 = twarde cięcie (jak w MatAnyone2 / VideoMaMa / LTX-2.5). Nie przelicza modelu – tylko nakładanie"><b id="z4OutFeatherV"></b></label>
+        </div>
+        <details class="zp-adv" id="zpAdv"><summary title="Ustawienia dla zaawansowanych: wspólny / własny pas, punkty pasa, wykluczenia, holdout, wygładzanie w czasie, model. Działają też zwinięte – zwinięcie tylko je chowa">Zaawansowane</summary>
+        <div class="zone-tune-sec" id="z4AreaAdv">
+          <div class="vm-band-pts" id="z4BandModeRow"><span class="zp-hint" id="z4BandInfo"></span><div class="band-mode" id="z4BandMode"></div></div>
+          <div class="zp-excl" id="z4ExclRow"><span class="muted" title="Maski innych policzonych obiektów (alpha aktywnej wersji, bez niej rdzeń) wycinane z pasa ViTMatte – zostaje tam wynik bazowy. Dla części tego samego obiektu (twarz, szyja). Obiekt z przodu (dłoń) lepiej ustawić w kolejności przed tym obiektem: holdout = alfa 0 pod nim, a ViTMatte liczy włosy aż do jego krawędzi (CLIP2_A v069 vs v067)">Wyklucz obiekty</span><div id="z4Excl" class="zp-excl-list"></div></div>
+          <div class="row"><label class="chk" title="Obiekty z przodu (wcześniej w kolejności głębi) są wycinane ze strefy: alfa 0 pod nimi, a silnik liczy krawędź aż do ich krawędzi"><input type="checkbox" id="z4Holdout" checked> holdout obiektów z przodu</label></div>
+        </div>
         <div class="zone-tune-sec" id="z4TempSec"><span class="zp-sub">Wygładzanie w czasie</span>
           <label>Tryb<select id="z4Temporal" class="form-input" title="Wygładzanie alfy w czasie (cała strefa, przy „Zastosuj”). Czas na strefie ~4 Mpx (sh060, 4K; mała strefa to ułamek), od najszybszego: brak ~0 s/kl. → mediana ~0,3 → średnia po przepływie ×1 ~0,5 → średnia ×2 ~1,5 → mediana po przepływie ~2,8 s/kl. Najmniej migotania: średnia po przepływie (CLIP2_A −44…−52 % z promieniem 3…5); mediana przy ruchu prawie nic nie daje. Szczegóły: pozycje listy i opis pod polem.">${TEMPORAL.map(([v, l]) => `<option value="${v}" title="${esc(TEMPORAL_HELP[v] || '')}">${l}</option>`).join('')}</select></label>
           <div class="zp-hint" id="z4TempHint"></div>
@@ -240,9 +246,10 @@
           <label class="zone-slider" style="display:none">Rozmycie <input type="range" id="z4Blur" min="0" max="3" step="0.1" title="Rozmycie Gaussa alfy strefy w px (po wygładzaniu); rdzeń zostaje 1"><b id="z4BlurV"></b></label>
           <button class="btn btn-ghost btn-xs" id="z4TuneReset" title="Przywróć wygładzanie i wykończenie z presetu strefy">↺ z presetu</button></div>
         <div class="muted" id="z4FinNote" title="Czerń / biel / rozmycie całej alfy są teraz w etapie Final Touch (na żywo, bez przeliczania). Tu zostaje tylko próg szumu z presetu, obcinany PRZED wygładzaniem w czasie – bez niego średnia po przepływie robi mgłę z szumu modelu"></div>
-        <div class="zp-btns">
-          <button type="button" class="btn btn-primary btn-sm" id="z4PvFrame" style="display:none" title="Policz ViTMatte w tej klatce z bieżącymi ustawieniami i wykluczeniami (bez wygładzania w czasie – ono działa przy „Zastosuj”)">▶ Przelicz klatkę</button>
-          <button type="button" class="btn btn-primary btn-sm" id="zpStagePv" title="Policz ViTMatte na wybranej bazie tylko na kilku klatkach wokół bieżącej (±2 kl.) – szybkie sprawdzenie ustawień przed długim liczeniem całości. To NIE jest wynik etapu: nic się nie zapisuje jako wersja i nic się nie odblokowuje. Modele czasowe dostają mniej kontekstu niż w pełnym przebiegu – krawędź może się trochę różnić">👁 Podgląd klatek</button>
+        </details>
+        <div class="zp-btns md-run-pair">
+          <button type="button" class="btn btn-secondary btn-sm" id="z4PvFrame" style="display:none" title="Policz ViTMatte w tej klatce z bieżącymi ustawieniami i wykluczeniami (bez wygładzania w czasie – ono działa przy „Zastosuj”)">▶ Przelicz klatkę</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="zpStagePv" title="Policz ViTMatte na wybranej bazie tylko na kilku klatkach wokół bieżącej (±2 kl.) – szybkie sprawdzenie ustawień przed długim liczeniem całości. To NIE jest wynik etapu: nic się nie zapisuje jako wersja i nic się nie odblokowuje. Modele czasowe dostają mniej kontekstu niż w pełnym przebiegu – krawędź może się trochę różnić">👁 Podgląd klatek</button>
           <button type="button" class="btn btn-secondary btn-sm" id="zpApply" title="Policz strefę na całym ujęciu (nowa wersja)">✚ Zastosuj na ujęcie</button></div>
       </div>
     </div>`;
@@ -286,7 +293,7 @@
     const box = $('z4Excl'); if (!box) return;
     const sel = new Set((z && z.params && z.params.exclude_objects) || []);
     const others = (S().objects || []).filter((o) => o.name !== obj());
-    if (!others.length) { box.innerHTML = '<span class="muted">brak innych obiektów – np. twarz jako osobny obiekt (etap 1); dłoń z przodu: obiekt ustawiony przed tym (holdout)</span>'; return; }
+    if (!others.length) { box.innerHTML = '<span class="muted">brak innych obiektów – np. twarz jako osobny obiekt; dłoń z przodu: obiekt ustawiony przed tym (holdout)</span>'; return; }
     box.innerHTML = others.map((o) => {
       const has = o.has ? (o.has.final || o.has.core) : true;
       return `<label class="chk ${has ? '' : 'off'}" title="${has ? `Wytnij maskę „${esc(o.name)}” z pasa ViTMatte (${o.has && o.has.final ? 'alpha aktywnej wersji' : 'rdzeń'})` : 'brak maski – policz ten obiekt najpierw'}">
@@ -301,12 +308,9 @@
     const ms = all.filter((o) => o.group === me.name);
     return ms.length > 1 ? ms : [];
   }
-  function sureFg(z, ms) {   // default = pipeline.group_sure_default: the members in front of the backmost one
+  function sureFg(z, ms) {   // default = pipeline.group_sure_default: none – the band around the whole group (2026-12-06)
     const sf = z && z.params && z.params.sure_fg;
-    if (Array.isArray(sf)) return new Set(sf);
-    const back = Math.max(...ms.map((o) => +o.depth_order || 0));
-    const front = ms.filter((o) => (+o.depth_order || 0) < back).map((o) => o.name);
-    return new Set(front);
+    return new Set(Array.isArray(sf) ? sf : []);
   }
   function renderGrp(z) {
     const box = $('z4Grp'); if (!box) return;
@@ -317,7 +321,7 @@
   function renderList() {
     const box = $('st4Zones'); if (!box) return;
     if (!Z.list.length) {
-      box.innerHTML = DRAW_TOOLS ? '<div class="muted">brak stref – pierwsza kreska pędzlem + (G) albo wielokąt (P) na klatce tworzy nową strefę z wybranym presetem</div>'
+      box.innerHTML = DRAW_TOOLS ? '<div class="muted">brak stref – pierwsza kreska pędzlem + (G) na klatce tworzy nową strefę z wybranym presetem</div>'
         : '<div class="muted">brak strefy – strefa „cały obrys” powstaje sama po wejściu w etap (albo „＋ Nowa strefa”)</div>';
     } else {
       box.innerHTML = Z.list.map((z) => {
@@ -374,25 +378,19 @@
       } else if (active()) hint.textContent = DRAW_TOOLS ? `aktywna: ${active().zone_id} (strefa progowa) – kreski utworzą NOWĄ strefę „matte”` : `aktywna: ${active().zone_id} (strefa progowa)`;
       else hint.textContent = Z.list.length ? (DRAW_TOOLS ? 'brak aktywnej strefy – kreska (G / R / P) tworzy nową z tym presetem' : 'brak aktywnej strefy – kliknij kartę strefy') : '';
     }
-    const nz = $('z4New');
-    if (nz) {   // one whole-outline zone per object (user decision 2026-10-25)
-      const have = Z.list.filter((x) => x.criterion === 'matte').map((x) => x.zone_id);
-      nz.disabled = have.length > 0;
-      nz.title = have.length ? `Obiekt ma już strefę ${have.join(', ')} – jedna strefa „cały obrys” na obiekt; zmieniaj jej ustawienia (klik na karcie)`
-        : 'Nowa strefa ViTMatte wzdłuż całego obrysu obiektu – jedna na obiekt';
-    }
     const kd = $('z4KeyDel'); if (kd) kd.disabled = !(z && keyFrames(z).includes(f));
     const lock = H.stageState ? H.stageState('vitmatte') : { state: 'todo' };   // needs a current stage-3 MatAnyone version
-    for (const id of ['z4ApplyShot', 'zpApply']) {
+    for (const id of ['zpApply']) {   // UI v4: the panel's duplicate „✚ Zastosuj na ujęcie” is gone
       const ap = $(id); if (!ap) continue;
       if (ap.dataset.t0 == null) ap.dataset.t0 = ap.title;   // the button's own tooltip, back when unlocked
       ap.disabled = !Z.list.some((x) => x.enabled) || lock.state === 'locked';
       const vPrev = S().info && S().info.stage_runs && S().info.stage_runs.vitmatte;   // „again” when there is a result (2026-10-17)
       if (ap.dataset.l0 == null) ap.dataset.l0 = ap.textContent;
       ap.textContent = vPrev ? '✚ Zastosuj ponownie' : ap.dataset.l0;
-      ap.title = lock.state === 'locked' ? `Baza ViTMatte niegotowa – ${lock.why || 'najpierw etap ' + H.ST.MATANYONE + ' albo baza = maska 1+2'}`
-        : (vPrev ? `Policz strefy od nowa – nowa wersja zastąpi wynik etapu ${vPrev} (zostaje na liście wersji)` : ap.dataset.t0);
+      ap.title = lock.state === 'locked' ? `Baza ViTMatte niegotowa – ${lock.why || `najpierw ${(window.MD_STN || String)(H.ST.MATANYONE)} albo baza = rdzeń + poprawki`}`
+        : (vPrev ? `Policz strefy od nowa – nowa wersja zastąpi wersję ${vPrev} (zostaje na liście wersji)` : ap.dataset.t0);
     }
+    if (window.MD_OBJ && window.MD_OBJ.updateRunPairs) window.MD_OBJ.updateRunPairs();   // which of the pair is lit
   }
 
   function syncTune(z) {
@@ -402,6 +400,7 @@
     box.title = z ? '' : 'Najpierw utwórz lub wybierz strefę „matte” (nowa strefa dostaje ustawienia z presetu)';
     $('z4TempSec').style.display = !z || z.matting === 'vitmatte' ? '' : 'none';   // temporal smoothing: ViTMatte engine only
     $('z4AreaSec').style.display = $('z4TempSec').style.display;                   // area / inset / exclusions: ViTMatte only
+    $('z4AreaAdv').style.display = $('z4TempSec').style.display;
     // engine of the zone + the ViTMatte node knobs (user request 2026-10-16: „the settings that were in Nuke”)
     const grp = groupMembers();
     $('z4GrpSec').style.display = z && grp.length ? '' : 'none';
@@ -439,6 +438,7 @@
     $('z4OutRow').style.display = out ? '' : 'none';
     $('z4OutFeatherRow').style.display = out ? '' : 'none';
     $('z4BandRow').style.display = out ? '' : 'none';
+    $('z4BandModeRow').style.display = out ? '' : 'none';
     if (!out && bandTool()) H.setTool(S().tool);   // tool off
     bandUi();
     $('z4ExclRow').style.display = out ? '' : 'none';
@@ -451,7 +451,7 @@
       ? (out ? 'Strefa = pas wokół <b>całego obrysu</b>. Grubość ustawiasz <b>punktami pasa</b>: narzędzie „Dodaj punkt” (G) na pasku po lewej, potem klik przy obrysie; wąsy: żółty = na zewnątrz, niebieski = do środka; 0 / 0 = przerwa (skóra, dłoń).'
         : 'Ta strefa ma <b>malowany obszar</b> (starszy tryb) – rysowanie jest teraz wyłączone; nowe strefy: „Nowa strefa – cały obrys”.')
       : out
-      ? 'ViTMatte liczy wzdłuż <b>całego obrysu</b>. Pędzel G / wielokąt P zaznaczają miejsca, których ViTMatte ma <b>NIE</b> brać pod uwagę (twarz, szyja, skóra); R = tło. Tam zostaje wynik bazowy. Dłoń / obiekt z przodu: ustaw go w kolejności <b>przed</b> tym obiektem (holdout), nie wykluczaj.'
+      ? 'ViTMatte liczy wzdłuż <b>całego obrysu</b>. Pędzel G zaznacza miejsca, których ViTMatte ma <b>NIE</b> brać pod uwagę (twarz, szyja, skóra); R = tło. Tam zostaje wynik bazowy. Dłoń / obiekt z przodu: ustaw go w kolejności <b>przed</b> tym obiektem (holdout), nie wykluczaj.'
       : 'Namaluj pas wzdłuż krawędzi <b>włosy–tło</b> (może wjechać na dłoń). ViTMatte liczy tylko w nim; obszar idzie za obiektem, poprawka pędzlem w dowolnej klatce = <b>klucz</b>. Części obiektu (np. dłoń, „część” na liście obiektów) są wycinane z obszaru same i liczą się jako pewny pierwszy plan; obiekty z przodu = holdout.';
     if (out) renderExcl(z);
     const busy = (id) => document.activeElement === $(id);
@@ -700,7 +700,7 @@
       // the model runs only on demand (user rule 2026-10-17: sliders never start the model – it loads the system):
       // „▶ Przelicz klatkę” / „👁 Podgląd klatek” / a change of the ViTMatte base; finish sliders stay live without it
       const pvNote = !opts.noPreview && Z.active === zid ? ' · podgląd modelu: „👁 Podgląd klatek”' : '';
-      status(`Strefa ${zid}: ${what || d.changed.join(', ')} – etap ${H.ST.VITMATTE} ViTMatte do przeliczenia („Zastosuj na ujęcie”)${pvNote}`, 'ok');
+      status(`Strefa ${zid}: ${what || d.changed.join(', ')} – ViTMatte do przeliczenia („Zastosuj na ujęcie”)${pvNote}`, 'ok');
       H.loadStages().catch(() => {});
       // a band slider of a whole-outline zone moves the shared band of the object: the palettes of stages 3 / 4 / 7 again
       if (H.reloadBandPalettes && body.params && ['outline_out_px', 'fg_erode_px', 'force_core_erode_px', 'inset_feather_px', 'outer_feather_px'].some((k) => k in body.params)) H.reloadBandPalettes({ zones: false }).catch(() => {});
@@ -807,7 +807,6 @@
     const minus = erasing ? [] : strokes.filter((x) => x.mode === 'remove').map((x) => ({ p: x.p, radius_px: x.radius_px }));
     const erase = erasing ? strokes.filter((x) => x.mode === 'remove').map((x) => ({ p: x.p, radius_px: x.radius_px, erase: true })) : [];
     const polyAdd = polys.filter((q) => q.mode === 'add').slice(-1)[0] || null;
-    if (polys.some((q) => q.mode !== 'add')) toast('Wielokąt usuwający (PPM) nie działa w strefie „matte” – tło zaznacza pędzel − (R)', 5000);
     s.strokes[f] = []; s.polys[f] = [];
     Z.drawBusy = true;
     try {
@@ -815,7 +814,7 @@
       if (!z) {
         if (!polyAdd && !plus.length) {
           s.strokes[f] = strokes.concat(s.strokes[f] || []);
-          status('Nowa strefa: najpierw obszar – pędzel + (G) albo wielokąt (P). Sama kreska − (R) nie tworzy strefy.', 'warn'); return;
+          status('Nowa strefa: najpierw obszar – pędzel + (G). Sama kreska − (R) nie tworzy strefy.', 'warn'); return;
         }
         const body = { mode: 'add', criterion: 'matte', frame: f, polygon: polyAdd ? polyAdd.p : [], strokes: plus, bg_strokes: minus,
                        preset: Z.preset, matting: Z.engine, prompt: Z.prompt, holdout: Z.holdout, static: false, bg_static: true };
@@ -1027,7 +1026,7 @@
     Z.preview = pv ? { zid, f, data: pv, seq: Date.now() } : null;
     const info = $('z4PvInfo');
     if (info) {
-      if (!pv) info.textContent = `Podgląd F${f}: brak rdzenia w tej klatce – „▶▶ Przelicz nieaktualne” (etap ${H.ST.SAM3})`;
+      if (!pv) info.textContent = `Podgląd F${f}: brak rdzenia w tej klatce – „▶▶ Przelicz nieaktualne”`;
       else {
         const st = pv.stats || {};
         const zz = Z.list.find((x) => x.zone_id === zid);
@@ -1197,7 +1196,7 @@
     const t = bandTool();
     if (t && Z.brush) setBrush(Z.brush);              // the palette brush off: a click is a point now
     $('z4BandTool').classList.toggle('active', t === 'band_add');
-    if (window.MD_BANDPTS && window.MD_BANDPTS.ready) window.MD_BANDPTS.onTool(); else V().canvas.style.cursor = t ? 'crosshair' : '';
+    if (window.MD_BANDPTS && window.MD_BANDPTS.ready) window.MD_BANDPTS.onTool(); else V().canvas.style.cursor = t ? 'crosshair' : (window.MD && window.MD.toolCursor ? window.MD.toolCursor() : '');
     bandUi(); V().render();
   }
   // the key of the active whole-outline zone's band for bandpoints.js („zone:<id>”), null outside the zone flow
@@ -1278,7 +1277,7 @@
       const maskOff = !!(window.MD_OBJ && window.MD_OBJ.maskHidden && window.MD_OBJ.maskHidden());   // 👁 of the object off
       // Alpha / Comp: the zone preview is in the matte itself (objects.js matteFor → previewMatte), no green tint over it
       // (user report 2026-10-26); the other overlays (trimap, engines, comp) stay
-      const tintOk = S().view !== 'alpha' && S().view !== 'comp';
+      const tintOk = false;   // UI v5 (2026-12-05): the zone alpha preview is in the Edge layer (matteFor → previewMatte)
       if (Z.preview && Z.preview.f === f && Z.preview.zid === z.zone_id && Z.ov !== 'none' && !maskOff && (tintOk || Z.ov !== 'alpha')) {
         const o = obj();
         const fc = finishedCanvas(f);
@@ -1306,7 +1305,7 @@
           const en = H.overlayFor('zone_engines', f);
           if (en && en !== 'missing') { ctx.globalAlpha = 0.7; ctx.drawImage(enginesCanvas(en, `zeng_${o}_${f}_`), 0, 0, img.width, img.height); }
         }
-      } else if (Z.ov === 'alpha' && !maskOff && H.stageRunAlpha && !H.stagePreviewAt(f) && S().view !== 'alpha' && S().view !== 'comp') {
+      } else if (false && Z.ov === 'alpha' && !maskOff && H.stageRunAlpha && !H.stagePreviewAt(f)) {   // UI v5: the Edge layer
         // no preview of this frame (user report 2026-10-25: „zone alpha” on, only the core visible): the stage 5 result
         // (the active version ★) in green instead – „↻ Podgląd” / „👁 Podgląd klatek” computes the current settings
         const ra = H.stageRunAlpha(f);
@@ -1458,7 +1457,7 @@
     if (!z) { status(DRAW_TOOLS ? 'Brak strefy „matte” do zastosowania – narysuj strefę (G / P)' : 'Brak strefy „matte” do zastosowania – „＋ Nowa strefa”', 'warn'); return; }
     await H.ensurePointsSaved();
     if (Z.drawPending != null) await commitDraw(Z.drawPending);
-    const base = (S().info && S().info.vitmatte_base) === 'core' ? `masce 1+2 (etapy ${H.ST.SAM3} + ${H.ST.BRUSH})` : `wersji MatAnyone2 (etap ${H.ST.MATANYONE})`;
+    const base = (S().info && S().info.vitmatte_base) === 'core' ? `rdzeniu + poprawkach` : `wersji MatAnyone2`;
     status(`Zastosuj ${z.zone_id}: przeliczam strefy ViTMatte na ujęciu na ${base} (poza strefami baza bez zmian)…`);
     let d;
     try { d = await api('POST', `/api/object/${obj()}/zones/${z.zone_id}/apply?stage=vitmatte`); }
@@ -1470,7 +1469,7 @@
     H.clearOverlays();                 // a new version: every frame's alpha changed
     await H.loadStages(); H.restoreUserView();
     await load(); H.loadQA();
-    status(`Wersja ${d.run}: strefa ${z.zone_id} – przeliczone ${d.computed} kl., z cache ${d.cached}${d.dependents_to_recompute && d.dependents_to_recompute.length ? ` · do przeliczenia: ${d.dependents_to_recompute.join(', ')}` : ''}. Etap ${H.ST.VITMATTE} ViTMatte zaliczony; „Porównanie wersji” niżej (A / B / różnica, klawisze A / B / D).`, 'ok');
+    status(`Wersja ${d.run}: strefa ${z.zone_id} – przeliczone ${d.computed} kl., z cache ${d.cached}${d.dependents_to_recompute && d.dependents_to_recompute.length ? ` · do przeliczenia: ${d.dependents_to_recompute.join(', ')}` : ''}. ViTMatte zaliczony; „Porównanie wersji” niżej (A / B / różnica, klawisze A / B / D).`, 'ok');
   }
   function frontDialog(mf, opts) {
     let m = $('zoneFrontModal');
@@ -1513,11 +1512,11 @@
 
   // ------------------------------------------------------------------------------------------------ wiring
   function wire() {
-    $('z4New').addEventListener('click', () => {
-      if (!DRAW_TOOLS) { H.run('z4New', newOutlineZone); return; }   // the whole-outline zone itself (one per object)
-      setActive(null); status(`Nowa strefa: wybierz preset, opcjonalnie opis i silnik, potem maluj G (obszar) / R (tło) albo wielokąt P – pierwsza kreska tworzy strefę i klucz tej klatki`, 'ok');
-    });
     if (!DRAW_TOOLS) $('z4Propose').style.display = 'none';   // proposals become painted zones (hidden since 2026-10-21)
+    UI.infoText('md-zone-area', { title: 'Obszar ViTMatte', html: () => $('z4RegionHint').innerHTML });
+    const za = $('zpAdv');   // „Zaawansowane” collapsed by default (user decision 2026-12-06), open state remembered in this browser
+    try { za.open = localStorage.getItem('md_zone_adv') === '1'; } catch (e) { /* storage blocked */ }
+    za.addEventListener('toggle', () => { try { localStorage.setItem('md_zone_adv', za.open ? '1' : '0'); } catch (e) { /* storage blocked */ } });
     document.querySelectorAll('#z4Presets .zp').forEach((b) => b.addEventListener('click', () => {
       const z = activeMatte();
       if (z) patchZone(z.zone_id, { preset: b.dataset.preset }, `preset ${PRESET_NAME[b.dataset.preset]}`);
@@ -1643,7 +1642,7 @@
         throw e;
       }
       await loadCleanplate();
-      status(`Clean plate auto gotowy: ${d.frames_sampled ?? ''} kl. próbki, pewność ${d.confidence_mean != null ? (+d.confidence_mean).toFixed(2) : '–'}, dziury: ${d.inpaint_backend || '–'} – plate „cleanplate_auto” w etapie 0`, 'ok');
+      status(`Clean plate auto gotowy: ${d.frames_sampled ?? ''} kl. próbki, pewność ${d.confidence_mean != null ? (+d.confidence_mean).toFixed(2) : '–'}, dziury: ${d.inpaint_backend || '–'} – plate „cleanplate_auto” w plate'ach`, 'ok');
     }));
     $('z4CpFile').addEventListener('click', () => { if (V().openPlatesModal) V().openPlatesModal(); status('Dodaj plate „cleanplate” (clear plate) w oknie plate’ów – zapis w project.json, manifest bez zmian', 'ok'); });
     $('z4CpNone').addEventListener('click', () => {
@@ -1654,7 +1653,6 @@
     document.querySelectorAll('#z4Ov button').forEach((b) => b.addEventListener('click', () => { Z.ovUserOff = b.dataset.ov === 'none'; setOv(b.dataset.ov); }));
     $('z4Refresh').addEventListener('click', refreshPreview);
     $('z4Loupe').addEventListener('click', () => setLoupe(!Z.loupe));
-    $('z4ApplyShot').addEventListener('click', () => H.run('z4ApplyShot', applyShot));
     $('z4KeyDel').addEventListener('click', () => { const z = activeMatte(); if (z) deleteKey(z.zone_id, curFrame()); });
     const adv = $('z4Adv');
     if (adv) adv.addEventListener('toggle', () => { renderLane(); syncForm(); V().render(); });

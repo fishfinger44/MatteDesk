@@ -1,0 +1,75 @@
+/* UI v4 – agent a1_project only (docs/PLAN_UI_PROSTY.md, Fala 1): „Projekt ▾” menu, start screen, project dialog. */
+
+/* ---- „Projekt ▾” menu (static/project_menu.js) */
+.project-menu { display: flex; align-items: center; }
+.pm-menu { position: fixed; z-index: 10000; display: flex; flex-direction: column; min-width: 230px; padding: 4px;
+  background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+.pm-menu hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 3px 2px; }
+.pm-item { display: flex; align-items: center; justify-content: space-between; gap: 18px; text-align: left; padding: 6px 10px;
+  border: 0; border-radius: 4px; background: transparent; color: var(--text-main); font: inherit; font-size: 13px; cursor: pointer; }
+.pm-item:hover:not(:disabled), .pm-sub.open > .pm-item, .pm-sub:hover > .pm-item { background: var(--bg-hover); color: var(--accent-primary); }
+.pm-item:disabled { color: var(--text-dim); cursor: default; }
+.pm-item kbd { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); background: none; border: 0; padding: 0; }
+.pm-sub { position: relative; display: flex; flex-direction: column; }
+.pm-sub-list { display: none; position: absolute; left: 100%; top: -4px; margin-left: 2px; max-width: 520px; }
+.pm-sub:hover > .pm-sub-list, .pm-sub.open > .pm-sub-list { display: flex; }
+.pm-recent { justify-content: flex-start; gap: 10px; min-width: 0; }
+.pm-recent b { font-weight: 600; white-space: nowrap; }
+.pm-recent span { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm-empty { padding: 6px 10px; color: var(--text-dim); font-size: 12px; }
+
+/* ---- start screen (no project open) */
+.start-screen { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+  background: var(--bg-darkest); }
+.start-screen[hidden] { display: none; }
+.ss-card { display: flex; flex-direction: column; align-items: center; gap: 28px; width: min(560px, 90%); }
+.ss-btns { display: flex; gap: 20px; width: 100%; }
+.ss-big { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 28px 16px;
+  border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-card); color: var(--text-main);
+  font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; transition: border-color .12s, background .12s; }
+.ss-big:hover { border-color: var(--accent-primary); background: var(--bg-hover); color: var(--accent-primary); }
+.ss-ico { font-size: 34px; line-height: 1; }
+.ss-recent { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.ss-recent-title { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted);
+  margin-bottom: 2px; }
+.ss-recent-item { display: flex; align-items: baseline; gap: 10px; padding: 7px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-main); font: inherit; font-size: 13px; text-align: left; cursor: pointer; min-width: 0; }
+.ss-recent-item span { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-recent-item:hover:not(:disabled) { background: var(--bg-hover); }
+.ss-recent-item:hover:not(:disabled) b { color: var(--accent-primary); }
+.ss-recent-item:disabled { opacity: .45; cursor: default; }
+
+/* no project: the phase bar, palettes and HUD of the preview stay hidden, the right panel is empty */
+body.md-no-project #stageBar { display: none; }
+body.md-no-project #stagePanel > :not(#stagePanelEmpty) { display: none !important; }
+body.md-no-project #canvasWrapper > :not(#startScreen):not(canvas) { display: none !important; }
+
+/* ---- project dialog: „+ Plate'y pomocnicze” */
+.aux-plates-toggle { display: flex; align-items: baseline; gap: 6px; margin: 4px 0 10px; padding: 6px 8px; }
+.aux-plates-arrow { display: inline-block; transition: transform .12s; }
+.aux-plates-toggle.open .aux-plates-arrow { transform: rotate(90deg); }
+.aux-plates-hint { color: var(--text-dim); font-size: 12px; font-weight: 400; }
+.aux-plates-box { border-left: 2px solid var(--border-subtle); padding-left: 12px; margin-left: 4px; }
+.aux-plates-box[hidden] { display: none; }
+
+/* ---- „Zapisz jako…” window */
+.pm-saveas { display: flex; flex-direction: column; gap: 10px; min-width: 0; }   /* the modal sets the width (was 560 px wide in a 524 px body: 📁 cut off) */
+.pm-saveas code { word-break: break-all; }
+.pm-row { display: flex; gap: 6px; margin-top: 4px; }
+.pm-row .form-input { flex: 1; }
+.pm-choice { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid var(--border-subtle);
+  border-radius: 6px; cursor: pointer; line-height: 1.4; }
+.pm-choice:has(input:checked) { border-color: var(--accent-primary); }
+.pm-paths { margin-top: 8px; font-size: 12px; }
+.pm-paths ul { margin: 4px 0 0 18px; padding: 0; max-height: 140px; overflow: auto; }
+.pm-paths code { font-size: 11px; word-break: break-all; }
+.md-modal-body code { word-break: break-all; }
+.pm-warn { color: var(--accent-warning); }
+
+/* the shot pill (user 2026-12-05): plain text, no bold, a click opens the project's plates */
+.shot-info-pill { cursor: pointer; }
+.shot-info-pill:hover { border-color: var(--accent-primary); }
+.shot-info-pill:hover .pill-value { color: #fff; }
+.shot-info-pill .pill-label { display: none; }
+.shot-info-pill .pill-value { font-weight: 400; font-family: var(--font-sans); color: var(--text-muted); }
+.shot-info-pill #shotNameDisplay { color: var(--text-main); }

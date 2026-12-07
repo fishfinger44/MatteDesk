@@ -10,7 +10,7 @@ Repair the plates once. Generate alpha mattes for multiple objects – the tool 
 
 `SAM3.1` · `CoTracker3` · `MatAnyone2` · `VideoMaMa` · `BiRefNet / ViTMatte` · `Sapiens2` · `LTX 2.5 Alpha Gen` · `ComfyUI` · `Nuke / After Effects` · `Agent API + CLI` · `100% local, no cloud, no LLM required`
 
-[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download%20for%20Windows-installer-e8a33d?style=for-the-badge)](https://github.com/fishfinger44/MatteDesk/releases/download/v0.65/MatteDesk-0.65-setup.exe)
+[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download%20for%20Windows-installer-e8a33d?style=for-the-badge)](https://github.com/fishfinger44/MatteDesk/releases/download/v0.70/MatteDesk-0.70-setup.exe)
 
 Windows 10 / 11 · NVIDIA GPU (CUDA): **12 GB VRAM minimum, 24 GB recommended** (stage 7 LTX-2.5 needs 24 GB + 64 GB RAM) · the button downloads the installer – all versions: [Releases](https://github.com/fishfinger44/MatteDesk/releases/latest) – the green **Code → Download ZIP** button gives the source code only (see [INSTALL_WINDOWS.txt](INSTALL_WINDOWS.txt))
 
@@ -81,24 +81,27 @@ There are no shot-specific paths or parameters in the code – everything comes 
 
 ```mermaid
 flowchart LR
-    A[Shot<br/>EXR / PNG / video] --> P[0 Plates<br/>check · repair · alignment<br/>deflicker · camera · depth]
-    P --> S[1 SAM3<br/>points / prompt → core]
-    S --> B[2 CoTracker<br/>brush fixes, optional]
-    B --> M[3 MatAnyone<br/>soft edge]
-    M --> V[4 VideoMaMa<br/>hair strands]
-    V --> T[5 BiRefNet / ViTMatte<br/>edge band]
-    T --> X[6 Experiments<br/>bases · QA · edge fix]
-    X --> L[7 LTX<br/>generative alpha, optional]
-    L --> F[8 Final Touch<br/>brush · levels · motion blur]
-    F --> E[9 Export<br/>alpha + Nuke]
+    A[New project<br/>folder + Beauty] --> P[Plate repair<br/>QA · denoise · deflicker<br/>align · camera · depth]
+    P --> S[1 Select<br/>SAM 3.1 · CoTracker3]
+    S --> E[2 Edge<br/>MatAnyone2 · VideoMaMa<br/>ViTMatte / BiRefNet · LTX-2.5]
+    E --> F[3 Fixes<br/>Final Touch]
+    F --> X[4 Export<br/>alpha + Nuke]
     S -.->|bad frame: key| S
 ```
 
-Every object goes through the stage bar **0 Plates · 1 SAM 3.1 · 2 CoTracker3 · 3 MatAnyone2 · 4 VideoMaMa · 5 ViTMatte / BiRefNet · 6 Experiments ·
-7 LTX-2.5 · 8 Final Touch · 9 Export**. Stages 2, 4–8 are optional; Export is available as soon as the SAM 3.1 core exists, and you choose its source
-(core, MatAnyone2, VideoMaMa, ViTMatte / BiRefNet, LTX-2.5, Final Touch or any version). Each stage panel says what it does and what it is best for. The stage bar
-shows what is ready and what needs recomputing after your correction; undo is always available, and every change creates a new version
-you can compare with the previous one (A / B / difference).
+**Start:** with no project open the viewer shows two big buttons, **New project** and **Open project**. The **Project ▾** menu holds
+New… · Open… · Recent · Plates… · Save · Save as… (Ctrl+O / Ctrl+S / Ctrl+Shift+S). A new project needs only the working folder and the
+Beauty plate; **+ Auxiliary plates** adds clear plate, backlit and depth. Plate repair is chosen right under each plate and runs in the
+background as one chain (QA → `_fix` → denoise / deflicker → alignment of the clear plate; the backlit is never aligned); flagged frames wait
+for your decision in the **Plates** view. After a new project the **New object** window opens by itself.
+
+Every object then goes through **four phases: 1 Select · 2 Edge · 3 Fixes · 4 Export**; each phase shows its stages as tabs
+(Select: SAM 3.1, CoTracker3 · Edge: MatAnyone2, VideoMaMa, ViTMatte / BiRefNet, LTX-2.5). A stage whose model is not installed is greyed with
+the reason. Export is available as soon as the SAM 3.1 core exists, and you choose its source (core, MatAnyone2, VideoMaMa, ViTMatte / BiRefNet,
+LTX-2.5, Final Touch or any version). Long descriptions sit behind the small **(i)** next to a stage, engine or option. The phase bar shows what
+is ready and what needs recomputing after your correction; undo is always available, and every change creates a new version you can compare
+with the previous one (A / B / difference). The Experiments stage is hidden (`"feature_experiments": true` in `config.local.json` brings it back).
+The **Cleanup** mode has its own phases: 1 What to remove · 2 Fill · 3 Versions (+ 4 Cleanup 3D when enabled).
 
 ---
 
@@ -128,7 +131,7 @@ Repaired frames go to a separate sequence `<plate>_fix/` in the source encoding 
 the other frames are hard links, so no gigabytes are copied. **Nothing is written without your confirmation.**
 The `_fix` sequence is a complete, repaired RGB plate – read it directly in Nuke / After Effects (MatteDesk's own export writes alpha only).
 
-### 🧰 Plate preparation (stage 0)
+### 🧰 Plate preparation (Project → Plates…)
 - **Alignment** of the backlit and clear plate to the beauty (local CoTracker3 matching → displacement grid `align/grid_<plate>/`, < 1 MB/frame; STMap from the grid in Nuke, `.nk` export),
 - **Deflicker and denoise** – flicker removed in linear space, without flattening intended lighting changes; one button measures the
   plate and sets the parameters, a 1024 px preview and a content check (no ghosting) before the full run, 4K without running out of RAM,

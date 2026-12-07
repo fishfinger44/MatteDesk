@@ -18,6 +18,21 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // the (i) popup of static/ui.js (UI.infoText / UI.infoBtn); a page or test harness without it gets no (i), nothing breaks
+  const infoText = (k, d) => { if (window.UI && window.UI.infoText) window.UI.infoText(k, d); };
+  const infoBtn = (k) => (window.UI && window.UI.infoBtn ? window.UI.infoBtn(k) : '');
+  // UI v4 (docs/PLAN_UI_PROSTY.md p. 4–5, 2026-12-04): long help texts (over ~200 chars, before: title=) are behind the
+  // (i) popup – UI.infoText / UI.infoBtn, text unchanged; registered on first use
+  const TIPS = {
+    "ca.t1": "Przejście między kotwicami (2026-11-15): model wideo płynnie przechodzi z wyglądu jednej przypiętej kotwicy w następną, klatka po klatce, zamiast trzymać wzór głównej i przeskakiwać przy każdej kotwicy (bez jednego wzoru <Picture 1> na cały klip). Dla kotwic „Qwen (styl głównej)” z różnym układem wzoru",
+    "ca.t2": "Kotwice wyglądu: klatki wzorcowe z Qwen-Image-2.1 (albo oryginał plate'u) przypięte w klipie wideo (MiniMax-H3 albo Wan 2.2 Fun VACE – te same kotwice dla obu) – wygląd trzyma się w całym klipie albo przechodzi między kotwicami (morfing)",
+    "ca.t3": "Do modelu wideo idzie cały obraz z Qwen-Image-2.1 (g_###_raw.png: także włosy i tło, jak je narysował), nie kotwica wklejona w łatę – łata jest przycinana i tak dopiero po przebiegu. Generacje bez zapisanego surowego obrazu idą wklejone.",
+    "ca.t4": "Siła kotwicy (Qwen-Image-2.1, kotwica główna i własne; 2026-11-15): 1,00 = rysuje w masce od nowa (pełny wzór, twarz może odpłynąć); mniej = zaczyna od plate'u – zostaje kształt twarzy, światło i mimika, wzór nakłada się na nie (za mało = wzór słabszy, przebija skóra). Dotyczy nowych generacji („↻ Generuj”); podłączone mają swoje ustawienie",
+  };
+  const tip = (k) => {
+    if (!tip.done) { tip.done = true; for (const [key, t] of Object.entries(TIPS)) infoText(key, { html: esc(t) }); }
+    return infoBtn(k);
+  };
   const A = { ctx: null, data: null, sel: null, seq: 0, promptT: null };
   const KIND = {
     main: ['★', 'główna', 'Kotwica główna: Qwen-Image-2.1 z opisu wspólnego; wzór dla kotwic podłączonych i referencja całego klipu'],
@@ -33,7 +48,10 @@
   // the chosen video engine (model_info label): the palette names it – MiniMax-H3 and Wan 2.2 Fun VACE share the anchors
   const ENG = () => (A.ctx && A.ctx.engine) || 'MiniMax-H3';
   const cleanMode = () => !!(window.MD_CLEANUP && window.MD_CLEANUP.mode === 'clean');
-  const on = () => !!(A.ctx && A.ctx.on && cleanMode() && (!window.MD_CLEANUP || window.MD_CLEANUP.c1Shown));
+  // UI v4 (2026-12-04): the anchors are part of phase „2 · Wypełnienie” of step C1 (MD_CLEANUP.fillShown) – palette,
+  // left-bar tools and timeline lane only there
+  const fillOn = () => !!(window.MD_CLEANUP && (window.MD_CLEANUP.fillShown ?? window.MD_CLEANUP.c1Shown));
+  const on = () => !!(A.ctx && A.ctx.on && cleanMode() && (!window.MD_CLEANUP || fillOn()));
   const anchors = () => (A.data && A.data.anchors) || [];
   const byId = (id) => anchors().find((a) => a.id === id) || null;
   const chosen = (a) => a && (a.gens || []).find((g) => g.name === a.gen);
@@ -183,7 +201,7 @@
       ? '<div class="cu-lint-i warn">⚠ Główna jest z importu, a „Qwen (styl głównej)” rysuje od nowa i bierze z niej tylko styl – poprawki nie przejdą na podłączone. Wybierz „Przeniesienie + Qwen” albo „Tylko przeniesienie”.</div>' : '';
     return `${imp}<div class="cu-anc-link" title="${esc(LINK[m][1])}"><label>Podłączone<select id="cuLinkMethod" class="form-input">${Object.entries(LINK).map(([k, v]) => `<option value="${k}"${k === m ? ' selected' : ''} title="${esc(v[1])}">${esc(v[0])}</option>`).join('')}</select></label>
       ${m === 'warp_qwen' ? `<label class="cu-anc-dn" title="Siła poprawki Qwen-Image-2.1 (denoise): mało = wzór zostaje prawie bez zmian, dużo = Qwen rysuje więcej od siebie">Siła <input type="range" id="cuLinkDenoise" min="0.1" max="0.8" step="0.05" value="${dn}"></label>` : ''}
-      <label class="chk" title="Przejście między kotwicami (2026-11-15): model wideo płynnie przechodzi z wyglądu jednej przypiętej kotwicy w następną, klatka po klatce, zamiast trzymać wzór głównej i przeskakiwać przy każdej kotwicy (bez jednego wzoru &lt;Picture 1&gt; na cały klip). Dla kotwic „Qwen (styl głównej)” z różnym układem wzoru"><input type="checkbox" id="cuAnchorMorph"${s.anchor_morph ? ' checked' : ''}> przejście między kotwicami</label></div>`;
+      <label class="chk"><input type="checkbox" id="cuAnchorMorph"${s.anchor_morph ? ' checked' : ''}> przejście między kotwicami ${tip('ca.t1')}</label></div>`;
   }
   function detailHtml(a) {
     if (!a) return '';
@@ -222,11 +240,11 @@
     cw.insertAdjacentHTML('beforeend', `<div class="pts-palette cu-anc-pal" id="cuAnchorPal" style="display:none">
       <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> ⚓ Kotwice <span id="cuAncEng"></span></div>
       <div class="cu-anc-head">
-        <label title="Kotwice wyglądu: klatki wzorcowe z Qwen-Image-2.1 (albo oryginał plate'u) przypięte w klipie wideo (MiniMax-H3 albo Wan 2.2 Fun VACE – te same kotwice dla obu) – wygląd trzyma się w całym klipie albo przechodzi między kotwicami (morfing)">Kotwice<select id="cuAnchor" class="form-input">
+        <label>Kotwice ${tip('ca.t2')}<select id="cuAnchor" class="form-input">
           <option value="none">brak</option><option value="frame">kotwice (Qwen-Image-2.1)</option></select></label>
         <div id="cuAnchorInfo"></div>
-        <label class="cu-anc-raw" title="Do modelu wideo idzie cały obraz z Qwen-Image-2.1 (g_###_raw.png: także włosy i tło, jak je narysował), nie kotwica wklejona w łatę – łata jest przycinana i tak dopiero po przebiegu. Generacje bez zapisanego surowego obrazu idą wklejone."><input type="checkbox" id="cuAnchorRaw"> do wideo: cały obraz Qwen (bez wklejenia)</label>
-        <label class="cu-anc-dn" id="cuAnchorDnRow" title="Siła kotwicy (Qwen-Image-2.1, kotwica główna i własne; 2026-11-15): 1,00 = rysuje w masce od nowa (pełny wzór, twarz może odpłynąć); mniej = zaczyna od plate'u – zostaje kształt twarzy, światło i mimika, wzór nakłada się na nie (za mało = wzór słabszy, przebija skóra). Dotyczy nowych generacji („↻ Generuj”); podłączone mają swoje ustawienie">Siła kotwicy <input type="range" id="cuAnchorDn" min="0.3" max="1" step="0.05"><b id="cuAnchorDnV"></b></label>
+        <label class="cu-anc-raw"><input type="checkbox" id="cuAnchorRaw"> do wideo: cały obraz Qwen (bez wklejenia) ${tip('ca.t3')}</label>
+        <label class="cu-anc-dn" id="cuAnchorDnRow">Siła kotwicy ${tip('ca.t4')}<input type="range" id="cuAnchorDn" min="0.3" max="1" step="0.05"><b id="cuAnchorDnV"></b></label>
       </div>
       <div id="cuAncBody"></div></div>`);
     pal = $('cuAnchorPal');
@@ -246,13 +264,13 @@
     });
     return pal;
   }
-  const c1 = () => !!(window.MD_CLEANUP && window.MD_CLEANUP.c1Shown);
+  const c1 = () => fillOn();
   function draw() {
     const pal = palEl(); const box = $('cuAncBody');
     const palShow = !!(A.ctx && A.ctx.h3 && c1());
     const show = on() && c1() && A.data;
     const side = $('cuAnchors');
-    if (side) side.innerHTML = palShow ? `<div class="pp-hint muted">Kotwice ${esc(ENG())}: paleta „⚓ Kotwice” na podglądzie (po lewej) i narzędzia na lewym pasku.</div>` : '';
+    if (side) side.innerHTML = '';   // UI v5 (2026-12-05): no „the palette is on the preview” note
     if (pal) {
       pal.style.display = palShow ? '' : 'none';
       const en = $('cuAncEng'); if (en) en.textContent = ENG();

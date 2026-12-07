@@ -34,6 +34,7 @@ config.local.json
 # Backups of replaced Comfy node packages (Doctor "Zainstaluj")
 backups/
 .comfy_restart_pending.json
+.comfy_owned.json
 
 # Tools installed by the Doctor (portable ffmpeg)
 bin/

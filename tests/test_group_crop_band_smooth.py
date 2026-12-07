@@ -73,7 +73,7 @@ def test_band_has_no_tabs_on_a_noisy_edge():
 
 def test_group_zone_sure_fg_per_member_and_whole_core(tmp_path, monkeypatch):
     """2026-10-16 (CLIP2_A: „Hands” + „Head” with the hair), on the group entity (PLAN_GROUP_COMPOSE step 4):
-    params.sure_fg picks the sure members; absent = the members in front of the backmost one (all at one depth = none);
+    params.sure_fg picks the sure members; absent = none (2026-12-06; was the members in front);
     the zone previews of the group work on its composition; a member alone keeps its own core."""
     import json
     import cv2
@@ -92,11 +92,8 @@ def test_group_zone_sure_fg_per_member_and_whole_core(tmp_path, monkeypatch):
     (cd / "core.json").write_text(json.dumps({"coverage": [[frames[0], frames[-1]]]}))
     groups.create_group(store, "grp", ["obj", "head"])
     z = Zone(zone_id="z_01", mode="add", frame=start, polygon=[[0, 0], [10, 0], [10, 10]], criterion="matte", matting="vitmatte")
-    fg, names = pipe.zone_fg("grp", z, [start])
-    assert names == ["obj"]                    # default: the member in front (depth 0) is sure, the head (1) is matted
-    store.update("head", depth_order=0)
-    assert pipe.zone_fg("grp", z, [start]) == (None, [])               # one depth: no member is sure
-    store.update("head", depth_order=1)
+    # default (2026-12-06): no member is sure – the band runs around the whole composition (was: the members in front)
+    assert pipe.zone_fg("grp", z, [start]) == (None, [])
     z.params = {"sure_fg": ["obj"]}
     fg, names = pipe.zone_fg("grp", z, [start])
     assert names == ["obj"] and np.array_equal(fg(start), pipe.load_core("obj", [start])[start])   # own core

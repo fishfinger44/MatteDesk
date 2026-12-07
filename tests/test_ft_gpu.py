@@ -41,10 +41,13 @@ CASES = {
             {"mode": "remove", "radius_px": 30, "hardness": 0.8, "p": [[1700, 1700], [2300, 1100]]},
             {"mode": "erase", "radius_px": 20, "hardness": 0.3, "p": [[2000, 1000], [2000, 1800]]}],
     "border": [{"mode": "add", "radius_px": 50, "hardness": 1.0, "p": [[-20, 30], [300, -10]]}],
+    "opacity": [{"mode": "add", "radius_px": 30, "hardness": 0.6, "opacity": 0.4, "p": [[1000, 800], [1600, 900]]},   # brush opacity (2026-12-06)
+                {"mode": "remove", "radius_px": 40, "hardness": 0.6, "opacity": 0.25, "p": [[1900, 1300], [2100, 1500]]}],
 }
 # measured 2026-10-28 (GROW / OFF of ft_gpu.js), with margin: mean |Δ| over the touched pixels, 99th percentile, max (u8)
 LIMITS = {"hard_line": (0.5, 1, 120), "border": (0.5, 1, 120), "soft_line": (1.5, 8, 16), "soft_dot_remove": (2.5, 8, 10),
-          "small": (10.0, 64, 90), "curve": (2.0, 16, 26), "pen": (1.5, 8, 20), "mix": (4.5, 30, 42)}
+          "small": (10.0, 64, 90), "curve": (2.0, 16, 26), "pen": (1.5, 8, 20), "mix": (4.5, 30, 42),
+          "opacity": (1.5, 8, 16)}   # soft strokes at 40 % / 25 % (as soft_line)
 
 
 def _node():

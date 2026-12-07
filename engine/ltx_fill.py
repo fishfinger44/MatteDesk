@@ -74,7 +74,7 @@ def status(cfg: Dict[str, Any], client: Any = None) -> Dict[str, Any]:
     if not cfg.get("models_dir"):
         return {"ok": False, "reason": "Brak models_dir w konfiguracji – Doktor", "files": f}
     if not all(f[k] for k in BASE_KEYS):
-        return {"ok": False, "files": f, "reason": f"Brak plików {LABEL} (etap 7) – Doktor → Zainstaluj LTX-2.5"}
+        return {"ok": False, "files": f, "reason": f"Brak plików {LABEL} – Doktor → Zainstaluj LTX-2.5"}
     if not f["lora"]:
         return {"ok": False, "files": f, "reason": f"Brak IC-LoRA inpaintu {LORA[1]} (1,31 GB, Hugging Face {LORA[2]}, "
                                                    "gated) – Doktor → Zainstaluj LoRA inpaintu LTX-2.5"}

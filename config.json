@@ -5,5 +5,6 @@
   "backend_port": 8765,
   "sam3_checkpoint": "sam3.1_multiplex_fp16.safetensors",
   "report_endpoint": "https://mattedesk-report.lechfish.workers.dev",
-  "feature_cleanup3d": false
+  "feature_cleanup3d": false,
+  "feature_experiments": false
 }

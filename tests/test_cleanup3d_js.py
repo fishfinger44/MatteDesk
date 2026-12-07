@@ -75,6 +75,8 @@ def test_cleanup3d_loaded_after_cleanup_and_wired_to_the_contract():
 def test_cleanup3d_css_rules_prefixed_and_texts_translated():
     css = (STATIC / "index.css").read_text(encoding="utf-8")
     block = css[css.index("/* Cleanup 3D steps C1-C6"):]
+    if "/* THE (i) button" in block:   # UI v4 wave 0 appended the (i) section after the C3 block (index.css, lead)
+        block = block[:block.index("/* THE (i) button")]
     for line in block.splitlines()[1:]:
         if line.strip():
             assert line.startswith(".c3-"), line

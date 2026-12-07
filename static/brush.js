@@ -6,7 +6,7 @@
 // frame (PUT keys/{f}); a frame without a key starts from the propagated region (GET region/{f}); „Zmaż” = erase strokes
 // in the keys; an empty key ends a correction (the region fades towards it). Points never on parts of the object / on
 // objects in front (pipeline.zone_regions), local warp (params.track = local). „▶▶ Zastosuj poprawki” = POST core_fix
-// -> the mask 1+2 on the shot (view core_fix). Stage 3 (MatAnyone) and the export source "rdzeń (1+2)" use the same zones.
+// -> the mask 1+2 on the shot (view core_fix). Stage 3 (MatAnyone) and the export source "rdzeń + poprawki" use the same zones.
 // Stroke geometry (one stroke, a region = polygons + strokes − eraser) lives in static/brushcore.js – load it first.
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -41,13 +41,13 @@
   }
   const useTool = (t) => { if (S().tool !== t) H.setTool(t); };   // setTool toggles: never switch the brush off
   // after a layer is gone: the last remaining one becomes active; no layer left after „Zastosuj poprawki” = core_fix/
-  // still holds the deleted fixes (group composition, export „rdzeń (1+2)”) – rebuilt at once to the SAM 3.1 core
+  // still holds the deleted fixes (group composition, export „rdzeń + poprawki”) – rebuilt at once to the SAM 3.1 core
   async function afterLayerGone() {
     if (!activeZone() && B.list.length) setActive(B.list[B.list.length - 1].zone_id);
     if (B.list.some((z) => z.enabled)) return;   // every layer deleted or switched off
     await H.loadStages().catch(() => {});
     if (H.stageState('cotracker').state === 'stale') {
-      status('Usunięto ostatnią warstwę – maska 1+2 wraca do rdzenia SAM 3.1 (przeliczam)…');
+      status('Usunięto ostatnią warstwę – rdzeń + poprawki wraca do rdzenia SAM 3.1 (przeliczam)…');
       await H.run('b2Apply', applyShot);
     }
   }
@@ -61,21 +61,17 @@
   const keyFrames = (z) => Object.keys(keysOf(z)).map(Number).sort((a, b) => a - b);
 
   // ------------------------------------------------------------------------------------------------ panel
-  function panelHtml() {   // side panel = what the stage does; the tools live on the left rail and in the palette
-    return `<div class="pane-section">
-        <div class="sec-title">Pędzel poprawek maski</div>
-        <div class="muted">Popraw maskę SAM 3.1 tam, gdzie się myli: <b class="ok">🖌 Dodaj (G)</b> domalowuje brakujący fragment (tylko piksele połączone z maską),
+  // UI v4 (user decision 2026-12-04): the side panel holds nothing the palette / the left rail already has; the how-to of
+  // the brush is behind (i) on the palette head (text unchanged)
+  function panelHtml() { return ''; }
+  const HOWTO = `Popraw maskę SAM 3.1 tam, gdzie się myli: <b class="ok">🖌 Dodaj (G)</b> domalowuje brakujący fragment (tylko piksele połączone z maską),
           <b class="err">🖌 Usuń (R)</b> zamalowuje wyciek na tło, <b>⌫ Zmaż (E)</b> cofa poprawkę w tym miejscu (narzędzia na lewym pasku). Kreska = <b>klucz poprawki</b> tej klatki;
           między kluczami i poza nimi CoTracker3 przenosi poprawkę punktami na obiekcie (nigdy na częściach obiektu ani obiektach z przodu).
           Popraw kilka klatek (najlepiej na początku, w środku i na końcu ruchu), potem <b>„▶▶ Zastosuj poprawki”</b> w palecie na obrazie i obejrzyj widok Rdzeń.
-          Rozmiar pędzla: [ ] albo Shift + przeciągnij; Ctrl+Z cofa; Delete usuwa klucze poprawek tej klatki.</div>
-      </div>`;
-  }
-  // floating palette on the canvas (left, draggable – as „Final Touch”; user decision 2026-10-30: the stage's main
-  // functions on the left palette, consistently across stages)
+          Rozmiar pędzla: [ ] albo Shift + przeciągnij; Ctrl+Z cofa; Delete usuwa klucze poprawek tej klatki.`;
   function paletteHtml() {
     return `<div class="pts-palette b2-palette" id="b2Palette" style="display:none">
-      <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> Poprawki maski <span class="muted">CoTracker3</span></div>
+      <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> Poprawki maski <span class="muted">CoTracker3</span>${window.UI ? window.UI.infoBtn('md-brush-howto', 'Pędzel poprawek maski') : ''}</div>
       <div class="pp-chk"><label class="chk" title="Kreski i obszary poprawek na obrazie (zielone = Dodaj, czerwone = Usuń). Wyłącz, żeby oceniać samą maskę (rdzeń + poprawka tej klatki liczona od razu w przeglądarce)"><input type="checkbox" id="b2Show" checked title="Pokaż kreski poprawek na obrazie"> 👁 kreski pędzla</label>
         <input type="range" id="b2ShowO" min="0" max="100" step="5" value="${B.op}" style="width:70px" title="Krycie podglądu kresek (%)"><span class="muted" id="b2ShowOV">${B.op} %</span></div>
       <div class="pp-chk"><label class="chk" title="Poprawka przenoszona między klatkami punktami CoTracker3 lokalnie (każdy fragment za najbliższymi punktami – nadąża za ruchem i odkształceniem); wyłączone = sztywny kształt jadący za obiektem. Dotyczy nowych poprawek i obu istniejących"><input type="checkbox" id="b2Track" checked title="Śledzenie lokalne poprawek (CoTracker3)"> śledzenie lokalne (CoTracker3)</label></div>
@@ -86,7 +82,7 @@
       <div class="pp-sec"><div class="row">
         <button type="button" class="btn btn-ghost btn-xs" id="b2EmptyKey" title="Pusty klucz w tej klatce: poprawki kończą się tutaj (między poprzednim kluczem a tą klatką obszar zanika, dalej brak poprawki)">⌀ Koniec poprawek w tej klatce</button>
         <button type="button" class="btn btn-ghost btn-xs" id="b2DelKey" title="Usuń klucze poprawek tej klatki (obszar w tej klatce znów z propagacji) [Delete]">🗑 Usuń klucze (ta klatka)</button></div>
-      <button type="button" class="btn btn-primary" id="b2Apply" style="width:100%" title="Policz maskę 1+2 (rdzeń SAM 3.1 + poprawki) na całym ujęciu – widok Rdzeń pokaże wynik w każdej klatce; ta sama maska idzie do MatAnyone2 (etap 3) i do eksportu „rdzeń (1+2)”">▶▶ Zastosuj poprawki na ujęcie</button>
+      <button type="button" class="btn btn-primary" id="b2Apply" style="width:100%" title="Policz rdzeń + poprawki (rdzeń SAM 3.1 + poprawki) na całym ujęciu – widok Rdzeń pokaże wynik w każdej klatce; ta sama maska idzie do MatAnyone2 i do eksportu „rdzeń + poprawki”">▶▶ Zastosuj poprawki na ujęcie</button>
       <div class="muted pp-hint" id="b2Info"></div></div>
     </div>`;
   }
@@ -111,7 +107,7 @@
         <span class="zone-name"><b>${layerName(z)}</b>${z === act && !B.pendingNew ? '<span class="zone-act" title="Kreski idą do tej warstwy">● aktywna</span>' : ''}<br><span class="muted">${esc(z.zone_id)} · ${(z.params && z.params.track) === 'local' ? 'śledzenie lokalne' : 'sztywna'}</span></span>
         <span class="zone-meta"><span title="liczba kluczy poprawki">🔑 ${ks.length}</span></span>
         <span class="zone-btns">
-          <label class="chk" title="Włącz / wyłącz tę poprawkę (wyłączona nie działa w etapach 2, 3 i eksporcie)"><input type="checkbox" data-en="${esc(z.zone_id)}" ${z.enabled ? 'checked' : ''}></label>
+          <label class="chk" title="Włącz / wyłącz tę poprawkę (wyłączona nie działa w poprawkach rdzenia, MatAnyone2 i eksporcie)"><input type="checkbox" data-en="${esc(z.zone_id)}" ${z.enabled ? 'checked' : ''}></label>
           <button class="btn btn-ghost btn-xs" data-del="${esc(z.zone_id)}" title="Usuń całą warstwę ${layerName(z)} (wszystkie jej klucze)">✕</button></span></div>`;
     }).join('') + pend : '<div class="muted">brak poprawek – maska = rdzeń SAM 3.1 (etap opcjonalny). Pierwsza kreska G / R tworzy warstwę.</div>';
     box.querySelectorAll('.zone-card[data-z]').forEach((c) => {
@@ -138,7 +134,7 @@
     const st = H.stageState('cotracker');
     const f = V() ? curFrame() : null;
     const here = shown().filter((z) => keyFrames(z).includes(f)).map(layerName);
-    info.textContent = `${st.state === 'done' ? '✔ ' : st.state === 'stale' ? '↻ ' : ''}${st.why || (S().info && S().info.has && S().info.has.core_fix ? 'Maska 1+2 aktualna – widok Rdzeń pokazuje ją w każdej klatce' : '')}`
+    info.textContent = `${st.state === 'done' ? '✔ ' : st.state === 'stale' ? '↻ ' : ''}${st.why || (S().info && S().info.has && S().info.has.core_fix ? 'Rdzeń + poprawki aktualna – widok Rdzeń pokazuje ją w każdej klatce' : '')}`
       + (f != null ? ` · F${f}: ${here.length ? `klucz ${here.join(' + ')}` : 'bez klucza poprawki'}` : '');
     const ap = $('b2Apply');
     if (ap) { ap.disabled = st.state === 'locked' || document.body.classList.contains('job-busy'); ap.classList.toggle('btn-cta', st.state === 'todo' || st.state === 'stale'); }
@@ -353,10 +349,10 @@
   }
   async function applyShot() {
     await flush();
-    status('Maska 1+2: rdzeń SAM 3.1 + poprawki na całym ujęciu (CoTracker3 dla kluczy, które nie mają jeszcze torów)…');
+    status('Rdzeń + poprawki: rdzeń SAM 3.1 + poprawki na całym ujęciu (CoTracker3 dla kluczy, które nie mają jeszcze torów)…');
     const d = await api('POST', `/api/object/${obj()}/core_fix`);
     H.clearOverlays(); await H.loadStages(); H.restoreUserView();
-    status(`Maska 1+2 policzona F${d.frames[0]}–${d.frames[1]}: zmienione ${d.changed_px} px względem SAM 3.1 (${(d.zones || []).length} poprawek). Widok Rdzeń pokazuje wynik; dalej etap ${H.ST.MATANYONE} (MatAnyone2).`, 'ok');
+    status(`Rdzeń + poprawki policzone F${d.frames[0]}–${d.frames[1]}: zmienione ${d.changed_px} px względem SAM 3.1 (${(d.zones || []).length} poprawek). Widok Rdzeń pokazuje wynik; dalej MatAnyone2.`, 'ok');
   }
 
   // ------------------------------------------------------------------------------------------------ live mask (as Final Touch)
@@ -413,7 +409,7 @@
     const o = tg.createImageData(W, Hh);
     for (let i = 0; i < N; i++) { const v = m[i] ? 255 : 0; o.data[i * 4] = o.data[i * 4 + 1] = o.data[i * 4 + 2] = v; o.data[i * 4 + 3] = 255; }
     tg.putImageData(o, 0, 0);
-    const res = { img: t, key, kind: 'core_fix', run: 'maska 1+2 (podgląd poprawki na żywo)' };
+    const res = { img: t, key, kind: 'core_fix', run: 'rdzeń + poprawki (podgląd poprawki na żywo)' };
     B.live = { key, core, m: res };
     return res;
   }
@@ -527,6 +523,7 @@
     H = hooks;
     const host = $('b2Panel'); if (!host) return;
     host.innerHTML = panelHtml();
+    if (window.UI) window.UI.infoText('md-brush-howto', { title: 'Pędzel poprawek maski', html: HOWTO });
     const cw = $('canvasWrapper');
     if (cw) { const pal = H.el(paletteHtml()); cw.appendChild(pal); if (H.makeFloating) H.makeFloating(pal, cw, '.pp-head', b2Pos); }
     wire();

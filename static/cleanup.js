@@ -9,6 +9,38 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // the (i) popup of static/ui.js (UI.infoText / UI.infoBtn); a page or test harness without it gets no (i), nothing breaks
+  const infoText = (k, d) => { if (window.UI && window.UI.infoText) window.UI.infoText(k, d); };
+  const infoBtn = (k) => (window.UI && window.UI.infoBtn ? window.UI.infoBtn(k) : '');
+  // UI v4 (docs/PLAN_UI_PROSTY.md p. 4–5, 2026-12-04): long help texts (over ~200 chars, before: title=) are behind the
+  // (i) popup – UI.infoText / UI.infoBtn, text unchanged; registered on first use
+  const TIPS = {
+    "cu.grain": "Ziarno łaty: obraz modelu wideo (MiniMax-H3, Wan 2.2 Fun VACE, LTX-2.5) jest gładszy od plate'u – wtedy dokładamy łacie ziarno o widmie plate'u, nowe w każdej klatce (ten sam seed = ten sam wynik). Mierzone obok łaty, tam gdzie model i plate pokazują to samo tło",
+    "cu.t1": "Wejście czyszczenia (2026-11-15): na czym liczy Inpaint – oryginalny plate Beauty (domyślnie) albo wynik wcześniejszej wersji Inpaint (np. usuń kolczyki z wersji z podmienioną twarzą). Piksele poza łatą też idą z wejścia; klatki, których ta wersja nie ma, z Beauty. Maski obiektów są z Wycinania na oryginale",
+    "cu.t2": "Zastąp obiekt: w masce pojawia się nowa rzecz z opisu. Nowa rzecz mieści się w masce – większy kształt = większy „Zapas generowania” (model rysuje w nim), a pas łaty decyduje, ile z tego wchodzi w obraz. Opisz wygląd, nie przemianę („Transform into…” MiniMax-H3 zrobi jako zdarzenie w połowie klipu)",
+    "cu.t3": "Popraw opis lokalnym asystentem (Qwen3-VL-4B): przetłumaczy na angielski i przepisze według zasad modeli, patrząc na klatkę z zaznaczonym obiektem. Możesz pisać po polsku. Nic nie zapisuje się bez „Wstaw”",
+    "cu.t4": "Prompt klipu wideo przy przejściu (kotwica własna albo oryginał) – dostaje go wybrany silnik (MiniMax-H3 albo Wan 2.2 Fun VACE); opisz, co się dzieje w czasie, np. „her natural face slowly turns into white porcelain with gold filigree”",
+    "cu.t5": "MiniMax-H3, „Zastąp”: od czego model zaczyna w masce. 1,0 = od dziury (czysty szum – model nie widzi, co było pod maską, mimikę zgaduje). Mniej = startuje z zaszumionego plate'u: trzyma kształt, pozę i mimikę twarzy, zmienia wygląd (np. faktura skóry). Za mało = zostaje stary wygląd. „Usuń z ujęcia” zawsze liczy od dziury – model nie może widzieć obiektu, który usuwa",
+    "cu.t6": "Zapas generowania: o ile px POZA pasem łaty model wideo rysuje jeszcze nowy obraz (maska modelu = obiekt + cały pas łaty z punktami i wtopieniem, poszerzone o tyle, twardo, także na chronione obiekty – złożenie przywraca je z ich alfą). 0 zwykle wystarcza: zakres wyznacza pas łaty, a silnik i tak dokłada swój rozrost (Wan 2.2 Fun VACE ~46 px, MiniMax-H3 ~87 px, LTX-2.5 ~98 px na 6K). Liczy się przed „▶ Policz Inpaint” – po liczeniu zmienia go tylko nowe liczenie",
+    "cu.t7": "Pas łaty – co z wygenerowanego materiału wchodzi w obraz. Ten sam system pasa co w etapach wycinania, tylko strona zewnętrzna: łata musi przykryć cały obiekt, więc nie ma wcięcia. Pas jest własny dla czyszczonego obiektu (niezależny od pasa etapów wycinania). Wyznacza też, gdzie rysuje model (maska modelu = pas + zapas generowania); w wersjach sprzed 2026-11-23 sięga najwyżej do granicy tego, co narysował model",
+    "cu.t8": "Dodaj punkt pasa: klik przy obrysie obiektu = nowy punkt (klucz tej klatki); przeciągnij żółty wąs = jak daleko łata sięga na zewnątrz w tym miejscu. Między kluczami punkt jedzie za obiektem. Esc = koniec",
+    "cu.t9": "Pas na zewnątrz = Erode / Dilate: plus – o ile px poza obrys obiektu łata jest pełna (rozmycie ruchu, miękka krawędź, poświata); minus – łata zwężona do środka obiektu, jego własna krawędź zostaje z plate'u (Zastąp: np. włosy na brzegu twarzy). Przerywana linia = krawędź pasa. Punkty pasa poszerzają / zwężają go wzdłuż obrysu (tylko przy plusie), suwak skaluje cały pas",
+    "cu.t10": "Sam obraz modelu tej wersji w bieżącej klatce – to, co model narysował, zanim pas łaty i ochrona go złożyły z plate'em (całe jego płótno, rozciągnięte na plate jak przy złożeniu). Pozwala odróżnić, czy coś jest w obrazie modelu, czy powstaje przy złożeniu",
+    "cu.t11": "Pozostałe obiekty projektu zostają z oryginału: łata wchodzi pod nie tylko tam, gdzie są przezroczyste (ich alfa – miękka krawędź włosów zostaje miękka). Linie pasa pokazują pas samego czyszczonego obiektu, przed tym wycięciem",
+    "cu.t12": "Gdy obiekt chroniony wygląda na zgubiony (jego maska nagle wielokrotnie większa albo leży na krawędzi usuwanego obiektu), w tych klatkach łata go nie omija. Domyślnie wyłączone: wtedy tylko ostrzeżenie",
+  };
+  const tip = (k) => {
+    if (!tip.done) { tip.done = true; for (const [key, t] of Object.entries(TIPS)) infoText(key, { html: esc(t) }); }
+    return infoBtn(k);
+  };
+  infoText('cu.models', { title: 'Który model?', html: () => guideHtml(C.info, C.info && curModel(C.info) && curModel(C.info).id) });
+  // the step's description (html, not escaped): what it does, best for, and the three phases
+  infoText('cu.intro', { title: '🧹 Inpaint – usuń / zastąp', html: `<div><b>Co robi:</b> <span>usuwa obiekt z ujęcia albo zastępuje go czymś z opisu.</span></div><div><b>Najlepsze do:</b> <span>rigów, uchwytów, wymiany elementu, przemiany (morfing).</span></div>
+    <ol class="cu-steps">
+      <li><b>Obiekt</b>: wybrany w palecie Obiekty (🧹), z maską z Wycinania.</li>
+      <li><b>Inpaint</b>: model, <b>Usuń / Zastąp</b>, opis, kotwice, pas łaty, ochrona innych obiektów → <b>▶ Policz Inpaint</b>.</li>
+      <li><b>Wersje</b>: plate „cleaned” (A/B), wybór wersji, złożenie ponownie, ziarno, upscale; łata RGBA do Nuke'a (Merge over).</li>
+    </ol>` });
   const KEY = 'md_mode';
   // fresh: versions made in this page session (run / upscale / recompose) not looked at yet – highlighted (user 2026-11-23)
   const C = { mode: 'cut', info: null, saveT: null, liveOn: false, live: null, fresh: new Set() };
@@ -25,63 +57,69 @@
     </div>`;
   }
 
-  // the RIGHT panel (user 2026-11-11): what the step does, the cleaned thing with its mask, the versions – the tools
-  // are on the LEFT floating palette „🧹 Inpaint” (paletteHtml), like the stage palettes of the cut-out
+  // the RIGHT panel (UI v4, 2026-12-04): one section per phase of Cleanup step C1 ([data-cu-ph], phaseVis) – 1 · the
+  // cleaned thing and its mask, 2 · the anchors note, 3 · the versions and the grain; the description is behind (i).
+  // The tools are on the floating palettes: „🎯 Pas łaty i ochrona” (phase 1, compPaletteHtml), „🧹 Inpaint” (phase 2,
+  // paletteHtml) – a control lives in ONE place, never in the palette and the panel at once
   function panelHtml() {
     return `<div class="stage-pane" id="cleanupPanel" style="display:none">
-      <div class="stage-title">🧹 Inpaint – usuń / zastąp</div>
-      <div class="cu-vers-box" id="cuVersBox"><div class="zp-sub cu-vers-h">Policzone wersje <span class="cu-vers-n" id="cuVersN"></span></div>
-        <div id="cuVersions" class="cu-versions"></div></div>
-      <div class="cu-intro">
-        <div class="pp-hint cu-intro-lead"><b>Co robi:</b> <span>usuwa obiekt z ujęcia albo zastępuje go czymś z opisu.</span> <b>Najlepsze do:</b> <span>rigów, uchwytów, wymiany elementu, przemiany (morfing).</span></div>
-        <ol class="cu-steps">
-          <li>Wybierz obiekt poniżej (maska z Wycinania).</li>
-          <li>W palecie <b>🧹 Inpaint</b> (po lewej): model, <b>Usuń / Zastąp</b>, opis.</li>
-          <li><b>▶ Policz Inpaint</b> → plate „cleaned” (A/B) + łata RGBA do Nuke'a (Merge over).</li>
-          <li>Paleta <b>🧩 Złożenie</b> (po prawej): pas łaty, ochrona innych obiektów, ziarno – bez liczenia modelu.</li>
-        </ol>
-        <div class="cu-guide" id="cuGuide"></div>
-      </div>
-      <div class="zp-sub">Obiekt</div>
-      <div id="cuObjects" class="cu-objects"></div>
+      <div class="stage-title">🧹 Inpaint – usuń / zastąp ${tip('cu.intro')}</div>
       <div class="pp-hint warn" id="cuWarn" style="display:none"></div>
-      <div id="cuAnchors"></div>
+      <div class="cu-ph" data-cu-ph="1">
+        <div class="cu-vers-box" id="cuVersBox"><div class="zp-sub cu-vers-h">Policzone wersje <span class="cu-vers-n" id="cuVersN"></span></div>
+          <div id="cuVersions" class="cu-versions"></div></div>
+        <div class="zp-sub">Obiekt</div>
+        <div id="cuObjects" class="cu-objects"></div>
+        <div id="cuCompSlot"></div>
+      </div>
+      <div class="cu-ph" data-cu-ph="2" style="display:none">
+        <div id="cuAnchors"></div>
+      </div>
+      <div class="cu-ph" data-cu-ph="3" style="display:none">
+        <div class="zp-sub cu-sec-h" title="Ziarno łaty modelu wideo – dokładane przy składaniu">Ziarno ${tip('cu.grain')}</div>
+        <div class="cu-grain">
+          <label title="auto = ziarno tylko gdy plate jest wyraźnie bardziej zaszumiony od łaty (odszumiony plate = bez zmian); wł. = zawsze dokładaj brakujące ziarno; wył. = nigdy">Ziarno łaty<select id="cuGrain" class="form-input">
+            <option value="auto">auto</option><option value="on">wł.</option><option value="off">wył.</option></select></label>
+          <label class="zone-slider" title="Mnoży brakujące ziarno: 1 = jak plate, mniej = delikatniej, więcej = mocniej">Siła ziarna <span id="cuGrainStrengthV" class="muted"></span><input type="range" id="cuGrainStrength" min="0" max="2" step="0.05"></label>
+          <div class="muted pp-hint" id="cuGrainInfo"></div>
+        </div>
+      </div>
     </div>`;
   }
 
   // the LEFT floating palette „🧹 Inpaint” (user 2026-11-11): fill, model, description, seed, the generation margin,
-  // the mask preview and the run – shown only in Cleanup step C1 (index.css + c1Shown); the band, the holdout and the
-  // grain moved to the RIGHT palette „🧩 Złożenie” (compPaletteHtml, 2026-11-15)
+  // the mask preview and the run – shown only in phase „2 · Wypełnienie” of Cleanup step C1 (index.css + phShown(2));
+  // the band and the holdout are on the RIGHT palette „🎯 Pas łaty i ochrona” (compPaletteHtml, phase 1)
   function paletteHtml() {
     return `<div class="pts-palette cu-pal" id="cuPal" style="display:none">
       <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> 🧹 Inpaint</div>
       <div class="cu-sec-h">Model</div>
-      <label class="cu-input" title="Wejście czyszczenia (2026-11-15): na czym liczy Inpaint – oryginalny plate Beauty (domyślnie) albo wynik wcześniejszej wersji Inpaint (np. usuń kolczyki z wersji z podmienioną twarzą). Piksele poza łatą też idą z wejścia; klatki, których ta wersja nie ma, z Beauty. Maski obiektów są z Wycinania na oryginale">Wejście<select id="cuInput" class="form-input"></select></label>
+      <label class="cu-input">Wejście ${tip('cu.t1')}<select id="cuInput" class="form-input"></select></label>
       <div class="cu-row2">
         <label title="Skąd łata: auto = clear plate tam, gdzie jest (i pasuje do beauty), reszta model; tylko clear plate; tylko model">Źródło<select id="cuFill" class="form-input">
           <option value="auto">auto (clear plate → model)</option><option value="cleanplate">tylko clear plate</option><option value="lama">tylko model</option></select></label>
-        <label title="Model, który wypełnia to, czego nie pokrywa clear plate – porównanie modeli w panelu po prawej">Model<select id="cuModel" class="form-input"></select></label>
+        <label title="Model, który wypełnia to, czego nie pokrywa clear plate – porównanie modeli pod (i)">Model ${tip('cu.models')}<select id="cuModel" class="form-input"></select></label>
       </div>
       <div id="cuModelInfo"></div>
       <div class="cu-sec-h" id="cuDoHead" style="display:none">Co zrobić</div>
       <div class="cu-pmode" id="cuPromptMode" style="display:none" role="group">
-        <button type="button" class="btn btn-sm" data-pm="remove" title="Usuń z ujęcia: obiekt znika, model dorysowuje tło. Opis = jak ma wyglądać tło w tym miejscu (puste = opis ogólny)">🧽 Usuń z ujęcia</button><button type="button" class="btn btn-sm" data-pm="replace" title="Zastąp obiekt: w masce pojawia się nowa rzecz z opisu. Nowa rzecz mieści się w masce – większy kształt = większy „Zapas generowania” (model rysuje w nim), a pas łaty decyduje, ile z tego wchodzi w obraz. Opisz wygląd, nie przemianę („Transform into…” MiniMax-H3 zrobi jako zdarzenie w połowie klipu)">✨ Zastąp obiekt</button></div>
+        <button type="button" class="btn btn-sm" data-pm="remove" title="Usuń z ujęcia: obiekt znika, model dorysowuje tło. Opis = jak ma wyglądać tło w tym miejscu (puste = opis ogólny)">🧽 Usuń z ujęcia</button><button type="button" class="btn btn-sm" data-pm="replace">✨ Zastąp obiekt</button>${tip('cu.t2')}</div>
       <div class="cu-prompt-box" id="cuPromptBox" style="display:none">
-        <div class="cu-prompt-h"><span title="Opis (prompt) – po angielsku; „✨ Popraw opis” przetłumaczy z polskiego">✎ Opis (po angielsku)</span><button type="button" class="btn btn-ghost btn-xs" id="cuAssist" title="Popraw opis lokalnym asystentem (Qwen3-VL-4B): przetłumaczy na angielski i przepisze według zasad modeli, patrząc na klatkę z zaznaczonym obiektem. Możesz pisać po polsku. Nic nie zapisuje się bez „Wstaw”">✨ Popraw opis</button></div>
+        <div class="cu-prompt-h"><span title="Opis (prompt) – po angielsku; „✨ Popraw opis” przetłumaczy z polskiego">✎ Opis (po angielsku)</span><button type="button" class="btn btn-ghost btn-xs" id="cuAssist">✨ Popraw opis</button>${tip('cu.t3')}</div>
         <div class="pp-hint muted" id="cuPromptHint" style="display:none"></div>
         <textarea id="cuPrompt" class="form-input" rows="5" style="display:none" title="Opis – po angielsku; puste = opis ogólny" placeholder="Co ma być w miejscu obiektu (po angielsku), np. „plain white wall, soft daylight”"></textarea>
         <div class="cu-lint" id="cuPromptLint"></div>
         <details class="cu-final" id="cuFinal"><summary title="Dokładne teksty, które program wyśle do każdego modelu – Twój opis w opakowaniu programu">Co dostaje który model</summary><div id="cuFinalBody"></div></details>
       </div>
-      <label id="cuH3Row" class="cu-h3row" style="display:none" title="Prompt klipu wideo przy przejściu (kotwica własna albo oryginał) – dostaje go wybrany silnik (MiniMax-H3 albo Wan 2.2 Fun VACE); opisz, co się dzieje w czasie, np. „her natural face slowly turns into white porcelain with gold filigree”"><span>Prompt klipu <span id="cuH3Eng">MiniMax-H3</span> (przejście)</span><textarea id="cuH3Prompt" class="form-input" rows="3" placeholder="np. „her natural skin slowly turns into polished white porcelain with gold filigree”"></textarea></label>
+      <label id="cuH3Row" class="cu-h3row" style="display:none"><span>Prompt klipu <span id="cuH3Eng">MiniMax-H3</span> (przejście)</span>${tip('cu.t4')}<textarea id="cuH3Prompt" class="form-input" rows="3" placeholder="np. „her natural skin slowly turns into polished white porcelain with gold filigree”"></textarea></label>
       <label class="zone-slider" id="cuSeedRow" style="display:none" title="Seed silnika wideo (MiniMax-H3 / Wan 2.2 Fun VACE) i kotwic Qwen-Image-2.1 – ten sam seed + te same ustawienia = ten sam wynik; 🎲 = nowy losowy">Seed<input type="number" id="cuSeed" class="form-input" min="0" step="1"><button type="button" class="btn btn-ghost btn-xs" id="cuSeedRnd" title="Nowy losowy seed (kotwice policzą się od nowa)">🎲</button></label>
-      <label class="zone-slider" id="cuStrengthRow" style="display:none" title="MiniMax-H3, „Zastąp”: od czego model zaczyna w masce. 1,0 = od dziury (czysty szum – model nie widzi, co było pod maską, mimikę zgaduje). Mniej = startuje z zaszumionego plate'u: trzyma kształt, pozę i mimikę twarzy, zmienia wygląd (np. faktura skóry). Za mało = zostaje stary wygląd. „Usuń z ujęcia” zawsze liczy od dziury – model nie może widzieć obiektu, który usuwa">Siła zmiany<input type="range" id="cuStrength" min="0.3" max="1" step="0.05"><span id="cuStrengthVal" class="muted"></span></label>
+      <label class="zone-slider" id="cuStrengthRow" style="display:none">Siła zmiany ${tip('cu.t5')}<input type="range" id="cuStrength" min="0.3" max="1" step="0.05"><span id="cuStrengthVal" class="muted"></span></label>
       <div class="cu-vace-row" id="cuVaceRow" style="display:none" title="Wan 2.2 Fun VACE: rozdzielczość klipu i liczba kroków">
         <select id="cuVaceRes" class="form-input" title="Rozdzielczość liczenia Wan 2.2 Fun VACE: 720p = najwięcej szczegółu; 480p = ok. 2–2,5× szybciej i mniej pamięci"><option value="720">720p</option><option value="480">480p</option></select>
         <select id="cuVaceSpeed" class="form-input" title="Szybko = LoRA Lightning: 4 kroki przy CFG 1 (ok. 5–10× szybciej, trochę mniej szczegółu); dokładnie = 20 kroków przy CFG 3,5"><option value="fast">szybko – 4 kroki</option><option value="quality">dokładnie – 20 kroków</option></select>
       </div>
       <div class="pp-hint warn" id="cuVaceNote" style="display:none"></div>
-      <label class="edge-px cu-gen" title="Zapas generowania: o ile px POZA pasem łaty model wideo rysuje jeszcze nowy obraz (maska modelu = obiekt + cały pas łaty z punktami i wtopieniem, poszerzone o tyle, twardo, także na chronione obiekty – złożenie przywraca je z ich alfą). 0 zwykle wystarcza: zakres wyznacza pas łaty, a silnik i tak dokłada swój rozrost (Wan 2.2 Fun VACE ~46 px, MiniMax-H3 ~87 px, LTX-2.5 ~98 px na 6K). Liczy się przed „▶ Policz Inpaint” – po liczeniu zmienia go tylko nowe liczenie">Zapas generowania <input type="range" id="cuGenR" min="0" max="200" step="1" title="Zapas generowania (px) – zapis po puszczeniu"><input type="number" id="cuGen" class="form-input edge-num" min="0" max="300" step="1" title="Zapas generowania (px) – wpisz i Enter"></label>
+      <label class="edge-px cu-gen">Zapas generowania ${tip('cu.t6')}<input type="range" id="cuGenR" min="0" max="200" step="1" title="Zapas generowania (px) – zapis po puszczeniu"><input type="number" id="cuGen" class="form-input edge-num" min="0" max="300" step="1" title="Zapas generowania (px) – wpisz i Enter"></label>
       <div class="muted pp-hint cu-sources" id="cuSources"></div>
       <div class="pp-btns cu-run-row">
         <button type="button" class="btn btn-secondary btn-sm" id="cuPreview" title="Maska usuwania bieżącej klatki (czerwone = łata) – ta sama, której użyje „Policz”">👁 Maska klatki</button>
@@ -92,21 +130,22 @@
   }
 
 
-  // the RIGHT floating palette „🧩 Złożenie” (user decision 2026-11-15): what composes a finished version – the patch
-  // band („Pas łaty”, live preview, „Zastosuj (nowa wersja)”), the protection of the kept objects (each with its mask,
-  // overlay, „chroń”, „→ Wycinanie”) and the grain; moved here from „🧹 Inpaint” (the model run stays there)
+  // the RIGHT floating palette „🎯 Pas łaty i ochrona” (user decision 2026-11-15, was „🧩 Złożenie”; UI v4 2026-12-04 =
+  // phase „1 · Co usunąć”): the patch band („Pas łaty”, live preview, „Zastosuj (nowa wersja)”) and the protection of
+  // the kept objects (each with its mask, overlay, „chroń”, „→ Wycinanie”); the grain went to phase 3 (right panel)
   function compPaletteHtml() {
-    return `<div class="pts-palette cu-pal cu-comp-pal" id="cuCompPal" style="display:none">
-      <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> 🧩 Złożenie</div>
+    // UI v5 (user 2026-12-05): docked in the right panel under „Obiekt” (three floating palettes did not fit over the image)
+    return `<div class="cu-pal cu-comp-pal cu-docked" id="cuCompPal" style="display:none">
+      <div class="zp-sub cu-docked-h">🎯 Pas łaty i ochrona</div>
       <div class="pp-sec cu-band">
-        <div class="cu-sec-h" title="Pas łaty – co z wygenerowanego materiału wchodzi w obraz. Ten sam system pasa co w etapach wycinania, tylko strona zewnętrzna: łata musi przykryć cały obiekt, więc nie ma wcięcia. Pas jest własny dla czyszczonego obiektu (niezależny od pasa etapów wycinania). Wyznacza też, gdzie rysuje model (maska modelu = pas + zapas generowania); w wersjach sprzed 2026-11-23 sięga najwyżej do granicy tego, co narysował model">Pas łaty ${UI.exportBtn({ bandexp: "1" }, "Pas łaty (krawędzie pasa + koniec wtopienia, wszystkie klatki obszaru roboczego) jako Roto w Nuke'u (schowek / plik .nk) albo maski w After Effects (skrypt .jsx)")}</div>
+        <div class="cu-sec-h">Pas łaty ${UI.exportBtn({ bandexp: "1" }, "Pas łaty (krawędzie pasa + koniec wtopienia, wszystkie klatki obszaru roboczego) jako Roto w Nuke'u (schowek / plik .nk) albo maski w After Effects (skrypt .jsx)")} ${tip('cu.t7')}</div>
         <div class="cu-band-row">
           <label class="chk" title="Linie pasa na podglądzie (krawędź pasa i koniec wtopienia) i punkty pasa"><input type="checkbox" id="cuBandPv" title="Podgląd pasa wł. / wył."> 👁 podgląd pasa</label>
-          <button type="button" class="btn btn-ghost btn-xs" id="cuBandAdd" title="Dodaj punkt pasa: klik przy obrysie obiektu = nowy punkt (klucz tej klatki); przeciągnij żółty wąs = jak daleko łata sięga na zewnątrz w tym miejscu. Między kluczami punkt jedzie za obiektem. Esc = koniec">⊕ Punkt</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="cuBandAdd">⊕ Punkt</button>${tip('cu.t8')}
           <button type="button" class="btn btn-ghost btn-xs" id="cuBandRemove" title="Usuń punkt pasa: klik na punkt (albo PPM na punkcie). Esc = koniec">⊖ Punkt</button>
           <button type="button" class="btn btn-ghost btn-xs" id="cuBandClear" style="display:none" title="Usuń klucze pasa w tej klatce">🔑✕</button>
         </div>
-        <label class="edge-px" title="Pas na zewnątrz = Erode / Dilate: plus – o ile px poza obrys obiektu łata jest pełna (rozmycie ruchu, miękka krawędź, poświata); minus – łata zwężona do środka obiektu, jego własna krawędź zostaje z plate'u (Zastąp: np. włosy na brzegu twarzy). Przerywana linia = krawędź pasa. Punkty pasa poszerzają / zwężają go wzdłuż obrysu (tylko przy plusie), suwak skaluje cały pas">Pas na zewnątrz <input type="range" id="cuGrowR" min="-100" max="120" step="1" title="Pas na zewnątrz (px) – podgląd na żywo, zapis po puszczeniu"><input type="number" id="cuGrow" class="form-input edge-num" min="-100" max="200" step="1" title="Pas na zewnątrz (px) – wpisz i Enter"></label>
+        <label class="edge-px">Pas na zewnątrz ${tip('cu.t9')}<input type="range" id="cuGrowR" min="-100" max="120" step="1" title="Pas na zewnątrz (px) – podgląd na żywo, zapis po puszczeniu"><input type="number" id="cuGrow" class="form-input edge-num" min="-100" max="200" step="1" title="Pas na zewnątrz (px) – wpisz i Enter"></label>
         <label class="edge-px" title="Wtopienie zewnętrzne: na ilu px ZA pasem łata miękko przechodzi w plate (cieńsza przerywana linia = koniec łaty). 0 = twarda krawędź">Wtopienie zewn. <input type="range" id="cuSoftR" min="0" max="80" step="1" title="Wtopienie zewnętrzne (px) – podgląd na żywo, zapis po puszczeniu"><input type="number" id="cuSoft" class="form-input edge-num" min="0" max="100" step="1" title="Wtopienie zewnętrzne (px) – wpisz i Enter"></label>
         <div class="muted pp-hint" id="cuBandInfo"></div>
         <div class="pp-hint warn" id="cuBandLimit" style="display:none"></div>
@@ -115,22 +154,15 @@
           <div class="pp-hint" id="cuRecompInfo"></div>
           <div class="cu-band-row">
             <label class="chk" title="Podgląd złożenia bieżącej klatki z obecnym pasem (suwaki i punkty pasa, jeszcze niezapisane też) – liczony na serwerze z zapisanego obrazu modelu, bez liczenia modelu"><input type="checkbox" id="cuLive" title="Podgląd złożenia na żywo wł. / wył."> 👁 na żywo</label>
-            <label class="chk" title="Sam obraz modelu tej wersji w bieżącej klatce – to, co model narysował, zanim pas łaty i ochrona go złożyły z plate'em (całe jego płótno, rozciągnięte na plate jak przy złożeniu). Pozwala odróżnić, czy coś jest w obrazie modelu, czy powstaje przy złożeniu"><input type="checkbox" id="cuModelPv" title="Obraz modelu wł. / wył."> 🎞 obraz modelu</label>
+            <label class="chk"><input type="checkbox" id="cuModelPv" title="Obraz modelu wł. / wył."> 🎞 obraz modelu ${tip('cu.t10')}</label>
             <button type="button" class="btn btn-primary btn-xs" id="cuRecompose" title="Złóż pokazaną wersję ponownie z obecnym pasem łaty – nowa wersja (pokazana zostaje), bez liczenia modelu">Zastosuj (nowa wersja)</button>
           </div>
         </div>
       </div>
       <div class="cu-sec-h">Ochrona</div>
-      <label class="chk" title="Pozostałe obiekty projektu zostają z oryginału: łata wchodzi pod nie tylko tam, gdzie są przezroczyste (ich alfa – miękka krawędź włosów zostaje miękka). Linie pasa pokazują pas samego czyszczonego obiektu, przed tym wycięciem"><input type="checkbox" id="cuHoldout"> chroń pozostałe obiekty</label>
-      <label class="chk" title="Gdy obiekt chroniony wygląda na zgubiony (jego maska nagle wielokrotnie większa albo leży na krawędzi usuwanego obiektu), w tych klatkach łata go nie omija. Domyślnie wyłączone: wtedy tylko ostrzeżenie"><input type="checkbox" id="cuSkipLost"> pomiń ochronę zgubionych</label>
+      <label class="chk"><input type="checkbox" id="cuHoldout"> chroń pozostałe obiekty ${tip('cu.t11')}</label>
+      <label class="chk"><input type="checkbox" id="cuSkipLost"> pomiń ochronę zgubionych ${tip('cu.t12')}</label>
       <div id="cuKept" class="cu-kept"></div>
-      <div class="cu-sec-h" title="Ziarno łaty modelu wideo – dokładane przy składaniu">Ziarno</div>
-      <div class="cu-grain" title="Ziarno łaty: obraz modelu wideo (MiniMax-H3, Wan 2.2 Fun VACE, LTX-2.5) jest gładszy od plate'u – wtedy dokładamy łacie ziarno o widmie plate'u, nowe w każdej klatce (ten sam seed = ten sam wynik). Mierzone obok łaty, tam gdzie model i plate pokazują to samo tło">
-        <label title="auto = ziarno tylko gdy plate jest wyraźnie bardziej zaszumiony od łaty (odszumiony plate = bez zmian); wł. = zawsze dokładaj brakujące ziarno; wył. = nigdy">Ziarno łaty<select id="cuGrain" class="form-input">
-          <option value="auto">auto</option><option value="on">wł.</option><option value="off">wył.</option></select></label>
-        <label class="zone-slider" title="Mnoży brakujące ziarno: 1 = jak plate, mniej = delikatniej, więcej = mocniej">Siła ziarna <span id="cuGrainStrengthV" class="muted"></span><input type="range" id="cuGrainStrength" min="0" max="2" step="0.05"></label>
-        <div class="muted pp-hint" id="cuGrainInfo"></div>
-      </div>
     </div>`;
   }
 
@@ -139,18 +171,58 @@
     set: (p) => { try { if (p) localStorage.setItem(key, JSON.stringify(p)); else localStorage.removeItem(key); } catch (e) { /* storage blocked */ } },
   });
   const palPos = posStore('md_cu_palette');
-  const compPos = posStore('md_cu_comp_palette');
   // Cleanup step C1 is on screen (the palettes and the band editor follow it)
   const c1Shown = () => mode === 'clean' && (!window.MD_CLEANUP3D || window.MD_CLEANUP3D.step === 'remove');
+  // ---- the phases of step C1 (UI v4, docs/PLAN_UI_PROSTY.md p. 5, 2026-12-04): its own bar (drawn by static/cleanup3d.js
+  // renderBar next to „4 · Czyszczenie 3D” when feature_cleanup3d is on) – 1 · Co usunąć (the cleaned thing, its mask,
+  // the patch band, the protection: palette „🎯 Pas łaty i ochrona”) · 2 · Wypełnienie (input, source, model,
+  // description, anchors, seed, strength, the run: palette „🧹 Inpaint” + „⚓ Kotwice”) · 3 · Wersje (the version list,
+  // recompose, grain, upscale, the folder: right panel). Each control in ONE phase; remembered per project.
+  // UI v5 (user 2026-12-05): phase 1 „Co usunąć” merged into „Inpaint” – the cleaned object is the one picked in the
+  // Objects palette (🧹), so its band + protection palette (phase 1 controls, phShown(1)) shows together with phase 2
+  // … and (user 2026-12-05) the versions back on top of the right panel, the grain under the band: one phase left
+  const PHASES = [
+    { n: 2, label: 'Inpaint', hint: 'model, opis, kotwice, pas łaty, ochrona, wersje, ziarno → ▶ Policz Inpaint' },
+  ];
+  C.phase = 2;
+  const phaseKey = () => { const v = window.viewer; return `md_cu_phase:${(v && (v.currentWorkDir || (v.projectData && v.projectData.work))) || ''}`; };
+  function loadPhase() {
+    return 2;
+  }
+  const phOn = (n) => C.phase === n || (n !== 2 && C.phase === 2);   // phases 1 and 3 live inside „Inpaint”
+  const phShown = (n) => c1Shown() && phOn(n);
+  // ✔ / ↻ / ○ of a phase: 1 = the cleaned thing has a mask (↻ = from an outdated stage result), 2 = a version of it was
+  // computed, 3 = one of its versions is on the plate „cleaned”
+  function phaseState(n) {
+    const t = target(); const o = t && objOf(t);
+    if (n === 1) return o && o.mask && o.mask.run ? (o.mask.valid === false ? 'stale' : 'done') : 'todo';
+    const mine = ((C.info && C.info.versions) || []).filter((v) => (v.remove || []).includes(t));
+    if (n === 2) return mine.length ? 'done' : o && o.mask && o.mask.valid === false ? 'stale' : 'todo';
+    return mine.some((v) => v.shown) ? 'done' : 'todo';
+  }
+  function setPhase(n, opts = {}) {
+    if (![1, 2, 3].includes(+n)) return;
+    C.phase = 2;
+    if (!opts.noSave) { try { localStorage.setItem(phaseKey(), String(C.phase)); } catch (e) { /* storage blocked */ } }
+    const c3 = window.MD_CLEANUP3D;
+    if (c3 && c3.step !== 'remove' && c3.setStep) c3.setStep('remove');   // from „4 · Czyszczenie 3D” back to C1
+    palVis();
+  }
+  function phaseVis() {
+    document.querySelectorAll('#cleanupPanel [data-cu-ph]').forEach((el) => { el.style.display = phOn(+el.dataset.cuPh) ? '' : 'none'; });
+    const c3 = window.MD_CLEANUP3D; if (c3 && c3.renderBar) c3.renderBar();
+  }
   function palVis() {
     const pal = $('cuPal'); if (!pal) return;
-    const show = c1Shown();
-    for (const [box, pos] of [[pal, palPos], [$('cuCompPal'), compPos]]) {
+    phaseVis();
+    for (const [box, pos, n] of [[pal, palPos, 2], [$('cuCompPal'), null, 1]]) {
       if (!box) continue;
+      const show = phShown(n);
       box.style.display = show ? '' : 'none';
-      if (show && window.MD && window.MD.placeFloating) window.MD.placeFloating(box, $('canvasWrapper'), pos.get());
+      if (show && pos && window.MD && window.MD.placeFloating) window.MD.placeFloating(box, $('canvasWrapper'), pos.get());   // the docked one (pos null) stays put
     }
-    if (!show && C.bandTool) C.bandTool = null;
+    if (!phShown(1) && C.bandTool) C.bandTool = null;
+    if (window.viewer) window.viewer.render();   // the band lines / holdout overlays follow phase 1
     bandUi();
     if (window.MD_CU_ANCHORS) window.MD_CU_ANCHORS.redraw();
   }
@@ -158,7 +230,7 @@
   // ---- the C1 band (engine/inpaint_band.py; user 2026-11-11): „Pas na zewnątrz” = grow_px, „Wtopienie zewn.” = soft_px,
   // band points = the one editor static/bandpoints.js (owner „c1”, /api/cleanup/band/…), lines drawn by MD_BANDPTS
   const bandPv = () => { try { return localStorage.getItem('md_cu_bandpv') !== '0'; } catch (e) { return true; } };
-  const bandOwner = () => (c1Shown() && C.info && target() && (objOf(target()) || {}).mask && objOf(target()).mask.run ? 'c1' : null);
+  const bandOwner = () => (phShown(1) && C.info && target() && (objOf(target()) || {}).mask && objOf(target()).mask.run ? 'c1' : null);
   const bandVals = () => ({ grow_px: +$('cuGrow').value || 0, soft_px: +$('cuSoft').value || 0 });
   function setBandTool(t) {
     C.bandTool = C.bandTool === t ? null : t;
@@ -366,7 +438,7 @@
   const keptMaskLabel = (m) => {
     if (!m || !m.run) return `brak maski${m && m.why ? ` – ${m.why}` : ''}`;
     if (m.source === 'final_touch') return 'Final Touch';
-    if (m.source === 'core' || m.run === 'core') return 'rdzeń 1+2';
+    if (m.source === 'core' || m.run === 'core') return 'rdzeń + poprawki';
     if (m.source === 'active' || /^v\d{3}$/.test(m.source || '')) return m.run;
     return `${srcLabel(m.source)}${/^v\d{3}$/.test(m.run) ? ` (${m.run})` : ''}`;
   };
@@ -437,7 +509,7 @@
   function keptRequest() { clearTimeout(C.ho.t); C.ho.t = setTimeout(() => { const v = window.viewer; if (!v) return; for (const n of C.ho.on) { const st = C.ho.img[n]; if (!st || st.key !== keptKey(n, v.currentFrame)) keptFetch(n, v.currentFrame); } }, 180); }
   function drawHoldout(ctx, img) {   // overlay hook (image space): the kept objects' holdout alphas + their cut, over the live composite
     const vw = window.viewer;
-    if (!vw || !c1Shown() || !C.info || !C.ho.on.size) return;
+    if (!vw || !phShown(1) || !C.info || !C.ho.on.size) return;
     const f = vw.currentFrame; let stale = false;
     for (const n of C.ho.on) {
       const st = C.ho.img[n];
@@ -468,7 +540,7 @@
   // ONE thing is cleaned (user decision 2026-11-10): picked in the shared Objects palette – a whole group or one object
   // outside any group (a member means its group; api/cleanup.cleanup_target). The panel shows the picked thing: its
   // mask (a group = its members' „Do grupy z:”, an object = its own choice here), its versions, the run.
-  const SRC_LABEL = { core: 'Core (maska 1+2)', matanyone: 'MatAnyone2', videomama: 'VideoMaMa', vitmatte: 'ViTMatte / BiRefNet',
+  const SRC_LABEL = { core: 'Rdzeń + poprawki', matanyone: 'MatAnyone2', videomama: 'VideoMaMa', vitmatte: 'ViTMatte / BiRefNet',
     ltx: 'LTX-2.5', final_touch: 'Final Touch', active: 'aktywna wersja', group: 'złożenie grupy' };
   const srcLabel = (s) => SRC_LABEL[s] || s;
   const target = () => ((C.info && C.info.settings.remove) || [])[0] || null;
@@ -574,18 +646,19 @@
     ltx: { best: 'cały klip naraz (dłuższy bok 1024), Usuń / Zastąp z opisem sceny, kotwice jako klatki kluczowe', speed: 2, mem: 3, memT: 'bardzo dużo (model 21,5 GB + koder 15,4 GB osobno, szczyt ok. 22,5 GB; < 24 GB VRAM → część z RAM-u)', short: 'Cały klip naraz, opis sceny, kotwice jako klatki kluczowe – bardzo dużo pamięci.' },
   };
   const dots = (n, ch) => `<span class="cu-dots" aria-label="${n}/3">${ch.repeat(n)}<span class="off">${ch.repeat(3 - n)}</span></span>`;
+  // the model comparison (UI v4, 2026-12-04): read only, behind the (i) next to „Model” in the Inpaint palette – the
+  // model is picked in ONE place (the select); a model not installed gets its install button under the select (modelHtml)
   function guideHtml(d, cur) {
-    const rows = (d.model_info || []).filter((x) => x.id !== 'qwen21');
-    if (!rows.length) return '';
-    return `<div class="cu-guide-h">Który model?</div>
-      <div class="cu-models">
-      ${rows.map((x) => { const g = MODEL_GUIDE[x.id]; const inC1 = (d.model_info || []).some((y) => y.id === x.id); const st = x.state === 'comfy_restart' ? '🔁 Zrestartuj ComfyUI' : x.state === 'comfy_old' ? '⟳ Zaktualizuj ComfyUI' : x.install ? `⬇ Zainstaluj${x.download ? ` (${esc(x.download)})` : ''}` : '';
-        return `<div class="cu-mcard${x.id === cur ? ' cur' : ''}${x.available ? '' : ' na'}" data-cu-pick="${esc(x.id)}" title="${esc(x.available ? `Klik = licz ${x.label}` : `${x.label} nie jest zainstalowany${x.reason ? ` – ${x.reason}` : ''}`)}" style="cursor:${inC1 ? 'pointer' : 'default'}">
-        <div class="cu-mcard-top"><b>${esc(x.label)}</b>${x.available ? '' : '<span class="muted"> · nie zainstalowany</span>'}
-          ${g ? `<span class="cu-mcard-r"><span title="Względna szybkość liczenia">Szybkość ${dots(g.speed, '⚡')}</span><span title="Pamięć karty graficznej (VRAM): ${esc(g.memT)}">Pamięć GPU ${dots(g.mem, '▮')}</span></span>` : ''}</div>
-        <div class="cu-mcard-b">${esc(g ? g.best : x.what)}</div>${!x.available && st ? `<button type="button" class="btn btn-primary btn-xs" data-cu-minstall="${esc(x.id)}">${st}</button>` : ''}</div>`; }).join('')}
+    const rows = ((d && d.model_info) || []).filter((x) => x.id !== 'qwen21');
+    if (!rows.length) return '<div class="muted">Brak listy modeli – otwórz projekt.</div>';
+    return `<div class="cu-models">
+      ${rows.map((x) => { const g = MODEL_GUIDE[x.id];
+        return `<div class="cu-mcard${x.id === cur ? ' cur' : ''}${x.available ? '' : ' na'}">
+        <div class="cu-mcard-top"><b>${esc(x.label)}</b>${x.id === cur ? '<span class="muted"> · wybrany</span>' : ''}${x.available ? '' : '<span class="muted"> · nie zainstalowany</span>'}
+          ${g ? `<span class="cu-mcard-r"><span>Szybkość ${dots(g.speed, '⚡')}</span><span>Pamięć GPU ${dots(g.mem, '▮')}</span></span>` : ''}</div>
+        <div class="cu-mcard-b">${esc(g ? g.best : x.what)}</div>${g ? `<div class="muted cu-mcard-mem">Pamięć karty graficznej (VRAM): ${esc(g.memT)}</div>` : ''}</div>`; }).join('')}
       </div>
-      <div class="muted cu-guide-f">Klik w kartę = ten model. ⚡ = szybciej, ▮ = więcej pamięci GPU (szczegóły po najechaniu). Ocena dla Twojej karty – pod wyborem modelu w palecie.</div>`;
+      <div class="muted cu-guide-f">⚡ = szybciej, ▮ = więcej pamięci GPU. Wybór: lista „Model”; model niezainstalowany – przycisk instalacji pod listą, z oceną dla Twojej karty.</div>`;
   }
   function modelHtml(m) {
     if (!m) return '';
@@ -680,12 +753,11 @@
     renderTargetBar();
     const s = d.settings;
     renderInput(d);
-    $('cuObjects').innerHTML = d.objects.length ? targetHtml(d) : '<div class="muted">Brak obiektów – najpierw wytnij obiekt (tryb Wycinanie, etap 1).</div>';
+    $('cuObjects').innerHTML = d.objects.length ? targetHtml(d) : '<div class="muted">Brak obiektów – najpierw wytnij obiekt (tryb Wycinanie, „Rdzeń”).</div>';
     const o = objOf(target());
     const m = curModel(d);
     $('cuModel').innerHTML = (d.model_info || []).map((x) => `<option value="${esc(x.id)}"${x.id === s.model ? ' selected' : ''}>${esc(x.label)}${x.prompt ? ' (z opisem)' : ''}${x.available ? '' : x.state === 'comfy_restart' ? ' – zrestartuj ComfyUI' : x.state === 'comfy_old' ? ' – wymaga nowszego ComfyUI' : ' – nie zainstalowany'}</option>`).join('');
     $('cuModelInfo').innerHTML = modelHtml(m);
-    $('cuGuide').innerHTML = guideHtml(d, m && m.id);
     const pr = $('cuPrompt');
     pr.style.display = m && m.prompt ? '' : 'none';
     $('cuPromptBox').style.display = $('cuDoHead').style.display = m && m.prompt ? '' : 'none';
@@ -956,6 +1028,7 @@
       const r = await api('POST', '/api/cleanup/run');
       const c = r.counts || {};
       markFresh(r.version);
+      setPhase(3);   // the new version waits on top of the right panel (highlighted NOWA)
       window.UI.toast(`Czyszczenie ${r.version}: ${r.n_frames} kl., ${r.seconds} s · clear plate ${c['clear plate'] || 0} px, LaMa ${c.LaMa || 0} px, OpenCV ${c.OpenCV || 0} px${(r.notes || []).length ? ' · ' + r.notes.join('; ') : ''}`, 10000);
       const v = window.viewer;
       if (v && r.plates) { v.updatePlateSelector(r.plates); if (v.bumpPlate) v.bumpPlate(r.plate || 'cleaned'); else if (v.frameCache) v.frameCache.clear(); v.setActivePlate(r.plate); }
@@ -967,6 +1040,7 @@
     document.querySelectorAll('#modeSwitch [data-mode]').forEach((b) => b.classList.toggle('btn-primary', b.dataset.mode === mode));
     const clean = mode === 'clean';
     document.body.classList.toggle('mode-clean', clean);
+    if (clean) C.phase = loadPhase();
     // Cleanup 3D (static/cleanup3d.js, docs/PLAN_CLEANUP_3D.md §2): the stage bar stays and shows the steps C1–C6; this
     // panel = step C1; the .c3-pane panes are shown / hidden by cleanup3d.js itself
     const c3 = window.MD_CLEANUP3D;
@@ -1006,6 +1080,7 @@
     C.lastMode = mode;
   }
   window.addEventListener('md-project', () => {
+    C.phase = loadPhase();   // the phase of this project (localStorage md_cu_phase:<work>)
     C.lastMode = null;   // another project: its plate follows the current mode again
     setTimeout(() => {
       followPlate(); const md = window.MD; if (mode === 'clean' && md && md.setView) md.setView('none', true, false);
@@ -1050,20 +1125,10 @@
       cw.insertAdjacentHTML('beforeend', paletteHtml());
       const pal = $('cuPal');
       if (window.MD && window.MD.makeFloating) window.MD.makeFloating(pal, cw, '.pp-head', palPos);
-      cw.insertAdjacentHTML('beforeend', compPaletteHtml());
-      if (window.MD && window.MD.makeFloating) window.MD.makeFloating($('cuCompPal'), cw, '.pp-head', compPos);
     }
+    const ph1 = $('cuCompSlot');
+    if (ph1) ph1.insertAdjacentHTML('beforeend', compPaletteHtml());   // band + protection: right panel, under „Obiekt”
     $('modeSwitch').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
-    $('cuGuide').addEventListener('click', async (e) => {   // the model cards (2026-11-15): pick / install
-      const d = C.info; if (!d) return;
-      const ib = e.target.closest('[data-cu-minstall]');
-      if (ib) { const m = (d.model_info || []).find((x) => x.id === ib.dataset.cuMinstall); if (m) { ib.disabled = true; installModel(m).finally(() => { ib.disabled = false; }); } return; }
-      const card = e.target.closest('[data-cu-pick]'); if (!card) return;
-      const id = card.dataset.cuPick; const m = (d.model_info || []).find((x) => x.id === id);
-      if (!m || !m.available || d.settings.model === id) return;
-      d.settings.model = id; render(); save({ model: id }); await flush();
-      if (window.MD_CU_ANCHORS) window.MD_CU_ANCHORS.reload();
-    });
     $('cuVersions').addEventListener('click', (e) => {
       const del = e.target.closest('[data-cu-del]'); const show = e.target.closest('[data-cu-show]');
       const up = e.target.closest('[data-cu-up]');
@@ -1196,6 +1261,9 @@
     async setAnchor(v) { if (!C.info) return; C.info.settings.anchor = v; render(); save({ anchor: v }); await flush(); if (window.MD_CU_ANCHORS) window.MD_CU_ANCHORS.reload(); },
     installModel: (m) => installModel(m), modelHtml: (m) => modelHtml(m), syncH3: () => syncH3(),
     get c1Shown() { return c1Shown(); },
+    // UI v4 phases of step C1 (static/cleanup3d.js draws the bar): PHASES, the current one, its state, the switch;
+    // fillShown = phase 2 is on screen (the anchor palette and its tools follow it, static/cleanup_anchors.js)
+    PHASES, get phase() { return C.phase; }, setPhase, phaseState, get fillShown() { return phShown(2); },
     // static/bandpoints.js owner „c1”: the band of the cleaned thing
     bandOwner, bandTool: () => C.bandTool || null, bandPv, reloadBand,
     refresh: () => { if ($('modeSwitch')) apply(); },   // re-apply the mode (static/cleanup3d.js after its own init)

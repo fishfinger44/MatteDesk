@@ -1,0 +1,42 @@
+/* UI v4 – agent a2_plates only (docs/PLAN_UI_PROSTY.md, Fala 1). */
+
+/* ---- „Naprawa plate'u” under each plate of the project dialog (static/plate_repair.js) */
+.plate-repair { margin-top: 6px; }
+.pr-box { border: 1px solid var(--border-color, #2c2c32); border-radius: 6px; padding: 6px 10px 8px; background: rgba(255, 255, 255, 0.02); }
+.pr-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 12px; }
+.pr-title { font-weight: 600; color: var(--text-main, #e6e6ea); }
+.pr-state { margin-left: auto; font-size: 11px; padding: 1px 7px; border-radius: 9px; background: rgba(255, 255, 255, 0.06); color: var(--text-muted, #9a9aa0); }
+.pr-state-done { background: rgba(74, 222, 128, 0.14); color: #86efac; }
+.pr-state-todo, .pr-state-new { background: rgba(96, 165, 250, 0.14); color: #93c5fd; }
+.pr-state-waiting, .pr-state-review { background: rgba(251, 191, 36, 0.16); color: #fcd34d; }
+.pr-state-blocked, .pr-state-error { background: rgba(248, 113, 113, 0.16); color: #fca5a5; }
+.pr-rows { display: flex; flex-direction: column; gap: 2px; }
+.pr-row { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 12px; flex-wrap: wrap; }
+.pr-opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; margin: 0; font-weight: normal; }
+.pr-opt select { margin-left: 6px; max-width: 220px; }
+.pr-step { font-size: 11px; color: var(--text-muted, #9a9aa0); }
+.pr-step-done { color: #86efac; }
+.pr-step-todo { color: #93c5fd; }
+.pr-step-wait, .pr-step-review { color: #fcd34d; }
+.pr-step-blocked { color: #fca5a5; }
+.pr-note { font-size: 11px; color: var(--text-muted, #9a9aa0); }
+.pr-wait { color: #fcd34d; margin-top: 4px; }
+.pr-err { font-size: 11px; color: #fca5a5; margin-top: 4px; }
+.pr-actions { display: flex; gap: 6px; margin-top: 6px; }
+
+/* ---- „Plate'y” view (static/stage0.js, the former stage 0 pane) */
+.pv-top { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.pv-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.pv-tab { font-size: 12px; padding: 3px 9px; border-radius: 12px; border: 1px solid var(--border-color, #2c2c32); background: transparent;
+  color: var(--text-muted, #9a9aa0); cursor: pointer; }
+.pv-tab:hover { color: var(--text-main, #e6e6ea); }
+.pv-tab.cur { color: var(--text-main, #e6e6ea); border-color: var(--accent-primary, #f2bb66); background: rgba(242, 187, 102, 0.1); }
+.pv-tab .pv-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: #6e6e75; }
+.pv-tab .pv-dot.done { background: #4ade80; }
+.pv-tab .pv-dot.waiting, .pv-tab .pv-dot.review { background: #fbbf24; }
+.pv-tab .pv-dot.todo { background: #60a5fa; }
+.pv-tab .pv-dot.error, .pv-tab .pv-dot.blocked { background: #f87171; }
+.pv-back { margin-left: auto; }
+.pv-chain { font-size: 12px; margin-bottom: 6px; }
+.pv-chain .pr-step { margin-right: 8px; }
+.pane-section.pv-hide { display: none !important; }   /* stage-0 pane + its floating palette */

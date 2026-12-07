@@ -12,6 +12,13 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/index.css">
+  <!-- UI v4 (docs/PLAN_UI_PROSTY.md): one CSS file per agent of Fala 1 -->
+  <link rel="stylesheet" href="/static/css/v4_a1_project.css">
+  <link rel="stylesheet" href="/static/css/v4_a2_plates.css">
+  <link rel="stylesheet" href="/static/css/v4_a3_cutout.css">
+  <link rel="stylesheet" href="/static/css/v4_a4_cleanup.css">
+  <link rel="stylesheet" href="/static/css/v5_lamps.css">
+  <script src="/static/icon_hint.js"></script>
   <script src="/static/ui.js"></script>
   <script src="/static/i18n.js"></script>
   <script src="/static/range_fill.js"></script>
@@ -28,33 +35,22 @@
           <span class="logo-text">MatteDesk</span>
           <span class="version-tag" id="appVersion" title="Wersja MatteDesk – kliknij logo lub numer: O programie (autor, licencja)">v…</span>
         </div>
-        <button class="btn btn-primary" id="openProjectModalBtn" title="Otwórz / skonfiguruj projekt ujęcia">📁 Projekt</button>
+        <div id="projectMenu" class="project-menu"><button type="button" class="btn btn-primary" id="openProjectModalBtn" aria-haspopup="menu" title="Projekt: nowy, otwórz, ostatnie, plate'y, zapisz">📁 Projekt ▾</button></div><!-- UI v4: „Projekt ▾” menu (agent A1, static/project_menu.js) -->
       </div>
 
       <div class="header-center">
-        <div class="plate-selector-pill" id="plateSelectorPill" data-fold-name="wybór plate'u" title="Który plate oglądasz. Wycinanie zawsze na beauty; backlit / clear plate służą tylko do porównania i dopasowania (etap 0)">
-          <label for="plateSelect" class="plate-select-label">Plate:</label>
-          <select id="plateSelect" class="plate-select-dropdown">
-            <option value="beauty">Beauty Plate</option>
-          </select>
-          <span class="plate-vs" title="Porównanie: plate po lewej (oglądany) kontra plate po prawej">↔</span>
-          <select id="plateRefSelect" class="plate-select-dropdown" title="Prawa strona porównania: inny plate albo tło compu (białe / kolor / szachownica, BG – tło docelowe). Tło = wycięcie: RGB beauty × alpha wybranego obiektu na tym tle">
-            <option value="beauty">Beauty Plate</option>
-          </select>
-          <button type="button" class="plate-manage-btn" id="openPlatesModalBtn" title="Zarządzaj plate'ami ujęcia (dodaj lub zaktualizuj; też tło docelowe BG)">⚙️</button>
-        </div>
         <div class="view-mode-tabs" id="viewModeTabs">
-          <button class="tab-btn active" data-view="none" title="Sam obraz plate'u">Plate</button>
-          <button class="tab-btn" data-view="core" title="Rdzeń SAM 3.1 wybranego obiektu (niebieska nakładka) – po „▶▶ Przelicz nieaktualne”; w etapie 2 maska 1+2 (rdzeń + poprawki pędzlem)">Rdzeń</button>
-          <button class="tab-btn" data-view="alpha" title="Kanał alpha wybranego obiektu: czarno-biały (biały = obiekt, szarość = półprzezroczystość; aktywna wersja) – od etapu 3 MatAnyone2">Alpha</button>
-          <button class="tab-btn" data-view="comp" title="Podgląd compu: obiekt na tle BG (tło docelowe, gdy jest w projekcie), inaczej na zielonym [V = zmiana tła: BG / zielone / czarne / białe / 18 % / szachownica / kolor] – od etapu 3 MatAnyone2">Comp</button>
+          <button class="tab-btn active" data-view="none" title="Obraz plate'u + warstwy Core / Edge wybranego obiektu (suwaki obok) i kontury innych obiektów">Plate</button>
+          <button class="tab-btn" data-view="alpha" title="Kanał alpha wybranego obiektu: czarno-biały (biały = obiekt, szarość = półprzezroczystość; aktywna wersja) – po policzeniu krawędzi (np. MatAnyone2)">Alpha</button>
+          <button class="tab-btn" data-view="comp" title="Podgląd compu: obiekt na tle BG (tło docelowe, gdy jest w projekcie), inaczej na zielonym [V = zmiana tła: BG / zielone / czarne / białe / 18 % / szachownica / kolor] – po policzeniu krawędzi (np. MatAnyone2)">Comp</button>
         </div>
-        <div class="overlay-style" id="overlayStyle" data-fold-name="wygląd nakładki" title="Wygląd nakładki oglądanej warstwy (rdzeń / alpha / klucz) – zapamiętany w przeglądarce">
-          <span class="ovs-layer" id="ovsLayer">—</span>
-          <input type="color" id="ovsColor" class="ovs-color" value="#50a0ff" title="Kolor nakładki">
-          <input type="range" id="ovsOpacity" class="ovs-opacity" min="0" max="100" step="5" value="45" title="Krycie nakładki">
-          <span class="ovs-val" id="ovsOpacityVal">45%</span>
-          <button type="button" class="ovs-line" id="ovsLine" title="Wypełnienie / sam kontur maski">▣</button>
+        <div class="overlay-style ov-layers" id="overlayStyle" data-fold-name="warstwy" title="Warstwy wybranego obiektu na widoku Plate – krycie zapamiętane w przeglądarce, 0 = wyłączona; kolor = kolor obiektu w palecie Obiekty">
+          <button type="button" class="lay-name" id="layCoreBtn" data-layer="core" title="Core – rdzeń + poprawki wybranego obiektu (obrys, gdy widać Edge). Klik = wł. / wył.">Core</button>
+          <input type="range" id="layCore" class="ovs-opacity" data-layer="core" min="0" max="100" step="5" value="45" title="Krycie warstwy Core">
+          <span class="ovs-val" id="layCoreVal">45%</span>
+          <button type="button" class="lay-name" id="layEdgeBtn" data-layer="edge" title="Edge – pełna alfa maski bieżącej (silnik krawędzi, Final Touch, źródło eksportu). Klik = wł. / wył.">Edge</button>
+          <input type="range" id="layEdge" class="ovs-opacity" data-layer="edge" min="0" max="100" step="5" value="60" title="Krycie warstwy Edge">
+          <span class="ovs-val" id="layEdgeVal">60%</span>
         </div>
       </div>
 
@@ -71,7 +67,7 @@
     <!-- Comparison of the plate pair: second row under the header, aligned with the "Plate:" pill (app.js alignCompareBar) -->
     <div class="compare-bar" id="compareBar">
       <!-- shot info moved here from the top bar (user decision 2026-10-22: the top bar folded „Zgłoś problem” into ⋯) -->
-      <div class="shot-info-pill" id="shotInfoPill" title="Otwarte ujęcie: nazwa, zakres klatek, rozdzielczość (przestrzeń barw)">
+      <div class="shot-info-pill" id="shotInfoPill" role="button" tabindex="0" title="Otwarte ujęcie: nazwa, zakres klatek, rozdzielczość, przestrzeń barw – klik = plate'y projektu (Projekt → Plate'y…)">
         <span class="pill-label">Ujęcie:</span>
         <span class="pill-value" id="shotNameDisplay">Brak projektu</span>
         <span class="pill-divider">•</span>
@@ -80,6 +76,17 @@
         <span class="pill-value" id="shotResDisplay">----x----</span>
       </div>
       <div class="compare-inner" id="compareInner">
+        <div class="plate-selector-pill in-compare" id="plateSelectorPill" data-fold-name="wybór plate'u" title="Który plate oglądasz. Wycinanie zawsze na beauty; backlit / clear plate służą tylko do porównania i dopasowania">
+          <label for="plateSelect" class="plate-select-label">Plate:</label>
+          <select id="plateSelect" class="plate-select-dropdown">
+            <option value="beauty">Beauty Plate</option>
+          </select>
+          <span class="plate-vs" title="Porównanie: plate po lewej (oglądany) kontra plate po prawej">↔</span>
+          <select id="plateRefSelect" class="plate-select-dropdown" title="Prawa strona porównania: inny plate albo tło compu (białe / kolor / szachownica, BG – tło docelowe). Tło = wycięcie: RGB beauty × alpha wybranego obiektu na tym tle">
+            <option value="beauty">Beauty Plate</option>
+          </select>
+          <button type="button" class="plate-manage-btn" id="openPlatesModalBtn" title="Zarządzaj plate'ami ujęcia (dodaj lub zaktualizuj; też tło docelowe BG)">⚙️</button>
+        </div>
         <span class="cmp-title muted">Porównanie:</span>
         <span class="cmp-bg" id="cmpBgCtl" hidden>
           <input type="color" id="cmpBgColor" value="#ffffff" title="Kolor tła (domyślnie białe)">
@@ -108,7 +115,8 @@
 
     <!-- Stage bar: all stages visible, the current one highlighted; the panel shows only its tools -->
     <nav class="stage-bar" id="stageBar" aria-label="Etapy">
-      <div class="stage-object" id="stageObjectBox" title="Obiekt, którego dotyczą etapy 1–6"></div>
+      <div class="stage-object" id="stageObjectBox" title="Obiekt, którego dotyczą fazy Zaznacz / Krawędź / Poprawki / Eksport"></div>
+      <div class="stage-tabs" id="stageTabs"></div><!-- UI v4: stage tabs of the current phase (agent A3) -->
       <ol class="stage-list" id="stageList" title="✔ zielone = policzone · ↻ pomarańczowe = do przeliczenia (zmieniły się klucze / wcześniejszy etap) · ○ szare = jeszcze nie policzone · ◐ = policzone na części ujęcia"></ol>
       <div class="stage-hint" id="stageHint"></div>
     </nav>
@@ -139,11 +147,12 @@
       <section class="viewport-area" id="viewportArea">
         <div class="canvas-wrapper" id="canvasWrapper">
           <canvas id="mainCanvas"></canvas>
+          <div class="start-screen" id="startScreen" hidden></div><!-- UI v4: New / Open project when no project is open (agent A1) -->
           <div class="canvas-overlay-hud" id="canvasHud">
             <span class="hud-item" id="hudZoom">Zoom: 100%</span>
             <span class="hud-item" id="hudCoords">X: 0, Y: 0</span>
             <span class="hud-item" id="hudPlateRes">4K Plate</span>
-            <span class="hud-item hud-mode" id="hudProfileView" style="display:none" title="Podgląd przez krzywą profilu koloru (etap 0) – tylko podgląd, modele liczą na stałym obrazie PlateToDisplay"></span>
+            <span class="hud-item hud-mode" id="hudProfileView" style="display:none" title="Podgląd przez krzywą profilu koloru plate'u – tylko podgląd, modele liczą na stałym obrazie PlateToDisplay"></span>
             <span class="hud-item hud-mode" id="hudMode" style="display:none"></span>
             <span class="hud-item hud-mask" id="hudMask" style="display:none" title="Która maska jest teraz pokazana / wycięta na podglądzie (wynik którego etapu, wersja, zakres klatek)"></span>
             <button type="button" class="hud-item hud-mask-alt" id="hudMaskAlt" style="display:none" title="Etap z dwoma silnikami: pokaż maskę drugiego silnika (domyślnie – maska silnika wybranego w etapie)"></button>
@@ -164,7 +173,7 @@
 
       <!-- Right: panel of the current stage -->
       <aside class="stage-panel" id="stagePanel">
-        <div class="stage-panel-empty" id="stagePanelEmpty">Otwórz projekt (📁 Projekt), żeby zacząć.</div>
+        <div class="stage-panel-empty" id="stagePanelEmpty"></div><!-- UI v4: empty – the start screen offers New / Open -->
       </aside>
     </main>
 
@@ -205,7 +214,7 @@
 
       <!-- Keys lane + scrubbable timeline track -->
       <div class="timeline-track-container" id="timelineTrackContainer">
-        <div class="timeline-segs" id="timelineSegs" title="Odcinki kadru (etap 1 SAM 3.1); pomarańczowe = przedziały do przeliczenia. Klik = skok"></div>
+        <div class="timeline-segs" id="timelineSegs" title="Odcinki kadru SAM 3.1; pomarańczowe = przedziały do przeliczenia. Klik = skok"></div>
         <div class="timeline-zones" id="timelineZones" title="Klucze aktywnej strefy (romby w kolorze strefy): klik = skok, PPM = usuń klucz; pasek = zakres między kluczami"></div>
         <canvas class="timeline-load" id="timelineLoad" height="3" title="Wczytanie klatek: zielone = plate i nakładka widoku gotowe, czerwone = jeszcze nie, szare = brak wyniku w klatce"></canvas>
         <div class="timeline-keys" id="timelineKeys" title="Klucze: niebieski = użytkownik, jasny = automatyczny, kropka = klucz z punktów. Klik = skok do klatki, dwuklik = usuń klucz"></div>
@@ -222,7 +231,7 @@
       <div class="modal-card modal-large">
         <div class="modal-header">
           <div class="modal-title-group">
-            <h3>Otwórz / skonfiguruj projekt ujęcia</h3>
+            <h3 id="projectModalTitle">Otwórz / skonfiguruj projekt ujęcia</h3>
             <span class="modal-subtitle">Katalog roboczy ujęcia + plate'y. Manifest ujęcia jest tylko do odczytu – plate'y dodane tutaj trafiają do project.json narzędzia.</span>
           </div>
           <button class="modal-close-btn" id="closeProjectModalBtn">✕</button>
@@ -237,10 +246,6 @@
             <span class="field-hint" id="workDirStatusHint">Jeśli katalog zawiera plik shot_manifest_*.json, zostanie wczytany automatycznie.</span>
             <div id="projectScanPanel" class="project-scan" style="display: none;"></div>
           </div>
-          <div class="form-group" id="recentProjectsGroup" style="display: none;">
-            <label>Ostatnie projekty:</label>
-            <div id="recentProjectsList" class="recent-projects-list"></div>
-          </div>
 
           <div class="plates-section" id="modalPlatesSection" style="margin-top: 16px;">
             <div class="section-title">Plate'y ujęcia</div>
@@ -252,6 +257,7 @@
                 <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBeautyPlate" data-file="1" title="Wybierz plik (klatka albo wideo)">🎞️</button>
               </div>
               <span class="field-hint" id="beautyRangeHint"></span>
+              <div class="plate-repair" id="plateRepair-beauty"></div><!-- UI v4: repair of this plate (agent A2) -->
             </div>
             <div class="form-group" id="frameNumberingGroup">
               <label>Numeracja klatek <span class="optional-label">(tylko nowe ujęcie)</span>:</label>
@@ -262,6 +268,10 @@
               </div>
               <span class="field-hint">Inna pierwsza klatka = plate'y podlinkowane z nową numeracją w folderze roboczym (bez kopiowania); eksport też w tej numeracji.</span>
             </div>
+            <button type="button" class="btn btn-ghost btn-sm aux-plates-toggle" id="auxPlatesToggle" aria-expanded="false" title="Plate'y pomocnicze są opcjonalne: clear plate (miarka krawędzi), backlit (sylwetka), gotowa mapa głębi">
+              <span class="aux-plates-arrow">▸</span> + Plate'y pomocnicze <span class="aux-plates-hint">clear plate, backlit, głębia</span>
+            </button>
+            <div class="aux-plates-box" id="auxPlatesBox" hidden>
             <div class="form-group">
               <label for="inputCleanPlate">Clear plate (samo tło) <span class="optional-label">(opcjonalny – tylko miarka krawędzi, nigdy maska)</span>:</label>
               <div class="input-with-action">
@@ -269,6 +279,7 @@
                 <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputCleanPlate" title="Wybierz folder">📁</button>
                 <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputCleanPlate" data-file="1" title="Wybierz plik (klatka albo wideo)">🎞️</button>
               </div>
+              <div class="plate-repair" id="plateRepair-cleanplate"></div><!-- UI v4: repair of this plate (agent A2) -->
             </div>
             <div class="form-group">
               <label for="inputBacklitPlate">Backlit (X2, sylwetka) <span class="optional-label">(opcjonalny – źródło maski, gdy obiekt zasłania światło)</span>:</label>
@@ -277,15 +288,18 @@
                 <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBacklitPlate" title="Wybierz folder">📁</button>
                 <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBacklitPlate" data-file="1" title="Wybierz plik (klatka albo wideo)">🎞️</button>
               </div>
+              <div class="plate-repair" id="plateRepair-backlit"></div><!-- UI v4: repair of this plate (agent A2) -->
             </div>
             <div class="form-group">
-              <label for="inputDepthPlate">Głębia <span class="optional-label">(opcjonalny – gotowa mapa; inaczej policzy ją etap 0)</span>:</label>
+              <label for="inputDepthPlate">Głębia <span class="optional-label">(opcjonalny – gotowa mapa; inaczej policzy ją „Głębia” w plate'ach)</span>:</label>
               <div class="input-with-action">
                 <input type="text" id="inputDepthPlate" class="form-input" placeholder="Folder sekwencji lub plik z wzorcem ####">
                 <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputDepthPlate" title="Wybierz folder">📁</button>
                 <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputDepthPlate" data-file="1" title="Wybierz plik (klatka albo wideo)">🎞️</button>
               </div>
+              <div class="plate-repair" id="plateRepair-depth"></div><!-- UI v4: repair of this plate (agent A2) -->
             </div>
+            </div><!-- /auxPlatesBox -->
           </div>
         </div>
         <div class="modal-footer">
@@ -518,40 +532,43 @@
         </div>
         <div class="modal-body">
           <table class="shortcuts-table">
+            <tr><td colspan="2"><b>Projekt</b></td></tr>
+            <tr><td><kbd>Ctrl+S</kbd></td><td>Zapisz projekt (project.json; projekt zapisuje się też sam)</td></tr>
+            <tr><td><kbd>Ctrl+Shift+S</kbd></td><td>Zapisz jako… – kopia projektu w nowym folderze (pełna albo ustawienia + klucze)</td></tr>
+            <tr><td><kbd>Ctrl+O</kbd></td><td>Otwórz projekt</td></tr>
             <tr><td><kbd>Spacja</kbd></td><td>Odtwórz / zatrzymaj</td></tr>
             <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td>Klatka wstecz / w przód</td></tr>
             <tr><td><kbd>Shift+←</kbd> / <kbd>Shift+→</kbd></td><td>Poprzedni / następny klucz</td></tr>
-            <tr><td><kbd>Del</kbd> / <kbd>Backspace</kbd></td><td>Etap 1 SAM 3.1: usuń ostatni punkt klatki (bez punktów – usuń klucz; też 🔑✕ na pasku i dwuklik na znaczniku klucza); etap 2 CoTracker3: usuń klucze poprawek tej klatki; etap 4 ViTMatte: usuń klucz SAM 3.1 bieżącej klatki</td></tr>
-            <tr><td><kbd>Esc</kbd></td><td>Przerwij wielokąt; drugi raz – wyłącz narzędzie (samo przesuwanie)</td></tr>
+            <tr><td><kbd>Del</kbd> / <kbd>Backspace</kbd></td><td>Rdzeń (SAM 3.1): usuń ostatni punkt klatki (bez punktów – usuń klucz; też 🔑✕ na pasku i dwuklik na znaczniku klucza); Poprawki rdzenia (CoTracker3): usuń klucze poprawek tej klatki; ViTMatte: usuń klucz SAM 3.1 bieżącej klatki</td></tr>
+            <tr><td><kbd>Esc</kbd></td><td>Wyłącz narzędzie (samo przesuwanie)</td></tr>
             <tr><td><kbd>Home</kbd> / <kbd>End</kbd></td><td>Pierwsza / ostatnia klatka</td></tr>
             <tr><td><kbd>Shift+B</kbd> / <kbd>Shift+N</kbd></td><td>Zakres pracy (work area): początek / koniec w bieżącej klatce (też przeciąganie znaczników [ ] na osi czasu)</td></tr>
             <tr><td><kbd>Alt+X</kbd></td><td>Zakres pracy = całe ujęcie (też dwuklik na znaczniku)</td></tr>
             <tr><td><kbd>1</kbd> / <kbd>2</kbd></td><td>Piksel 1:1 / dopasuj do okna</td></tr>
             <tr><td><kbd>Kółko</kbd>, <kbd>LPM</kbd></td><td>Zoom w punkcie kursora, przesuwanie</td></tr>
             <tr><td><kbd>Alt</kbd> (przytrzymaj)</td><td>Łapka przy każdym narzędziu: przeciąganie przesuwa obraz, po puszczeniu Alt wraca wybrane narzędzie</td></tr>
-            <tr><td colspan="2"><b>Etap 1 – SAM 3.1 (wykryj + rdzeń)</b></td></tr>
-            <tr><td><kbd>G</kbd> / <kbd>R</kbd> (etap 1)</td><td>Narzędzie Punkt + / Punkt − (klik; PPM = odwrotny znak; klik na punkt = usuń; Esc = wyłącz – samo przesuwanie)</td></tr>
-            <tr><td><kbd>Enter</kbd> (etap 1)</td><td>„▶ Przelicz klatkę” (punkty / prompt → klucz SAM 3.1); przy otwartym wielokącie – zamknij wielokąt</td></tr>
+            <tr><td colspan="2"><b>Rdzeń – SAM 3.1 (wykryj + rdzeń)</b></td></tr>
+            <tr><td><kbd>G</kbd> / <kbd>R</kbd> (Rdzeń)</td><td>Narzędzie Punkt + / Punkt − (klik; PPM = odwrotny znak; klik na punkt = usuń; Esc = wyłącz – samo przesuwanie)</td></tr>
+            <tr><td><kbd>Enter</kbd> (Rdzeń)</td><td>„▶ Przelicz klatkę” (punkty / prompt → klucz SAM 3.1)</td></tr>
             <tr><td>Klik w ramkę</td><td>Po „Wykryj kandydatów”: ramki z numerami na obrazie – najechanie pokazuje maskę, klik wybiera kandydata</td></tr>
-            <tr><td><kbd>K</kbd> / <kbd>L</kbd> (etap 1)</td><td>Korekta + / Korekta −: klik w dziurę = dodaj tylko ten fragment, klik na wyciek = usuń tylko ten fragment (reszta maski bez zmian; klucz SAM 3.1)</td></tr>
-            <tr><td><kbd>P</kbd> (etap 1)</td><td>Wielokąt klucza SAM 3.1 (Enter zamyka, PPM na 1. punkcie = usuwający)</td></tr>
-            <tr><td colspan="2"><b>Etap 2 – CoTracker3 (pędzel poprawek)</b></td></tr>
-            <tr><td><kbd>G</kbd> / <kbd>R</kbd> / <kbd>E</kbd> (etap 2)</td><td>Pędzel Dodaj / Usuń / Zmaż poprawkę – kreska = klucz poprawki, CoTracker3 przenosi ją na inne klatki</td></tr>
-            <tr><td colspan="2"><b>Etapy 4–5 – strefy ViTMatte / Eksperymenty</b></td></tr>
-            <tr><td><kbd>G</kbd> / <kbd>R</kbd> / <kbd>P</kbd></td><td>Pędzel dodaj / pędzel usuń / wielokąt (Enter zamyka, PPM na 1. punkcie = usuwający); <kbd>L</kbd> (etap 4) = lupa</td></tr>
+            <tr><td><kbd>K</kbd> / <kbd>L</kbd> (Rdzeń)</td><td>Korekta + / Korekta −: klik w dziurę = dodaj tylko ten fragment, klik na wyciek = usuń tylko ten fragment (reszta maski bez zmian; klucz SAM 3.1)</td></tr>
+            <tr><td colspan="2"><b>Poprawki rdzenia – CoTracker3 (pędzel poprawek)</b></td></tr>
+            <tr><td><kbd>G</kbd> / <kbd>R</kbd> / <kbd>E</kbd> (Poprawki rdzenia)</td><td>Pędzel Dodaj / Usuń / Zmaż poprawkę – kreska = klucz poprawki, CoTracker3 przenosi ją na inne klatki</td></tr>
+            <tr><td colspan="2"><b>Strefy ViTMatte / Eksperymenty</b></td></tr>
+            <tr><td><kbd>G</kbd> / <kbd>R</kbd></td><td>Pędzel dodaj / pędzel usuń; <kbd>L</kbd> (ViTMatte) = lupa</td></tr>
             <tr><td><kbd>[</kbd> / <kbd>]</kbd>, <kbd>Shift</kbd> + przeciągnij</td><td>Rozmiar pędzla (Shift + przeciąganie w lewo / prawo na obrazie; też suwak w lewym pasku). Piórko: nacisk = grubość, gumka = usuń</td></tr>
             <tr><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Shift+Z</kbd></td><td>Cofnij / ponów (kreski, potem klucze)</td></tr>
-            <tr><td colspan="2"><b>Etapy 2–6 – widoki kontrolne masek</b></td></tr>
+            <tr><td colspan="2"><b>Widoki kontrolne masek</b></td></tr>
             <tr><td><kbd>C</kbd> (przytrzymaj)</td><td>Sam plate bez nakładki (beauty)</td></tr>
             <tr><td><kbd>O</kbd></td><td>Onion skin ±1: kontur maski z klatki −1 (czerwony) i +1 (niebieski) na bieżącej – ocena migotania krawędzi</td></tr>
-            <tr><td><kbd>M</kbd> (etapy 3–5)</td><td>Mapa migotania wersji (INFERNO) jako nakładka</td></tr>
-            <tr><td colspan="2"><b>Etapy 3–5 – wersje (MatAnyone2 / ViTMatte / Eksperymenty)</b></td></tr>
+            <tr><td><kbd>M</kbd> (krawędź)</td><td>Mapa migotania wersji (INFERNO) jako nakładka</td></tr>
+            <tr><td colspan="2"><b>Wersje (MatAnyone2 / ViTMatte / Eksperymenty)</b></td></tr>
             <tr><td><kbd>V</kbd></td><td>Comp: zmiana tła (czarne / białe / 18 % / szachownica / kolor)</td></tr>
             <tr><td><kbd>N</kbd></td><td>Następna flaga QA</td></tr>
-            <tr><td><kbd>A</kbd> / <kbd>B</kbd> (etapy 3–7)</td><td>Porównanie wersji: pokaż pole A / B; ten sam klawisz drugi raz = aktywna wersja ★ (poza etapami 3–7: B = aktywna ↔ poprzednia)</td></tr>
-            <tr><td><kbd>D</kbd> (etapy 3–7)</td><td>Różnica |A − B| na czerwono (D drugi raz = aktywna ★)</td></tr>
-            <tr><td><kbd>Q</kbd> (etapy 3, 4, 5, 7)</td><td>Podgląd pasa wł. / wył.</td></tr>
-            <tr><td colspan="2"><b>Etap 0 – Plate'y (clear plate / backlit)</b></td></tr>
+            <tr><td><kbd>A</kbd> / <kbd>B</kbd> (krawędź)</td><td>Porównanie wersji: pokaż pole A / B; ten sam klawisz drugi raz = aktywna wersja ★ (poza krawędzią: B = aktywna ↔ poprzednia)</td></tr>
+            <tr><td><kbd>D</kbd> (krawędź)</td><td>Różnica |A − B| na czerwono (D drugi raz = aktywna ★)</td></tr>
+            <tr><td><kbd>Q</kbd> (krawędź)</td><td>Podgląd pasa wł. / wył.</td></tr>
+            <tr><td colspan="2"><b>Plate'y (clear plate / backlit)</b></td></tr>
             <tr><td><kbd>C</kbd> (przytrzymaj)</td><td>Pokaż beauty (porównanie A/B)</td></tr>
           </table>
         </div>
@@ -606,6 +623,7 @@
   <script src="/static/mergematte.js"></script>
   <script src="/static/finaltouch.js"></script>
   <script src="/static/stage0.js"></script>
+  <script src="/static/plate_repair.js"></script>
   <script src="/static/depth.js"></script>
   <script src="/static/jobs.js"></script>
   <script src="/static/comfy_watch.js"></script>
@@ -622,5 +640,6 @@
   <script src="/static/about.js"></script>
   <script src="/static/report.js"></script>
   <script src="/static/deflicker.js"></script>
+  <script src="/static/project_menu.js"></script><!-- UI v4: „Projekt ▾” menu, start screen, project dialog modes (agent A1) -->
 </body>
 </html>

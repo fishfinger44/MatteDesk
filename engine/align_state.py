@@ -84,7 +84,7 @@ def stale_reason(recorded: Optional[Dict[str, Any]], now: Dict[str, Dict[str, An
             continue
         lab = LABEL.get(plate, plate)
         if n["aligned"] and not r.get("aligned"):
-            return f"liczone na niewyrównanym plate'cie {lab} – etap 0 zapisał wersję wyrównaną (_align){what}"
+            return f"liczone na niewyrównanym plate'cie {lab} – plate'y zapisały wersję wyrównaną (_align){what}"
         if n["aligned"] and r.get("aligned") and n.get("align_sig") != r.get("align_sig"):
-            return f"liczone na starszym wyrównaniu plate'u {lab} – etap 0 zmierzył go ponownie{what}"
+            return f"liczone na starszym wyrównaniu plate'u {lab} – zmierzono go ponownie{what}"
     return ""

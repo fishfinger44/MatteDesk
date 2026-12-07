@@ -57,7 +57,7 @@ BRUSH_SOURCE = "brush"     # zone params.source of the stage-2 brush corrections
 # (hard 0 / 1, stage 4 open right after stages 1 + 2), "matanyone" = the stage-3 version (default, the tested recipe),
 # "videomama" = the stage VideoMaMa version (2026-10-16)
 VITMATTE_BASES = ("matanyone", "core", "videomama")
-BASE_LABEL = {"matanyone": "wynik MatAnyone2, etap 3", "core": "maska 1+2, etapy 1 + 2", "videomama": "wynik VideoMaMa"}
+BASE_LABEL = {"matanyone": "wynik MatAnyone2", "core": "rdzeń + poprawki", "videomama": "wynik VideoMaMa"}
 
 
 def vitmatte_base(obj: Dict[str, Any]) -> str:
@@ -268,9 +268,9 @@ def stage_run(store: Any, name: str, stage: str, base: Optional[str] = None) -> 
         core_t = _mtime(od / "core" / "core.json") or 0.0
         if (_mtime(od / "runs" / run / "run.json") or 0.0) < core_t or rj.get("core_fix_sig") != mask_sig(store, name):
             return run, False, ("rdzeń albo poprawki pędzlem zmienione od ostatniego liczenia MatAnyone2" if stage == "matanyone"
-                                else "rdzeń albo poprawki pędzlem zmienione – maska 1+2 do przeliczenia")
+                                else "rdzeń albo poprawki pędzlem zmienione – rdzeń + poprawki do przeliczenia")
         if rj.get("settings_sig") != settings_sig(obj):
-            return run, False, "ustawienia krawędzi zmienione od ostatniego liczenia " + ("MatAnyone2" if stage == "matanyone" else "maski 1+2")
+            return run, False, "ustawienia krawędzi zmienione od ostatniego liczenia " + ("MatAnyone2" if stage == "matanyone" else "rdzenia + poprawek")
         if stage == "matanyone":
             why = aux_align_stale(store, rj, ("backlit",), " – „▶ Policz MatAnyone2” ponownie")
             if why:
@@ -474,8 +474,10 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
 
     st: Dict[str, str] = {}
     why: Dict[str, str] = {}
-    st["detect"] = "done" if keys else "todo"
-    if not keys:
+    # a computed core proves the object was picked: deleting every key afterwards keeps it usable (user report
+    # 2026-12-06: keys removed after experimenting, the core liked – every later stage was locked behind „Wykryj”)
+    st["detect"] = "done" if keys or core_t else "todo"
+    if st["detect"] == "todo":
         why["detect"] = "wskaż obiekt: „Wykryj” i wybierz kandydata (albo zapisz klucz)"
     st["crops"] = "done" if crops_t else "todo"
     core_ok = core_t is not None and core_t >= (crops_t or 0.0)
@@ -484,7 +486,8 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
             sig = json.loads((od / "core" / "core.json").read_text(encoding="utf-8")).get("keys_sig")
         except (OSError, ValueError):
             sig = None
-        core_ok = (sig == keys_signature(store, name)) if sig is not None else core_t >= key_t
+        # no key left = nothing to recompute the core from: the computed core is the kept result (a new key makes it stale)
+        core_ok = True if not keys else ((sig == keys_signature(store, name)) if sig is not None else core_t >= key_t)
     life_diff = life_changed(store, name, frame_range) if core_t else []
     core_ok = core_ok and not life_diff
     from engine.core_import import core_source
@@ -537,7 +540,7 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
         # every layer deleted after „Zastosuj poprawki”: core_fix/ still holds the deleted fixes and the group composition /
         # export „rdzeń (1+2)” read it – stale until rebuilt (user analysis 2026-10-30; the UI rebuilds it at once)
         st["cotracker"] = "stale"
-        why["cotracker"] = "maska 1+2 na dysku ma usunięte poprawki – „▶▶ Zastosuj poprawki” przelicza ją na sam rdzeń SAM 3.1"
+        why["cotracker"] = "rdzeń + poprawki na dysku ma usunięte poprawki – „▶▶ Zastosuj poprawki” przelicza ją na sam rdzeń SAM 3.1"
     elif not brush:
         st["cotracker"] = "done"
         why["cotracker"] = "brak poprawek pędzlem – etap opcjonalny (maska = rdzeń SAM 3.1)"
@@ -557,7 +560,7 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
     st["videomama"] = "done" if vv_ok else ("stale" if vv_run else "todo")
     why["videomama"] = vv_why or ("" if vv_run else "opcjonalny – „▶ Policz VideoMaMa” (kosmyki włosów, detal krawędzi)")
     if not vv_ok and vmm_base(obj) == "matanyone" and st["matanyone"] != "done":
-        why["videomama"] = "baza VideoMaMa = wynik MatAnyone2, a etap 3 nie jest policzony – najpierw MatAnyone2 albo baza „maska 1+2”"
+        why["videomama"] = "baza VideoMaMa = wynik MatAnyone2, a etap 3 nie jest policzony – najpierw MatAnyone2 albo baza „rdzeń + poprawki”"
     vbase = vitmatte_base(obj)
     vm_run, vm_ok, vm_why = stage_run(store, name, "vitmatte")
     st["vitmatte"] = "done" if vm_ok else ("stale" if vm_run else "todo")
@@ -566,7 +569,7 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
         why["vitmatte"] = vm_why
     elif not base_ok:   # the stage is open (2026-10-17), but the chosen base has no current result
         why["vitmatte"] = (f"baza {BASE_LABEL[vbase]} nie jest policzona – najpierw "
-                           f"{'etap 3 MatAnyone2' if vbase == 'matanyone' else 'etap VideoMaMa'} albo baza ViTMatte = maska 1+2")
+                           f"{'MatAnyone2' if vbase == 'matanyone' else 'VideoMaMa'} albo baza ViTMatte = rdzeń + poprawki")
     elif not vm_run:
         why["vitmatte"] = ("dodaj strefę ViTMatte (🖌 malowany pas albo cały obrys) i „Zastosuj na ujęcie”"
                            if not zone_dicts(od, ("matte",)) else f"„✚ Zastosuj na ujęcie” – strefy ViTMatte na bazie: {BASE_LABEL[vbase]}")
@@ -623,14 +626,28 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
         cover = {k: {"coverage": [], "missing_shot": [], "scope": "all"} for k in ("core", "final")}
     # a stage is locked while a stage it needs (NEEDS, transitively) is not done
     needs = needs_of(obj)
+    # an outdated core still covering the work area does not lock the later stages (user decision 2026-12-06): a key
+    # tried and judged worse, or a new key not worth recomputing – the edge / export run on the core already computed,
+    # with a warning on the stages that would use it
+    core_soft = st.get("core") == "stale" and not core_miss
+    core_warn = (f"⚠ rdzeń SAM 3.1 nieaktualny ({why.get('core') or 'klucze zmienione'}) – liczone z już policzonego rdzenia"
+                 if core_soft else "")
+
+    def ok(n: str) -> bool:
+        return st[n] == "done" or (n == "core" and core_soft)
 
     def root(s: str) -> Optional[str]:      # the first not-done stage `s` waits for (itself not locked)
         for n in needs[s]:
-            if st[n] != "done":
+            if not ok(n):
                 return root(n) or n
         return None
+
+    def uses_core(s: str) -> bool:
+        return any(n == "core" or uses_core(n) for n in needs[s])
     for s in ORDER:
         r = root(s)
+        if r is None and core_soft and uses_core(s) and st[s] != "done":
+            why[s] = core_warn + (f" · {why[s]}" if why.get(s) else "")
         if r is not None:
             st[s] = "locked"      # also a "done" optional stage (CoTracker without corrections) before the core
             # the lock reason wins over the stage's own note (e.g. "etap opcjonalny" of CoTracker before the core)
@@ -667,6 +684,7 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
             "brush_zones": len(brush), "exported": exp_ver,
             "final_touch": {"frames": ft_frames, "base": ft.get("base"), "sig": corrections_sig(ft), "finish": ft_fin},
             "stale_intervals": stale,
+            "core_soft": core_soft, "core_warn": core_warn,   # outdated core used by the later stages (2026-12-06)
             # the core is the user's external mask (engine/core_import.py): path, frame offset, threshold
             "core_import": imported}
 
@@ -684,7 +702,7 @@ def require(store: Any, name: str, work_dir: Path, stage: str, mplate: Optional[
             need.add(n)
             todo.extend(nd[n])
     for s in info["stages"]:
-        if s["id"] in need and s["state"] != "done":
+        if s["id"] in need and s["state"] != "done" and not (s["id"] == "core" and info.get("core_soft")):
             raise ValueError(f"Obiekt „{name}”: najpierw „{s['label']}”" + (f" – {s['why']}" if s["why"] else ""))
 
 

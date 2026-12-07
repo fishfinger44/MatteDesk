@@ -1,0 +1,83 @@
+/* UI v4 – agent a3_cutout only (docs/PLAN_UI_PROSTY.md, Fala 1). */
+
+/* ---- Part 1: 4 phases in the bar, the current phase's stages as tabs in a second row (#stageTabs) ---- */
+.stage-bar { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 0; }
+.stage-bar > .stage-object, .stage-bar > .stage-list, .stage-bar > .stage-hint { height: 40px; }
+.stage-bar > .stage-tabs { order: 10; flex: 1 0 100%; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 254px; box-sizing: border-box;
+  height: 30px; border-top: 1px solid var(--border-subtle); margin: 0 -16px; padding-right: 16px; }
+.stage-bar > .stage-tabs.empty { display: none; }
+.phase-item { padding: 4px 14px; font-size: 12.5px; }
+.phase-item .stage-label { font-weight: 600; }
+.phase-item .md-info { margin-left: 2px; }
+.stage-tab { display: flex; align-items: center; gap: 5px; padding: 4px 12px 5px; font-size: 12px; white-space: nowrap; cursor: pointer;
+  background: transparent; color: var(--text-muted); border: 1px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; }
+.stage-tab .stage-n { font-size: 10px; color: var(--text-dim, #777); }
+.stage-tab .stage-ic { font-size: 11px; }
+.stage-tab.done .stage-ic { color: #34d399; }
+.stage-tab.stale .stage-ic { color: #ff9a6b; }
+.stage-tab.stale { color: #ffd2bd; }
+.stage-tab:not(.disabled):not(.current):hover { background: var(--bg-hover); color: #fff; }
+.stage-tab.current { background: var(--bg-dark); color: #fff; border-color: var(--border-subtle); box-shadow: inset 0 2px 0 var(--accent-primary); }
+.stage-tab.disabled { opacity: .45; cursor: not-allowed; }
+.stage-tab.no-model { opacity: .6; font-style: italic; }
+.stage-tab .stage-menu { margin-left: 2px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--border-subtle); font-size: 11px; line-height: 16px; color: var(--text-main); }
+
+/* ---- Part 2: (i) in titles / labels; the Objects palette pinned to the right edge of the viewer ---- */
+.pane-title .md-info, .pp-head .md-info, .sec-title .md-info { margin-left: 6px; }
+.stage-pane .lbl-row { display: flex; align-items: center; gap: 2px; }
+.viewport-area.ol-dock { justify-content: flex-start; align-items: stretch; }
+.viewport-area.ol-dock > .canvas-wrapper { width: auto; flex: 1 1 auto; min-width: 0; }
+.other-layers.ol-pinned { position: relative; top: auto; right: auto; left: auto; flex: 0 0 auto; align-self: stretch;
+  width: 380px; min-width: 320px; max-width: 380px; overflow-y: auto; overflow-x: hidden; border-radius: 0; border-width: 0 0 0 1px;
+  background: var(--bg-panel); }
+.other-layers.ol-pinned .ol-grip { display: none; }
+.other-layers .ol-pin { opacity: .55; }
+.other-layers .ol-pin.active { opacity: 1; }
+
+/* the stage tabs as a group tied to their phase (user 2026-12-05): caption „1 · Zaznacz”, accent line on the left and top
+   coming down from the current phase; Zaznacz tabs = what the step does + the model as a small grey suffix */
+.stage-tabs .phase-tabs { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 100%; padding: 0 6px 0 8px;
+  border-left: 2px solid var(--accent-primary); background: linear-gradient(to bottom, rgba(232,183,74,.08), transparent); }
+.stage-tabs .phase-tabs::before { content: ''; position: absolute; left: -2px; top: -6px; width: 2px; height: 6px; background: var(--accent-primary); }
+.stage-tabs .phase-tabs-cap { align-self: center; margin-right: 6px; font-size: 10px; font-weight: 600; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--accent-primary); white-space: nowrap; }
+.stage-tab .stage-model { font-size: 10px; color: var(--text-dim, #777); margin-left: 2px; }
+.stage-tab.current .stage-model { color: var(--text-muted); }
+
+/* ---- UI v4 polish (user 2026-12-05: clearer, less information): phase tabs = a segmented control hanging from its phase
+   (accent connector), no engine names / numbers in the Zaznacz tabs; „＋ Nowy obiekt” stands out; quieter hint ---- */
+.stage-bar > .stage-tabs { height: 34px; align-items: center; border-top: 0; }
+.stage-tabs .phase-tabs { position: relative; display: inline-flex; align-items: stretch; gap: 0; height: 26px; padding: 2px;
+  border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-panel); }
+.stage-tabs .phase-tabs::before { content: ''; position: absolute; left: 18px; top: -9px; width: 2px; height: 8px;
+  background: var(--accent-primary); border-radius: 1px; }
+.stage-tabs .phase-tabs .stage-tab { border: 0; border-radius: 4px; padding: 0 14px; box-shadow: none; font-size: 12px; }
+.stage-tabs .phase-tabs .stage-tab.current { background: var(--accent-primary); color: #1a1a1a; font-weight: 600; box-shadow: none; }
+.stage-tabs .phase-tabs .stage-tab.current .stage-ic { color: #1a1a1a; }
+.stage-tabs .phase-tabs .stage-tab + .stage-tab { margin-left: 2px; }
+.stage-tabs .phase-tabs-cap, .stage-tab .stage-model { display: none; }
+.stage-object .obj-new { white-space: nowrap; font-weight: 600; padding: 3px 10px; }
+.stage-bar > .stage-hint { color: var(--text-dim, #777); font-size: 11px; }
+
+/* ViTMatte / BiRefNet palette „Strefa”: „Zaawansowane” collapsed by default (user decision 2026-12-06) */
+.zone-palette .zp-adv { border-top: 1px solid var(--border-subtle); margin-top: 4px; padding-top: 4px; }
+.zone-palette .zp-adv > summary { cursor: pointer; font-weight: 600; color: var(--text-dim); padding: 3px 0; user-select: none; }
+.zone-palette .zp-adv[open] > summary { color: var(--text); }
+.zone-palette .zp-adv > .zone-tune-sec:first-of-type { border-top: 0; }
+.zone-palette .zp-sub .md-info { margin-left: 4px; }
+
+/* Final Touch: clearer sections (user request 2026-12-06) – each section a card with a heading bar; the brush on its own palette */
+.ft-palette .ft-sec { background: rgba(255, 255, 255, .025); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 6px 8px 8px; margin-top: 8px; }
+.ft-palette .ft-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px 0 4px; padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle); font-size: 10px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-dim); }
+.ft-palette .ft-sec-h .md-export { position: static; text-transform: none; letter-spacing: 0; }
+.ft-brush-palette { top: auto; bottom: 10px; min-width: 200px; max-width: 240px; }
+.ft-brush-palette .pp-head .md-export { margin-left: auto; }
+.ft-brush-palette .pp-head { display: flex; align-items: center; gap: 6px; }
+.mm-palette #mmAutoOut { color: var(--accent, #f0c419); }
+
+/* band feathers (both) in every band palette: a softer slider colour than the band / inset sliders (user request 2026-12-06) */
+.band-feather-row input[type=range]:not(:disabled) { --rf-on: color-mix(in srgb, var(--accent-primary) 50%, #3a3a40); }
+.band-feather-row input[type=range]:not(:disabled):hover::-webkit-slider-thumb { background: color-mix(in srgb, var(--accent-primary) 70%, #ffffff 10%); }
+.mm-palette .mm-auto-bar { height: 4px; margin-top: 4px; border-radius: 2px; background: #3a3a40; overflow: hidden; }
+.mm-palette .mm-auto-bar i { display: block; height: 100%; background: var(--accent-primary); transition: width .2s; }

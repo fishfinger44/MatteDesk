@@ -10,7 +10,9 @@
   // first = folded first; the overlay look (colour / opacity of the mask) is used while working, the shot name is not
   // (user report 2026-10-22: the opacity slider was in "⋯" while the bar had room)
   // (the shot info left the top bar for the compare row, 2026-10-22)
-  const FOLD_ORDER = ['reportBtn', 'overlayStyle', 'plateSelectorPill'];
+  // UI v5 (2026-12-05): the Core / Edge layer sliders are used all the time – the plate pair folds before them
+  // (UI v5, 2026-12-05: the plate pair moved to the compare row – no longer in the header)
+  const FOLD_ORDER = ['reportBtn', 'overlayStyle'];
 
   // Pure part (unit-tested in node): fold items in order while `overflows()` says the bar is too wide.
   // `fold(item)` moves one item into the menu, `unfoldAll()` puts everything back. Returns the folded items.

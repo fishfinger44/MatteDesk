@@ -6,6 +6,7 @@
 // The maths follows engine/final_touch.py at the proxy size of the preview:
 //  - depth inside a stroke D = −SDF(uneven capsules of the path, as engine/keys.draw_variable_stroke) + GROW, at the
 //    pixel centres of the FULL plate resolution (pass A: one instance per segment, blend MAX, R16F plate-size texture);
+//  - stroke opacity `opacity` (absent = 1) multiplies m of the whole stroke (final_touch.stroke_mask_roi);
 //  - opacity g(D) = D > 0 ? smoothstep(clamp(max(1, D + OFF) / feather)) : 0, feather = rmax · (1 − hardness), < 0.5 = hard –
 //    the server's cv2 distance transform of the raster (GROW / OFF measured: the raster reaches ~0.5 px past the shape,
 //    the distance counts to the nearest outside pixel centre);
@@ -28,7 +29,8 @@
     const pts = st.p.map((q) => [+q[0], +q[1], Math.max(0.5, q.length >= 3 ? +q[2] : rDef)]);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y, r] of pts) { x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r); }
-    return { sign: MODE_SIGN[st.mode] ?? 0, F: rmax * (1 - h), pts, box: [x0 - 2, y0 - 2, x1 + 2, y1 + 2] };
+    const op = Math.max(0, Math.min(1, st.opacity == null ? 1 : +st.opacity));
+    return { sign: MODE_SIGN[st.mode] ?? 0, F: rmax * (1 - h), op, pts, box: [x0 - 2, y0 - 2, x1 + 2, y1 + 2] };
   }
   // signed distance of the hull of two discs (an "uneven capsule"; one disc inside the other = the bigger disc)
   function sdPiece(px, py, a, b) {
@@ -93,6 +95,7 @@
           let m = 0;
           for (const [yy, wy] of fy) for (const [xx, wx] of foot(i, sx, W)) m += wx * wy * g(D[(yy - iy0) * dw + xx - ix0], P.F);
           const k = j * PW + i;
+          m *= P.op;
           C[k] = P.sign * m + C[k] * (1 - m);
         }
       }
@@ -124,13 +127,13 @@
     layout(location=0) in vec2 corner; uniform vec4 box; uniform vec2 size;
     void main(){ gl_Position = vec4(mix(box.xy, box.zw, corner) / size * 2.0 - 1.0, 0.0, 1.0); }`;
   const FS_MASK = `#version 300 es
-    precision highp float; uniform highp sampler2D D; uniform vec2 sc; uniform ivec2 plate; uniform float F, off, sgn; out vec4 o;
+    precision highp float; uniform highp sampler2D D; uniform vec2 sc; uniform ivec2 plate; uniform float F, off, sgn, op; out vec4 o;
     float g(float d){ if (!(d > 0.0)) return 0.0; if (F < 0.5) return 1.0; float t = clamp(max(1.0, d + off) / F, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
     void main(){ vec2 j = floor(gl_FragCoord.xy); vec2 a = j * sc, e = (j + 1.0) * sc; float m = 0.0;
       int y1 = min(plate.y, int(ceil(e.y))), x1 = min(plate.x, int(ceil(e.x)));
       for (int y = int(floor(a.y)); y < y1; y++) { float wy = (min(float(y) + 1.0, e.y) - max(float(y), a.y)) / sc.y;
         for (int x = int(floor(a.x)); x < x1; x++) m += (min(float(x) + 1.0, e.x) - max(float(x), a.x)) / sc.x * wy * g(texelFetch(D, ivec2(x, y), 0).r); }
-      o = vec4(sgn * m, 0.0, 0.0, m); }`;
+      m *= op; o = vec4(sgn * m, 0.0, 0.0, m); }`;
   const FS_COMP = `#version 300 es
     precision highp float; uniform highp sampler2D B, Cc, L; uniform int ph; uniform vec3 lv; out vec4 o;
     void main(){ ivec2 q = ivec2(int(gl_FragCoord.x), ph - 1 - int(gl_FragCoord.y));
@@ -213,7 +216,7 @@
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, D.tex); gl.uniform1i(g.mask.u.D, 0);
     gl.uniform4f(g.mask.u.box, jx0, jy0, jx1, jy1); gl.uniform2f(g.mask.u.size, PW, PH);
     gl.uniform2f(g.mask.u.sc, W / PW, H / PH); gl.uniform2i(g.mask.u.plate, W, H);
-    gl.uniform1f(g.mask.u.F, P.F); gl.uniform1f(g.mask.u.off, OFF); gl.uniform1f(g.mask.u.sgn, P.sign);
+    gl.uniform1f(g.mask.u.F, P.F); gl.uniform1f(g.mask.u.off, OFF); gl.uniform1f(g.mask.u.sgn, P.sign); gl.uniform1f(g.mask.u.op, P.op);
     gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(g.vaoQuad); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);

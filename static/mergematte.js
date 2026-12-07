@@ -12,7 +12,8 @@
   let H = null;                                   // hooks of objects.js (via finaltouch.js)
   const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const M = { obj: null, info: null, knobs: null, on: false, rev: 0, putTimer: null, fetchTimer: null, seq: 0,
-              shown: null, pending: null, note: '' };
+              shown: null, pending: null, note: '', auto: false, autoKey: null, autoBusy: false, autoTimer: null, lastBg: null };
+  try { M.auto = localStorage.getItem('md_mm_auto') === '1'; } catch (e) { /* storage blocked */ }
   // section titles of the knob table's text knobs (the node's own English headings stay as tooltips)
   const SECTIONS = { t_alpha: 'Alfa', t_decon: 'Dekontaminacja', t_darken: 'Przyciemnienie krawędzi', t_match: 'Dopasowanie krawędzi',
                      t_wrap: 'Light wrap', t_bleed: 'Przenikanie koloru tła', t_edge: 'Rozmycie krawędzi', div: 'Całość' };
@@ -39,12 +40,14 @@
     return `<div class="pts-palette mm-palette" id="mmPalette" style="display:none">
       <div class="pp-head" title="MergeMatte = węzeł Nuke (Merge over z obróbką krawędzi). Ustawienia idą do eksportu .nk; alfa eksportu się nie zmienia. Przeciągnij, żeby przesunąć (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> MergeMatte <span class="muted">v01</span></div>
       <div class="pp-chk"><label class="chk" title="Podgląd MergeMatte w widoku Comp (wyłącz = zwykłe wycięcie, A/B)"><input type="checkbox" id="mmOn"> wł.</label>
+        <label class="chk" title="Auto wg tła: decontaminate / darken / match edge dobierane tak, żeby miękka krawędź bieżącej klatki była najbliżej czystej krawędzi (kolor obiektu × α + NOWE tło × (1 − α)) – miara „📏 Tło w krawędzi”. Liczy się od nowa przy każdej zmianie tła Comp (V, kolor, szachownica, BG). Alfa, light wrap / flare, bleed, edge blur i krzywa log zostają jak ustawione. Ręczna zmiana suwaka działa do następnej zmiany tła"><input type="checkbox" id="mmAuto"> auto wg tła</label>
         <button type="button" class="btn btn-ghost btn-xs" id="mmPresetDef" title="Wszystkie knoby = domyślne węzła">↺ domyślne</button>
         <button type="button" class="btn btn-ghost btn-xs" id="mmPresetSd" title="Zestaw startowy dla włosów na jasnym / kontrastowym tle: choke 6, decon 100 px, darken 23 px, match, wrap, flare, edge blur 2">preset włosy</button>
         ${UI.exportBtn('id="mmNuke"', "Węzeł MergeMatte z tymi ustawieniami do Nuke'a – schowek (Ctrl+V w grafie węzłów; wejścia: FG = plate z alfą, BG = tło) albo plik .nk w folderze obiektu", { float: false })}
         <button type="button" class="btn btn-ghost btn-xs" id="mmEdgeBg" title="Ile starego tła (np. jasnego nieba) zostaje w miękkiej krawędzi bieżącej klatki: średnia różnica koloru krawędzi (pas α 0,05–0,95) od czystej krawędzi (kolor wnętrza obiektu × α + nowe tło × (1 − α)), w % pełnej skali – zwykły Merge over i MergeMatte z tymi ustawieniami, na wybranym tle Comp. Jasność + = otoczka jaśniejsza od czystej krawędzi">📏 Tło w krawędzi</button></div>
       <div class="muted pp-hint" id="mmNote"></div>
       <div class="muted pp-hint" id="mmEdgeOut" style="display:none"></div>
+      <div class="muted pp-hint" id="mmAutoOut" style="display:none"></div>
       <div id="mmKnobs"></div>
     </div>`;
   }
@@ -60,7 +63,7 @@
       } else if (s.range === 'bool') {
         html += `<label class="chk" title="${esc(s.label)}${s.tip ? ' – ' + esc(s.tip) : ''}"><input type="checkbox" data-mm="${esc(s.name)}"> ${esc(s.name)}</label>`;
       } else if (s.range === 'enum') {
-        html += `<label class="zone-slider" title="${esc(s.label)}${s.tip ? ' – ' + esc(s.tip) : ''}. „z profilu plate'u” = profil koloru z etapu 0 (project.json), reszta = nadpisanie dla tego obiektu; krzywa idzie do eksportu .nk">Krzywa log
+        html += `<label class="zone-slider" title="${esc(s.label)}${s.tip ? ' – ' + esc(s.tip) : ''}. „z profilu plate'u” = profil koloru plate'ów (project.json), reszta = nadpisanie dla tego obiektu; krzywa idzie do eksportu .nk">Krzywa log
           <select data-mm="${esc(s.name)}" class="form-input input-sm" style="width:100%">${curveOptions()}</select></label>`;
       } else {
         const [lo, hi] = s.range;
@@ -113,6 +116,7 @@
       const b = box.querySelector(`[data-mmn="${el.dataset.mm}"]`); if (b && document.activeElement !== b) b.value = fmt(v);
     });
     $('mmOn').checked = !!M.on;
+    const au = $('mmAuto'); if (au) au.checked = !!M.auto;
   }
   let putBody = {};
   function schedulePut(body) {
@@ -251,6 +255,8 @@
     const v = V();
     if (!M.on || !inStage() || !M.info || !v || !v.projectData) return;
     const f = v.currentFrame, bg = bgOf || bgSpec(v), reg = wantedRegion(v, img);
+    M.lastBg = bg;
+    if (M.auto && !M.autoBusy && M.autoKey !== `${M.obj}|${bg}`) scheduleAuto();
     if (gpuOver(ctx, img, f, bg, reg.kp) && !(reg.kp > 1.01 && v.zoom > 1.0)) return;   // proxy = plate detail: GPU only
     const key = keyOf(f, reg, bg);
     if ((!M.shown || M.shown.key !== key) && M.pending !== key) fetchPreview(f, reg, bg, key);
@@ -287,6 +293,38 @@
       out.textContent = `Tło w krawędzi F${f}: zwykły over ${(+a.mean_abs).toFixed(1)} % → MergeMatte ${(+b.mean_abs).toFixed(1)} % (jasność ${sg(a.luma)} → ${sg(b.luma)}; ${a.band_px} px pasa${r.scale < 1 ? `, liczone w ${Math.round(r.scale * 100)} %` : ''})`;
     } catch (e) { out.className = 'muted pp-hint warn'; out.textContent = `Tło w krawędzi: ${e.message || e}`; }
   }
+  // „auto wg tła” (user request 2026-12-06): the server picks decon / darken / match for the Comp background of the current
+  // frame (engine/merge_matte_auto.py) and stores them; again whenever the Comp background changes (drawOver)
+  function scheduleAuto() { clearTimeout(M.autoTimer); M.autoTimer = setTimeout(() => runAuto(), 400); }
+  async function runAuto() {
+    const v = V(), name = M.obj, out = $('mmAutoOut');
+    if (!M.auto || !name || !v || M.autoBusy) return;
+    const f = v.currentFrame, bg = M.lastBg || bgSpec(v), key = `${name}|${bg}`;
+    M.autoBusy = true; M.autoKey = key;
+    const head = `Auto: dobieram krawędź do tła ${bg === 'bg' ? 'BG' : bg} (F${f})…`;
+    if (out) { out.style.display = ''; out.className = 'muted pp-hint'; out.innerHTML = `${esc(head)}<div class="mm-auto-bar"><i style="width:0%"></i></div>`; }
+    // progress of the server job (engine/merge_matte_auto progress → JOBS): a thin bar in the palette while it computes
+    let poll = setInterval(async () => {
+      try {
+        const js = await H.api('GET', '/api/jobs');
+        const j = (js.jobs || []).find((x) => x.kind === 'merge_matte_auto' && x.state === 'running');
+        const bar = out && out.querySelector('.mm-auto-bar i');
+        if (j && bar && j.total) bar.style.width = `${Math.min(100, Math.round(100 * j.done / j.total))}%`;
+      } catch (e) { /* the bar only */ }
+    }, 250);
+    try {
+      if (Object.keys(putBody).length) { clearTimeout(M.putTimer); const b = putBody; putBody = {}; await H.api('PUT', `/api/object/${encodeURIComponent(name)}/merge_matte`, b); }
+      const ftInfo = window.MD_FT && window.MD_FT.state && window.MD_FT.state.info;
+      const bq = ftInfo && ftInfo.base && ftInfo.base.run ? `&b=${encodeURIComponent(ftInfo.base.run)}` : '';
+      const r = await H.api('POST', `/api/object/${encodeURIComponent(name)}/merge_matte/auto/${f}?bg=${encodeURIComponent(bg)}${bq}`);
+      if (name !== M.obj) return;
+      M.knobs = r.knobs; M.on = r.on; syncValues(); M.rev++; refresh();
+      const a = r.auto, k = a.knobs;
+      if (out) out.textContent = `Auto (F${f}, tło ${bg === 'bg' ? 'BG' : bg}): tło w krawędzi ${(+a.before.mean_abs).toFixed(1)} % → ${(+a.after.mean_abs).toFixed(1)} % · decon ${fmt(k.decon)} / ${fmt(k.decon_spread)} px · darken ${fmt(k.darken)} / ${fmt(k.darken_width)} px · match ${fmt(k.match)}`;
+    } catch (e) {
+      if (out) { out.className = 'muted pp-hint warn'; out.textContent = `Auto: ${e.message || e}`; }
+    } finally { clearInterval(poll); poll = null; M.autoBusy = false; }
+  }
   function init(hooks) {
     H = hooks;
     const cw = $('canvasWrapper'); if (!cw) return;
@@ -297,6 +335,11 @@
       M.on = $('mmOn').checked; M.rev++;
       if (M.on) { M.note = 'Liczę podgląd MergeMatte…'; M.wait = true; }   // never a blank note between the click and the first draw
       schedulePut({ on: M.on }); note(); refresh();
+    });
+    $('mmAuto').addEventListener('change', () => {
+      M.auto = $('mmAuto').checked; M.autoKey = null;
+      try { localStorage.setItem('md_mm_auto', M.auto ? '1' : '0'); } catch (e) { /* storage blocked */ }
+      if (M.auto) runAuto(); else { const o = $('mmAutoOut'); if (o) o.style.display = 'none'; }
     });
     $('mmPresetDef').addEventListener('click', () => schedulePut({ reset: 'default' }));
     $('mmPresetSd').addEventListener('click', () => schedulePut({ reset: 'sh010' }));

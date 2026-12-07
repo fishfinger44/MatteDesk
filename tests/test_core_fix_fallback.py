@@ -40,7 +40,7 @@ def test_loader_marks_the_hole_in_the_log_once(tmp_path, caplog):
         assert load(1).max() == 0.0          # corrected frame
         assert load(2).min() == 1.0          # the fallback itself stays: the SAM 3.1 core
         assert load(3).min() == 1.0
-    msgs = [r.getMessage() for r in caplog.records if "maski 1+2" in r.getMessage()]
+    msgs = [r.getMessage() for r in caplog.records if "rdzenia + poprawek" in r.getMessage()]
     assert len(msgs) == 1 and "a" in msgs[0]
 
 

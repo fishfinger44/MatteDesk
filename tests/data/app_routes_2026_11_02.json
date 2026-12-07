@@ -246,6 +246,13 @@
  ],
  [
   [
+   "POST"
+  ],
+  "/api/project/save",
+  "save_project"
+ ],
+ [
+  [
    "GET"
   ],
   "/api/project/current",
@@ -432,6 +439,27 @@
   ],
   "/api/depth/export_nk",
   "export_depth_nk"
+ ],
+ [
+  [
+   "GET"
+  ],
+  "/api/plate/chain",
+  "plate_chain_status"
+ ],
+ [
+  [
+   "PUT"
+  ],
+  "/api/plate/chain/options",
+  "plate_chain_options"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/plate/chain/run",
+  "plate_chain_run"
  ],
  [
   [
@@ -705,6 +733,13 @@
   ],
   "/api/object/{name}/keys/{frame}",
   "delete_key"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/keys/{frame}/strip_brush",
+  "strip_brush_key"
  ],
  [
   [
@@ -1468,6 +1503,13 @@
   ],
   "/api/object/{name}/merge_matte/edge_bg/{frame}",
   "merge_matte_edge_bg"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/merge_matte/auto/{frame}",
+  "merge_matte_auto"
  ],
  [
   [

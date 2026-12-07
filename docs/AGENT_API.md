@@ -129,6 +129,22 @@ edge band preview before computing `GET /api/object/{o}/edge_preview/{f}?band_sc
 (PNG like view=alpha, headers X-MD-MB-Max-Px / Moving-Px / Run), applying it `POST /api/object/{o}/motion_blur {"run", "strength",
 "shutter_deg"}` → new version with `run.json.motion_blur`; the stage result (stage_runs) stays the stage result; GPU per `mb_device`.
 
+### Phases in the UI (UI v4, user decision 2026-12-04, `docs/PLAN_UI_PROSTY.md` p. 3)
+The bar shows 4 **phases**; the stages of the current phase are tabs under it. Only the UI layer changed: stage numbers
+(`ST.*`, the order of `STAGES` in `static/objects.js`), step ids in `GET /api/object/{o}/stages`, `NEEDS`, `stage_runs`,
+the model gate and every route stay as they were – agents keep using stage ids / numbers.
+
+| Phase (UI) | Stages (number · step id) |
+|---|---|
+| 1 · Zaznacz | 1 SAM 3.1 · `sam3` (detect + crops + core) · 2 CoTracker3 · `cotracker` |
+| 2 · Krawędź | 3 MatAnyone2 · `matanyone` · 4 VideoMaMa · `videomama` · 5 ViTMatte · `vitmatte` · (6 Eksperymenty · `final`, only with `feature_experiments`) · 7 LTX-2.5 · `ltx` |
+| 3 · Poprawki | 8 Final Touch · `final_touch` |
+| 4 · Eksport | 9 Eksport · `export` |
+
+Stage 0 Plate'y has no phase (the „Plate'y” view, `MD.openPlatesView()`). A group (`kind: group`) has no stages 1 + 2 (409):
+phase Zaznacz is greyed in the UI and a group opens on Krawędź. Eksperymenty is hidden while `GET /api/version` →
+`features.experiments` is false (default); its versions stay usable as export sources / bases.
+
 ## Typical flow (new shot → export)
 1. `open <katalog>` (or the wizard in the UI) → stage 0 in the UI (plates, proxies, alignment of the backlit / clear plate).
 2. Object: UI (name, prompt) → points / candidate (user) → "▶▶ Recompute whole" („▶▶ Przelicz nieaktualne”) (`POST /api/object/{o}/compute_all`: crops + core).
@@ -216,7 +232,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | GET | `/api/comfy/launch` | – | State of the ComfyUI start by MatteDesk: idle / starting / running / failed (+ how / error). |
 | POST | `/api/comfy/start` | – | Doctor button "Uruchom ComfyUI": start the chosen ComfyUI (Desktop app / ComfyUI from git) in the background. |
 | GET | `/api/comfy/health` | – | Banner 'ComfyUI nie odpowiada': up / down / busy + the launch state (polled every few seconds by comfy_watch.js). |
-| POST | `/api/comfy/reload` | – | Banner button 'Przeładuj ComfyUI': close a hung local ComfyUI on our port and start it again (no idle check – a job waiting on a dead ComfyUI fails by itself). |
+| POST | `/api/comfy/reload` | – | Banner button 'Przeładuj ComfyUI': start a closed ComfyUI again; a silent one is closed only when MatteDesk started it and the user confirmed (`force=1` after t |
 | GET | `/api/install/progress` | – | Live state of the running "Zainstaluj" (step, file, done/total bytes) - the Doctor polls it for the progress bar. |
 | POST | `/api/install/{what}` | when_idle | Doctor's "Zainstaluj" button (user-triggered): our Comfy node packages, third-party packs, weights, CoTracker3. |
 | POST | `/api/project/open` | when_idle |  |
@@ -224,10 +240,11 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | POST | `/api/dialog/pick_folder` | – |  |
 | POST | `/api/dialog/pick_file` | – | Native file picker (a single image / video: target background BG, MP4 plates); "" when cancelled. |
 | POST | `/api/project/inspect_working_dir` | – |  |
-| POST | `/api/project/scan` | – | moved `matte_desk/` without a manifest: objects + computed stages + beauty candidates (read only) |
-| POST | `/api/project/recover` | when_idle | creates the missing manifest (never overwrites), repoints project.json / outputs.json; then `open_or_create` |
+| POST | `/api/project/scan` | – |  |
+| POST | `/api/project/recover` | when_idle |  |
 | POST | `/api/project/open_or_create` | when_idle |  |
 | GET | `/api/project/recent` | – | Recently opened shot folders (config.local.json, newest first) for the project dialog. |
+| POST | `/api/project/save` | when_idle |  |
 | GET | `/api/project/current` | – |  |
 | POST | `/api/project/generate_proxies` | long_job |  |
 | GET | `/api/project/plates` | – |  |
@@ -254,6 +271,9 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | POST | `/api/depth/compute` | long_job |  |
 | GET | `/api/depth/report` | – |  |
 | POST | `/api/depth/export_nk` | – |  |
+| GET | `/api/plate/chain` | – |  |
+| PUT | `/api/plate/chain/options` | – |  |
+| POST | `/api/plate/chain/run` | long_job |  |
 | POST | `/api/object/{name}/preview_frame` | long_job (quiet) | SAM3_Detect on the crop of one frame (SPEC 6 pkt 2, < 3 s): quick loop before computing the shot. |
 | POST | `/api/object/{name}/points/{frame}` | long_job (quiet), object_edit | Stage 1 (Wykryj): the points of a frame ARE its key |
 | GET | `/api/object/{name}/edge_modes` | – | 'Krawędź' list (SPEC 5.5): Backlit only when a backlit plate exists |
@@ -293,6 +313,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | GET | `/api/object/{name}/frame/{frame}/tile` | – | Z8 / plan step 7: full-resolution crop [x, y, w, h] (plate px) of a mask of the object in `frame` as an 8-bit PNG: view=core (core/c_####.png) / key (keys/k_### |
 | POST | `/api/object/{name}/keys/{frame}` | object_edit | User key (SPEC 7.1): base (current core / SAM 3.1 preview) +/- brush strokes and polygons -> hard mask. |
 | DELETE | `/api/object/{name}/keys/{frame}` | object_edit |  |
+| POST | `/api/object/{name}/keys/{frame}/strip_brush` | object_edit | „Wyczyść pędzel” of the SAM 3.1 stage (user request 2026-12-06): the frame's hand-drawn key strokes go, the SAM 3.1 selection stays (engine/keys.KeyHistory.stri |
 | POST | `/api/object/{name}/correct/{frame}` | long_job (quiet), object_edit | Stage 3 local correction (user request 2026-10-12): change ONLY the clicked hole / leak of the current frame mask (its key, else the SAM 3.1 core) |
 | GET | `/api/object/{name}/keys` | – |  |
 | POST | `/api/object/{name}/undo` | object_edit |  |
@@ -376,7 +397,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | DELETE | `/api/group/{group}/members/{member}` | when_idle | Detach a member |
 | PUT | `/api/group/{group}/members/{member}/source` | when_idle | „Do grupy z:” of a member (core / matanyone / videomama / vitmatte / ltx / version / final_touch). |
 | PUT | `/api/object/{name}/mask_source` | when_idle | The mask of an object outside a group (user 2026-11-15) – the same choice as „Do grupy z:”: the default when it joins a group and in Cleanup (removed / protecte |
-| PUT | `/api/group/{group}` | when_idle | Seam of the group (↻ on the whole recompute). |
+| PUT | `/api/group/{group}` | when_idle | Seam of the group (↻ on the whole recompute); its mask (`mask`, user request 2026-11-30): the composition of the members + seams or a result computed on the who |
 | PUT | `/api/group/{group}/members/{member}/seam` | when_idle | A member's own seam reach (user decision 2026-10-29: hair small, a dress large); null = the group's seam |
 | PUT | `/api/group/{group}/members/{member}/on` | when_idle | Palette checkbox of a member (user decision 2026-10-29): switched off = out of the group's composition (alpha, preview, whole recompute input – ↻), still a memb |
 | DELETE | `/api/group/{group}` | when_idle | Ungroup: members become standalone (results untouched), the group's folder is deleted for good; with whole results and without ?confirm=1 -> 409 with the warnin |
@@ -402,6 +423,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | GET | `/api/object/{name}/merge_matte/nk` | – | The palette's „Nuke” button (user request 2026-10-30): the group with the object's knobs, pasteable in Nuke (`log_curve` = `project` written as the profile's cu |
 | GET | `/api/object/{name}/merge_matte/frame/{frame}` | – | k = the settings hash of the client (cache buster only); the knobs are read from final_touch.json. |
 | GET | `/api/object/{name}/merge_matte/edge_bg/{frame}` | – | „Tło w krawędzi” (PLAN_FINAL_TOUCH §11 step 5): the region's edge band before (plain Merge over) and after MergeMatte with the object's knobs – {before, after:  |
+| POST | `/api/object/{name}/merge_matte/auto/{frame}` | long_job (quiet) | „auto wg tła” (user request 2026-12-06): the edge knobs (decon, darken, match) that bring the frame's soft edge closest to a clean edge over THIS background; th |
 | GET | `/api/project/color_profile` | – | The plate colour profile of the shot: project.json `color_profile` (auto / curve id), the curve in use with its reason. |
 | PUT | `/api/project/color_profile` | – | Stored in project.json -> color_profile (never in the shot manifest); `auto` removes the override. |
 | GET | `/api/object/{name}/vram_forecast` | – | Forecast of the stage's peak GPU memory against the Comfy card (engine/vram_forecast.py). |

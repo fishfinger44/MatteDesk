@@ -1653,6 +1653,18 @@ canvas.edge-hot { cursor: pointer !important; }
 .pts-palette .pp-life .row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 .pts-palette .pp-life .row .btn { flex: 1; padding: 3px 6px; font-size: 11px; }
 .pts-palette .pp-hint { font-size: 10px; line-height: 1.35; }
+/* 2026-12-05: palette sections = title + value / action on one row, equal short buttons */
+.pts-palette .pp-sec-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.pts-palette .pp-sec-row .sec-title { margin: 0; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); }
+.pts-palette .pp-sec-row .btn { flex: none; padding: 3px 10px; font-size: 11px; }
+.pts-palette .life-val { font-size: 12px; color: var(--text-main); }
+.pts-palette .life-seg { flex-wrap: nowrap; gap: 0; border: 1px solid var(--border-subtle); border-radius: 5px; overflow: hidden; }
+.pts-palette .pp-life .life-seg .btn { flex: 1 1 0; border: 0; border-radius: 0; padding: 4px 4px; white-space: nowrap; }
+.pts-palette .pp-life .life-seg .btn + .btn { border-left: 1px solid var(--border-subtle); }
+.pts-palette { min-width: 250px; }
+.pts-palette .pp-btns .btn { white-space: nowrap; }
+.pts-palette .pp-life .life-seg .btn:not(:disabled) { color: var(--text-main); }
+.pts-palette .pp-life .life-seg .btn:not(:disabled):hover { background: var(--bg-hover); }
 /* MergeMatte palette (Final Touch, PLAN_FINAL_TOUCH §11): on the RIGHT of the view (user decision 2026-10-29) */
 .mm-palette { left: auto; right: 10px; width: 260px; max-height: calc(100% - 60px); overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; box-sizing: border-box; }
 .mm-palette .zone-slider b { min-width: 34px; text-align: right; }
@@ -2133,6 +2145,24 @@ body.mode-clean #stagePanel > :not(.c3-pane):not(#cleanupPanel) { display: none 
 .pts-palette.e6-palette #e5MembersL { display: flex; margin-top: 10px; }
 .pts-palette.e6-palette .pp-hint { margin-top: 5px; line-height: 1.4; }
 .pts-palette.e6-palette #st5Export { margin-top: 14px; }
+
+/* THE (i) button + popup (UI v4, user decision 2026-12-04; static/ui.js UI.info / infoBtn / infoText): long descriptions
+   live here, not in the panels. Change their look HERE only. */
+.md-info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0;
+  margin-left: 4px; vertical-align: middle; border: 1px solid var(--border-subtle); border-radius: 50%; background: transparent;
+  color: var(--text-muted); font: italic 600 10px/1 Georgia, serif; cursor: pointer; flex: none; }
+.md-info:hover { color: var(--accent-primary); border-color: var(--accent-primary); }
+.md-info-pop { position: fixed; z-index: 10001; max-width: 420px; padding: 10px 12px; background: var(--bg-card);
+  border: 1px solid var(--border-subtle); border-left: 3px solid var(--accent-primary); border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.45); color: var(--text-main); font: 12px/1.5 var(--font-sans); }
+.md-info-title { font-weight: 600; margin-bottom: 4px; }
+.md-info-body b { color: var(--text-main); }
+.md-info-body h4 { margin: 8px 0 3px; font-size: 12px; font-weight: 600; color: var(--accent-primary); }
+.md-info-body h4:first-child { margin-top: 0; }
+.md-info-body ul { margin: 0; padding-left: 16px; }
+.md-info-body li { margin: 2px 0; }
+.md-info-body kbd { display: inline-block; min-width: 14px; padding: 0 4px; margin: 0 1px; border: 1px solid var(--border-subtle); border-bottom-width: 2px; border-radius: 3px; background: var(--bg-darkest); font: 600 10px/15px var(--font-mono); text-align: center; color: var(--text-main); }
+.md-info-body .md-info-note { margin: 8px 0 0; color: var(--text-muted); font-size: 11px; }
 
 /* Cleanup 3D steps C1-C6 (static/cleanup3d.js, docs/PLAN_CLEANUP_3D.md section 2) */
 .c3-palette { width: 280px; max-width: 300px; max-height: calc(100% - 60px); overflow-y: auto; overflow-x: hidden; box-sizing: border-box; }

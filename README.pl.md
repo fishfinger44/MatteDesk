@@ -10,7 +10,7 @@ Raz naprawiasz plate'y. Generujesz maski alfa wielu obiektów – narzędzie lic
 
 `SAM3.1` · `CoTracker3` · `MatAnyone2` · `VideoMaMa` · `BiRefNet / ViTMatte` · `Sapiens2` · `LTX 2.5 Alpha Gen` · `ComfyUI` · `Nuke / After Effects` · `API dla agentów + CLI` · `100% lokalnie, bez chmury, LLM niepotrzebny`
 
-[![Pobierz dla Windows](https://img.shields.io/badge/%E2%AC%87%20Pobierz%20dla%20Windows-instalator-e8a33d?style=for-the-badge)](https://github.com/fishfinger44/MatteDesk/releases/download/v0.65/MatteDesk-0.65-setup.exe)
+[![Pobierz dla Windows](https://img.shields.io/badge/%E2%AC%87%20Pobierz%20dla%20Windows-instalator-e8a33d?style=for-the-badge)](https://github.com/fishfinger44/MatteDesk/releases/download/v0.70/MatteDesk-0.70-setup.exe)
 
 Windows 10 / 11 · karta NVIDIA (CUDA): **minimum 12 GB VRAM, zalecane 24 GB** (etap 7 LTX-2.5 wymaga 24 GB + 64 GB RAM) · przycisk pobiera instalator – wszystkie wersje: [Releases](https://github.com/fishfinger44/MatteDesk/releases/latest) – zielony przycisk **Code → Download ZIP** daje tylko kod źródłowy (patrz [INSTALL_WINDOWS.txt](INSTALL_WINDOWS.txt))
 
@@ -80,23 +80,27 @@ W kodzie nie ma ścieżek ani parametrów konkretnego ujęcia – wszystko pocho
 
 ```mermaid
 flowchart LR
-    A[Ujęcie<br/>EXR / PNG / wideo] --> P[0 Plate'y<br/>kontrola · naprawa · wyrównanie<br/>deflicker · kamera · głębia]
-    P --> S[1 SAM3<br/>punkty / prompt → rdzeń]
-    S --> B[2 CoTracker<br/>pędzel poprawek, opcjonalnie]
-    B --> M[3 MatAnyone<br/>miękka krawędź]
-    M --> V[4 VideoMaMa<br/>kosmyki włosów]
-    V --> T[5 BiRefNet / ViTMatte<br/>pas krawędzi]
-    T --> X[6 Eksperymenty<br/>bazy · QA · poprawka krawędzi]
-    X --> L[7 LTX<br/>alfa generatywna, opcjonalnie]
-    L --> F[8 Final Touch<br/>pędzel · poziomy · motion blur]
-    F --> E[9 Eksport<br/>alpha + Nuke]
+    A[Nowy projekt<br/>folder + Beauty] --> P[Naprawa plate'ów<br/>QA · odszumianie · deflicker<br/>wyrównanie · kamera · głębia]
+    P --> S[1 Zaznacz<br/>SAM 3.1 · CoTracker3]
+    S --> E[2 Krawędź<br/>MatAnyone2 · VideoMaMa<br/>ViTMatte / BiRefNet · LTX-2.5]
+    E --> F[3 Poprawki<br/>Final Touch]
+    F --> X[4 Eksport<br/>alfa + Nuke]
     S -.->|zła klatka: klucz| S
 ```
 
-Każdy obiekt przechodzi przez pasek etapów **0 Plate'y · 1 SAM 3.1 · 2 CoTracker3 · 3 MatAnyone2 · 4 VideoMaMa · 5 ViTMatte / BiRefNet · 6 Eksperymenty ·
-7 LTX-2.5 · 8 Final Touch · 9 Eksport**. Etapy 2 i 4–8 są opcjonalne; Eksport jest dostępny od razu po rdzeniu SAM 3.1, a źródło wybierasz (rdzeń, MatAnyone2,
-VideoMaMa, ViTMatte / BiRefNet, LTX-2.5, Final Touch albo dowolna wersja). Panel każdego etapu mówi, co robi i do czego jest najlepszy. Pasek pokazuje, co jest gotowe,
-a co wymaga przeliczenia po Twojej poprawce; cofanie jest zawsze dostępne, a każda zmiana tworzy nową wersję do porównania (A / B / różnica).
+**Start:** bez otwartego projektu podgląd pokazuje dwa duże przyciski, **Nowy projekt** i **Otwórz projekt**. Menu **Projekt ▾**:
+Nowy… · Otwórz… · Ostatnie · Plate'y… · Zapisz · Zapisz jako… (Ctrl+O / Ctrl+S / Ctrl+Shift+S). Nowy projekt potrzebuje tylko folderu
+roboczego i plate'u Beauty; **+ Plate'y pomocnicze** dodaje clear plate, backlit i głębię. Naprawę wybiera się pod każdym plate'em, liczy się
+w tle jednym łańcuchem (QA → `_fix` → odszumianie / deflicker → wyrównanie clear plate'u; backlitu nigdy nie wyrównujemy); oflagowane klatki
+czekają na Twoją decyzję w widoku **Plate'y**. Po utworzeniu projektu samo otwiera się okno **Nowy obiekt**.
+
+Potem każdy obiekt przechodzi przez **cztery fazy: 1 Zaznacz · 2 Krawędź · 3 Poprawki · 4 Eksport**; faza pokazuje swoje etapy jako
+zakładki (Zaznacz: SAM 3.1, CoTracker3 · Krawędź: MatAnyone2, VideoMaMa, ViTMatte / BiRefNet, LTX-2.5). Etap bez zainstalowanego modelu
+jest wyszarzony z powodem. Eksport jest dostępny od razu po rdzeniu SAM 3.1, źródło wybierasz (rdzeń, MatAnyone2, VideoMaMa, ViTMatte /
+BiRefNet, LTX-2.5, Final Touch albo dowolna wersja). Długie opisy są pod małym **(i)** przy etapie, silniku lub opcji. Pasek faz pokazuje,
+co gotowe, a co do przeliczenia po poprawce; cofanie działa zawsze, każda zmiana to nowa wersja do porównania z poprzednią (A / B / różnica).
+Etap Eksperymenty jest ukryty (`"feature_experiments": true` w `config.local.json` go przywraca). Tryb **Czyszczenie** ma własne fazy:
+1 Co usunąć · 2 Wypełnienie · 3 Wersje (+ 4 Czyszczenie 3D, gdy włączone).
 
 ---
 
@@ -126,7 +130,7 @@ Naprawione klatki trafiają do osobnej sekwencji `<plate>_fix/` w kodowaniu źr�
 reszta klatek to dowiązania twarde, więc nie kopiuje się gigabajtów. **Nic nie jest zapisywane bez Twojego potwierdzenia.**
 Sekwencja `_fix` to kompletny, naprawiony plate RGB – wczytujesz go wprost w Nuke'u / After Effects (sam eksport MatteDesk zapisuje tylko alfę).
 
-### 🧰 Przygotowanie plate'ów (etap 0)
+### 🧰 Przygotowanie plate'ów (Projekt → Plate'y…)
 - **Wyrównanie** backlitu i clear plate'u do beauty (dopasowanie lokalne CoTracker3 → siatka przesunięć `align/grid_<plate>/`, < 1 MB/kl.; w Nuke'u STMap z siatki, eksport `.nk`),
 - **Deflicker i odszumianie** – migotanie usuwane w przestrzeni liniowej, bez spłaszczania zamierzonych zmian światła; jeden przycisk
   mierzy plate i ustawia parametry, podgląd 1024 px i kontrola treści (bez duchów) przed pełnym liczeniem, 4K bez braku pamięci,

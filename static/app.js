@@ -7,6 +7,41 @@
 
 const readApiResponse = window.UI.read;
 
+// The Doctor's install actions: key = item.action -> [installer id, what it does / downloads]. Module level (2026-12-06):
+// read by the Doctor and by the „Pobierz całość” window of a locked stage (viewer.offerStageInstall)
+const DOCTOR_ACTIONS = {
+    install_ffmpeg: ['ffmpeg', 'Wymagane teraz: TAK – wczytywanie ujęć wideo (MP4 / MOV) i podglądy. Instaluje ffmpeg przez winget (Gyan.FFmpeg, ok. 100 MB, akceptuje jego licencję w Twoim imieniu); gdy winget nie działa – pobiera paczkę portable z gyan.dev do bin/ffmpeg MatteDesk. Ścieżka trafia do config.local.json.'],
+    install_git: ['git', 'Wymagane teraz: TAK – Doktor klonuje nim węzły ComfyUI z GitHuba (MatAnyone2, VideoHelperSuite, DepthCrafter) i instaluje CoTracker3. Instaluje Git for Windows przez winget (Git.Git, ok. 60 MB, akceptuje jego licencję w Twoim imieniu); Windows może zapytać o zgodę administratora.'],
+    install_nodes: ['nodes', 'Kopiuje węzły PlateMatte i MatAnyone2-Keyframes do custom_nodes ComfyUI (stara wersja → backups/).'],
+    install_cotracker: ['cotracker', 'Instaluje pakiet CoTracker3 w Pythonie ComfyUI (< 1 MB, PyTorch ComfyUI zostaje bez zmian) i pobiera wagi scaled_offline.pth (97 MB). CoTracker3 liczy się potem na GPU przez ComfyUI.'],
+    install_vitmatte: ['vitmatte', 'Wymagane teraz: NIE – silnik ViTMatte (krawędź) (wagi tylko niekomercyjne); bez niego krawędź ViTMatte liczy BiRefNet_HR-matting / Lucida. Pobiera wagi ViTMatte (hustvl/vitmatte-base-composition-1k, ~390 MB) do cache Hugging Face; transformers doinstaluje w Pythonie ComfyUI tylko, jeśli ich brak. ViTMatte liczy się potem na GPU w Pythonie ComfyUI.'],
+    install_birefnet: ['birefnet', 'Wymagane teraz: TAK – silnik krawędzi ViTMatte (wagi MIT, do pracy komercyjnej; zostaje, gdy ViTMatte jest usunięty). Pobiera BiRefNet_HR-matting (444 MB) i Lucida (885 MB) do cache Hugging Face; timm (~3 MB, czasem kornia / einops) doinstaluje w Pythonie ComfyUI tylko, jeśli ich brak – PyTorch ComfyUI bez zmian.'],
+    install_sapiens2: ['sapiens2', 'Wymagane teraz: NIE – opcjonalny przycisk „Zaproponuj pas (Sapiens2)” przy punktach pasa (tylko ludzie). Pobiera wagi Sapiens2-seg-0.4B (1,63 GB) do cache Hugging Face; potrzebuje transformers ≥ 5 w Pythonie ComfyUI (Doktor go nie aktualizuje). Licencja Sapiens2 License (Meta): komercyjnie OK, zakaz nadzoru / biometrii / deepfake.'],
+    install_sam3: ['sam3','Pobiera wagi SAM 3.1 (sam3.1_multiplex_fp16.safetensors, ~1,7 GB) z huggingface.co/Comfy-Org/sam3.1 do models/checkpoints.'],
+    install_matanyone2_weights: ['matanyone2_weights', 'Pobiera wagi MatAnyone2 (matanyone2.pth, ~135 MB) z github.com/pq-yang/MatAnyone2 do models/matanyone2.'],
+    install_matanyone2_node: ['matanyone2_node', 'Klonuje węzeł ComfyUI-MatAnyone2 (github.com/spiritform/comfy-matanyone2) do custom_nodes ComfyUI (jeśli go nie ma), instaluje jego wymagania i uruchamia jego install.py w Pythonie ComfyUI (pakiet matanyone2 z GitHub pq-yang/MatAnyone2, hydra-core, thinplate; kilka MB, PyTorch bez zmian).'],
+    install_lama: ['lama', 'Pobiera big-lama.pt (~196 MB) do models/inpaint (opcjonalne).'],
+    restart_comfy: ['restart_comfy', 'Restartuje ComfyUI (przez ComfyUI-Manager) i czeka, aż wstanie (zwykle 30–90 s). Niezapisane zmiany w oknie ComfyUI przepadną.'],
+    install_depthcrafter_nodes: ['depthcrafter_nodes', 'Klonuje węzły DepthCrafter (github.com/akatz-ai/ComfyUI-DepthCrafter-Nodes) do custom_nodes ComfyUI i instaluje ich wymagania. Wymagane teraz: nie (tylko funkcja „Głębia”). Do czego: mapa głębi ujęcia. Model ok. 4–6 GB pobierze się sam przy 1. użyciu.'],
+    install_vhs_nodes: ['vhs_nodes', 'Wymagane teraz: TAK – ujęcia 8-bitowe (PNG/JPG) w SAM 3.1, MatAnyone2 i strefach (węzeł VHS_LoadImagesPath). Klonuje ComfyUI-VideoHelperSuite (github.com/Kosinkadink/ComfyUI-VideoHelperSuite, ok. 1 MB) do custom_nodes ComfyUI i instaluje jego wymagania w Pythonie ComfyUI (imageio-ffmpeg ok. 30 MB; opencv zwykle już jest).'],
+    install_inpaint_nodes: ['inpaint_nodes', 'Klonuje comfyui-inpaint-nodes (github.com/Acly) do custom_nodes ComfyUI (opcjonalne).'],
+    install_videomama: ['videomama', 'Wymagane teraz: nie – tylko „VideoMaMa” (opcjonalny). Do czego: kosmyki włosów i detal krawędzi z rdzenia + poprawek. Klonuje węzeł ComfyUI-VideoMaMa (github.com/okdalto/ComfyUI-VideoMaMa) do custom_nodes ComfyUI i pobiera 7,1 GB wag (UNet VideoMaMa 6,1 GB z huggingface.co/SammyLim/VideoMaMa + image encoder i VAE SVD-xt 1,5 GB) do models/videomama. Po instalacji węzła – restart ComfyUI.'],
+    install_flux3_klein: ['flux3_klein', 'Wymagane teraz: nie – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „FLUX 3 Image Klein + LoRA Restore”; bez niego zostaje LaMa). Pobiera ok. 20,3 GB: model flux3-image-klein-bf16 11,1 GB → models/diffusion_models, koder qwen3vl_4b_bf16 8,9 GB → models/text_encoders, VAE flux2-vae 0,34 GB → models/vae, z huggingface.co/black-forest-labs/flux-3-image-klein-comfy (przerwane pobieranie wznawia się). Repozytorium „gated”: wymaga logowania do Hugging Face („hf auth login”) i akceptacji dostępu na stronie modelu. Wymaga ComfyUI ≥ 0.41.'],
+    install_klein_restore_lora: ['klein_restore_lora', 'Wymagane teraz: nie – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „FLUX 3 Image Klein + LoRA Restore”). Pobiera LoRA Restore dla FLUX 3 Image Klein (flux-3-image-klein-restore.safetensors, 161 MB) z huggingface.co/ausboss/FLUX-3-Image-Klein-Restore-LoRA do models/loras.'],
+    install_prompt_assist: ['prompt_assist', 'Wymagane teraz: nie – tylko „✨ Popraw opis” w palecie Inpaint (C1): lokalny asystent tłumaczy opis na angielski i przepisuje go według zasad MiniMax-H3 / Wan 2.2 Fun VACE / Qwen-Image-2.1, patrząc na klatkę z zaznaczonym obiektem. Pobiera 8,9 GB (Qwen/Qwen3-VL-4B-Instruct, bf16) z huggingface.co do models/LLM/Qwen3-VL-4B-Instruct (przerwane pobieranie wznawia się). Liczy w Pythonie ComfyUI, model wyładowywany po 3 min bezczynności. Licencja Apache-2.0. Restart ComfyUI niepotrzebny.'],
+    install_qwen21: ['qwen21', 'Wymagane teraz: nie – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „Qwen-Image-2.1”, zalecany do usuwania obiektu z dużych obszarów; bez niego zostają LaMa i FLUX 3 Image Klein + LoRA Restore). Pobiera ok. 17,3 GB: model qwen_image_2.1_int8_convrot 7,3 GB → models/diffusion_models, koder qwen3vl_8b_int8_convrot 9,4 GB → models/text_encoders, VAE qwen_image_2.1_vae_bf16 0,68 GB → models/vae, z huggingface.co/Comfy-Org/Qwen-Image-2.1 (przerwane pobieranie wznawia się). Licencja Qwen Research License – tylko niekomercyjnie.'],
+    install_colmap: ['colmap', 'Wymagane teraz: nie – przyszłe liczenie kamery 3D w trybie Czyszczenie (COLMAP + CoTracker3). Pobiera oficjalną paczkę COLMAP 4.2.1 z CUDA (colmap-x64-windows-cuda.zip, ok. 415 MB) z github.com/colmap/colmap, sprawdza sumę SHA-256 i rozpakowuje do bin/colmap MatteDesk.'],
+    install_comfy_update: ['comfy_update', 'Aktualizuje ComfyUI z gita: zapamiętuje obecną wersję (do cofnięcia), git pull (tylko szybkie przewinięcie – przy lokalnych zmianach nic nie robi), instaluje zależności ComfyUI z przypiętym PyTorchem (CUDA bez zmian). Potem restart ComfyUI. Węzły dodatkowe mogą wymagać aktualizacji – Doktor pokaże, które się nie ładują; „Cofnij aktualizację ComfyUI” wraca do poprzedniej wersji.'],
+    install_comfy_rollback: ['comfy_rollback', 'Cofa ComfyUI do wersji zapamiętanej przed aktualizacją (git reset --keep) i instaluje jej zależności z przypiętym PyTorchem. Potem restart ComfyUI.'],
+    install_seedvr2: ['seedvr2', 'Wymagane teraz: nie – tylko „SeedVR2: podbij klucze karty” w Czyszczeniu 3D. Klonuje węzeł ComfyUI-SeedVR2_VideoUpscaler (github.com/numz) do custom_nodes ComfyUI, instaluje jego wymagania w Pythonie ComfyUI z przypiętym PyTorchem (kilka MB, PyTorch bez zmian) i pobiera wagi wg karty – seedvr2_ema_3b_fp8 (3,4 GB) poniżej 16 GB VRAM, seedvr2_ema_7b_sharp_fp8 (8,2 GB) od 16 GB – + VAE (0,5 GB) z huggingface.co/numz/SeedVR2_comfyUI do models/SEEDVR2 (przerwane pobieranie wznawia się). Też „⤴ Upscale” wersji w Inpaint (C1). Restart ComfyUI niepotrzebny.'],
+    install_vace: ['vace', 'Wymagane teraz: nie – tylko silnik „Wan 2.2 Fun VACE” w Inpaint (C1), alternatywa dla MiniMax-H3 na kartach 12 GB. Klonuje węzeł ComfyUI-GGUF (github.com/city96) do custom_nodes ComfyUI (wymagania w Pythonie ComfyUI, PyTorch przypięty), pobiera dwa eksperty Wan2.2-VACE-Fun-A14B Q4_K_S (2 × 10,6 GB, razem z LoRA Lightning 2 × 1,23 GB do „szybko – 4 kroki”) z huggingface.co/QuantStack/Wan2.2-VACE-Fun-A14B-GGUF do models/diffusion_models oraz – jeśli ich nie ma – koder umt5_xxl_fp8 (6,7 GB) i wan_2.1_vae (0,25 GB). Licencja Apache-2.0. Po instalacji restart ComfyUI.'],
+    install_ltx_inpaint: ['ltx_inpaint', 'Wymagane teraz: nie – tylko silnik „LTX-2.5” w Inpaint (C1). Pobiera IC-LoRA in-/outpainting (ltx-2.3-22b-ic-lora-in-outpainting-0.9, 1,31 GB) z huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting do models/loras. Repo „gated”: zaloguj się do Hugging Face („hf auth login”) i zaakceptuj licencję LTX-2.x na stronie repo. Reszta = pliki LTX-2.5. Licencja LTX-2.x Community (darmowo do 10 mln USD przychodu/rok).'],
+    install_vace_lightning: ['vace_lightning', 'Wymagane teraz: nie – przyspiesza silnik „Wan 2.2 Fun VACE” w Inpaint (C1) ok. 5–10 razy (4 kroki przy CFG 1 zamiast 20 przy CFG 3,5), kosztem trochę szczegółu. Pobiera LoRA lightx2v 4-step T2V v1.1 high + low (2 × 1,23 GB) z huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged do models/loras. Licencja Apache-2.0. Restart ComfyUI niepotrzebny.'],
+    install_void: ['void', 'Wymagane teraz: nie – tylko „VOID – wypełnienie ujęcia” w Czyszczeniu 3D. VOID działa natywnie w ComfyUI (≥ 0.45, bez repozytorium i venv). Pobiera z huggingface.co/Comfy-Org/void-model: void_pass1 (11,1 GB) do models/diffusion_models i cogvideox_vae (0,4 GB) do models/vae; koder t5xxl_fp16 (9,8 GB) do models/text_encoders tylko, gdy żadnego t5xxl nie ma (przerwane pobieranie wznawia się).'],
+    install_ltx: ['ltx', 'Wymagane teraz: nie – tylko „LTX-2.5 Alpha-Gen” (opcjonalny). Do czego: generatywna alfa włosów, dymu, rozmycia ruchu. Pobiera ok. 40 GB (transformer int8 21,5 GB, Gemma int8 15,4 GB, VAE 1,8 GB, LoRA Alpha-Gen 1,3 GB) z huggingface.co/Lightricks do models/ (przerwane pobieranie wznawia się). Wymaga logowania do Hugging Face („hf auth login”) i „Agree and Access” na stronach Lightricks/LTX-2.5 i Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen.'],
+};
+
+
 class MatteDeskViewer {
   constructor() {
     this.canvas = document.getElementById('mainCanvas');
@@ -282,7 +317,7 @@ class MatteDeskViewer {
     const pill = document.getElementById('plateSelectorPill');
     const alignCompareBar = () => {
       if (!cmpBar || !cmpInner || !pill) return;
-      const folded = pill.classList.contains('in-more-menu') || !pill.offsetParent;
+      const folded = pill.classList.contains('in-more-menu') || !pill.offsetParent || cmpInner.contains(pill);   // UI v5: the pair sits in this row
       const barL = cmpBar.getBoundingClientRect().left;
       const x = folded ? 16 : Math.round(pill.getBoundingClientRect().left - barL);
       // the shot info sits first in this row (2026-10-22): the margin counts from its right edge
@@ -415,7 +450,8 @@ class MatteDeskViewer {
         this.panY = e.clientY - this.panStartY;
         this.render();
       }
-      if (this.compare.mode === 'wipe') this.canvas.style.cursor = this.nearWipe(e) ? 'col-resize' : '';
+      // near the wipe line = col-resize, else the current tool's cursor (objects.js toolCursor), not the hand
+      if (this.compare.mode === 'wipe') this.canvas.style.cursor = this.nearWipe(e) ? 'col-resize' : (window.MD && window.MD.toolCursor ? window.MD.toolCursor() : '');
 
       // Update HUD cursor position on plate
       const rect = this.canvas.getBoundingClientRect();
@@ -514,15 +550,9 @@ class MatteDeskViewer {
     document.getElementById('toolZoomFitBtn').addEventListener('click', () => this.fitToScreen());
     document.getElementById('toolZoom100Btn').addEventListener('click', () => this.setZoom100());
 
-    // Project Modal
-    document.getElementById('openProjectModalBtn').addEventListener('click', () => {
-      this.openProjectModal.style.display = 'flex';
-      this.loadRecentProjects();
-      if (!this.workDirInput.value && this.projectLoaded && this.currentWorkDir) {
-        this.workDirInput.value = this.currentWorkDir;
-        this.inspectWorkingDir(this.currentWorkDir);
-      }
-    });
+    // Project Modal – opened by the „Projekt ▾” menu / start screen (static/project_menu.js -> showProjectModal(mode))
+    const auxToggle = document.getElementById('auxPlatesToggle');
+    if (auxToggle) auxToggle.addEventListener('click', () => this.setAuxPlatesOpen(document.getElementById('auxPlatesBox').hidden));
     document.getElementById('closeProjectModalBtn').addEventListener('click', () => {
       this.openProjectModal.style.display = 'none';
     });
@@ -747,32 +777,56 @@ class MatteDeskViewer {
     }
   }
 
-  async loadRecentProjects() {
-    const group = document.getElementById('recentProjectsGroup');
-    const list = document.getElementById('recentProjectsList');
-    if (!group || !list) return;
-    try {
-      const res = await fetch('/api/project/recent');
-      const data = await res.json();
-      const items = data.recent || [];
-      list.innerHTML = '';
-      items.forEach((it) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'btn btn-secondary btn-sm recent-project-btn';
-        b.textContent = (it.exists ? '' : '⚠ ') + it.work_dir;
-        b.title = it.exists ? 'Wstaw do pola katalogu' : 'Katalog nie istnieje na dysku';
-        b.addEventListener('click', () => {
-          this.workDirInput.value = it.work_dir;
-          this.inspectWorkingDir(it.work_dir);
-        });
-        list.appendChild(b);
-      });
-      group.style.display = items.length ? '' : 'none';
-    } catch (e) {
-      console.warn('Could not load recent projects', e);
-      group.style.display = 'none';
+  // UI v4 (docs/PLAN_UI_PROSTY.md p. 2): the project dialog in three modes. 'new' = empty (folder + Beauty), 'open' =
+  // empty, the folder picked first (the scan panel shows a moved matte_desk/), 'plates' = the open project's plates
+  // (its folder fixed). The auxiliary plates (clear plate / backlit / depth) fold under „+ Plate'y pomocnicze” and
+  // unfold when the project already has one. `workDir` (optional): a folder to put in and inspect (the recent list).
+  showProjectModal(mode = 'open', workDir = '') {
+    this.projectDialogMode = mode;
+    const plates = mode === 'plates' && this.projectLoaded ? ((this.manifest || {}).plates || {}) : {};
+    const set = (el, v) => { if (el) el.value = v || ''; };
+    set(this.workDirInput, mode === 'plates' ? this.currentWorkDir : workDir);
+    set(this.inputBeautyPlate, plates.beauty);
+    set(this.inputCleanPlate, plates.cleanplate || plates.clean_plate);
+    set(this.inputBacklitPlate, plates.backlit);
+    set(this.inputDepthPlate, plates.depth);
+    if (window.MD_PROJECT_SCAN) window.MD_PROJECT_SCAN.hide();
+    if (this.beautyRangeHint) { this.beautyRangeHint.textContent = ''; this.beautyRangeHint.className = 'field-hint'; }
+    if (this.workDirStatusHint) {
+      this.workDirStatusHint.textContent = mode === 'plates' ? 'Folder otwartego projektu. Zmienione plate\'y trafią do project.json (manifest ujęcia zostaje bez zmian).'
+        : 'Jeśli katalog zawiera plik shot_manifest_*.json, zostanie wczytany automatycznie.';
+      this.workDirStatusHint.className = 'field-hint';
     }
+    const keep = document.querySelector('input[name="frameNumbering"][value="keep"]');
+    if (keep) { keep.checked = true; this.inputFirstFrame.disabled = true; }
+    if (this.frameNumberingGroup) this.frameNumberingGroup.style.display = mode === 'plates' ? 'none' : '';
+    if (this.workDirInput) this.workDirInput.readOnly = mode === 'plates';
+    if (this.btnBrowseWorkDir) this.btnBrowseWorkDir.style.display = mode === 'plates' ? 'none' : '';
+    const title = document.getElementById('projectModalTitle');
+    if (title) title.textContent = { new: 'Nowy projekt ujęcia', open: 'Otwórz projekt ujęcia', plates: "Plate'y projektu" }[mode] || 'Projekt ujęcia';
+    const ok = document.getElementById('confirmOpenProjectBtn');
+    if (ok) ok.textContent = { new: 'Utwórz projekt', plates: "Zapisz plate'y" }[mode] || 'Otwórz projekt';
+    this.syncAuxPlates(true);
+    this.openProjectModal.style.display = 'flex';
+    if (mode !== 'plates' && workDir) this.inspectWorkingDir(workDir);
+    else if (mode === 'plates' && this.inputBeautyPlate.value) this.inspectBeautyRange();
+    setTimeout(() => { if (mode !== 'plates' && this.workDirInput) this.workDirInput.focus(); }, 0);
+  }
+
+  setAuxPlatesOpen(open) {
+    const box = document.getElementById('auxPlatesBox');
+    const btn = document.getElementById('auxPlatesToggle');
+    if (!box || !btn) return;
+    box.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.classList.toggle('open', !!open);
+  }
+
+  // unfold the auxiliary plates when a field has a path (a manifest / the project with them); `reset` folds them otherwise
+  syncAuxPlates(reset = false) {
+    const any = [this.inputCleanPlate, this.inputBacklitPlate, this.inputDepthPlate].some((el) => el && el.value.trim());
+    if (any) this.setAuxPlatesOpen(true);
+    else if (reset) this.setAuxPlatesOpen(false);
   }
 
   async browseWorkingDir() {
@@ -878,6 +932,7 @@ class MatteDeskViewer {
           if (this.inputDepthPlate) this.inputDepthPlate.value = plates.depth || '';
           if (this.frameNumberingGroup) this.frameNumberingGroup.style.display = 'none';   // numbering = the manifest's
           if (this.beautyRangeHint) this.beautyRangeHint.textContent = `Klatki ${info.first}–${info.last} (manifest)`;
+          this.syncAuxPlates(true);
         } else {
           // no manifest: a moved matte_desk/ folder (or the folder itself picked) – static/project_scan.js
           if (window.MD_PROJECT_SCAN && await window.MD_PROJECT_SCAN.check(this, dirPath)) {
@@ -897,6 +952,7 @@ class MatteDeskViewer {
           if (det.backlit && this.inputBacklitPlate && !this.inputBacklitPlate.value) this.inputBacklitPlate.value = det.backlit;
           if (det.depth && this.inputDepthPlate && !this.inputDepthPlate.value) this.inputDepthPlate.value = det.depth;
           if (this.inputBeautyPlate && this.inputBeautyPlate.value) this.inspectBeautyRange();
+          this.syncAuxPlates();
         }
       }
     } catch (e) {
@@ -956,6 +1012,8 @@ class MatteDeskViewer {
         this.currentWorkDir = workDir;
         this.applyOpened(data);
         this.showToast(`Projekt ${data.manifest?.shot || ''} otwarty pomyślnie`);
+        // static/project_menu.js: after „Nowy…” the „＋ Nowy obiekt” window (only a project without objects)
+        window.dispatchEvent(new CustomEvent('md-project-dialog-done', { detail: { mode: this.projectDialogMode || 'open', data } }));
       } else {
         alert(`Błąd otwierania projektu: ${api.error}`);
       }
@@ -986,8 +1044,9 @@ class MatteDeskViewer {
     this.currentFrame = this.firstFrame;
 
     this.shotNameDisplay.textContent = m.shot || 'Ujęcie';
-    this.shotRangeDisplay.textContent = `F${this.firstFrame} - F${this.lastFrame} (${this.lastFrame - this.firstFrame + 1} kl.)`;
-    this.shotResDisplay.textContent = `${m.plate_w}x${m.plate_h} (${m.colorspace || 'ACES'})`;
+    this.shotRangeDisplay.textContent = `F${this.firstFrame}–${this.lastFrame}`;   // UI v4 (2026-12-05): short, no bold
+    this.shotResDisplay.textContent = `${m.plate_w}×${m.plate_h} · ${m.colorspace || 'ACES'}`;
+    this.shotRangeDisplay.title = `${this.lastFrame - this.firstFrame + 1} kl.`;
     this.hudPlateRes.textContent = `${m.plate_w}x${m.plate_h}`;
 
     // Update plate selector
@@ -1704,7 +1763,7 @@ class MatteDeskViewer {
     if (m === 'loading') { this._cmpNote = 'Wczytywanie maski…'; return null; }
     if (!m) this._cmpNote = obj && obj.name ? (obj.matteNote || `„${obj.name}”: brak alpha i rdzenia w F${f} – samo tło`) : 'Wybierz obiekt (lista Obiekt) – bez maski widać samo tło';
     else {   // which mask the cut-out uses (it follows the selected stage, objects.js matteFor)
-      const src = { core: 'rdzeń SAM 3.1', key: 'klucz SAM 3.1', core_fix: 'maska 1+2' }[m.kind] || (m.run ? `wersja ${m.run}` : 'alpha');
+      const src = { core: 'rdzeń SAM 3.1', key: 'klucz SAM 3.1', core_fix: 'rdzeń + poprawki' }[m.kind] || (m.run ? `wersja ${m.run}` : 'alpha');
       this._cmpNote = `„${m.group || obj.name}”${m.group ? ' (grupa ze szwem)' : ''} F${f}: wycięcie – ${src}`;
     }
     // cached per frame / matte / background; the image objects are compared too (a recomputed mask = a new Image)
@@ -1855,6 +1914,11 @@ class MatteDeskViewer {
         this._launchFailShown = true;
         this.uiDialog({ title: 'Nie udało się uruchomić ComfyUI', tone: 'error', html: this.esc(ls.error || '') });
       }
+      // someone else owns ComfyUI / it is busy (2026-12-03): not an error, MatteDesk only connects – said once
+      if (ls.state === 'blocked' && !this._launchFailShown) {
+        this._launchFailShown = true;
+        this.uiDialog({ title: 'ComfyUI – nie uruchamiam drugiego', html: this.esc(ls.error || '') });
+      }
     } catch (e) { /* older server */ }
     try {
       const res = await fetch('/api/doctor');
@@ -1900,6 +1964,71 @@ class MatteDeskViewer {
 
   // ---- in-app dialogs (no window.confirm / alert: Chrome lets the user block those, then buttons silently do nothing)
   esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+  gbText(gb) {   // „ok. 20,5 GB” / „~20.5 GB” by the UI language (window.mdLang, static/i18n.js)
+    const pl = window.mdLang === 'pl';
+    const n = gb >= 1 ? (+gb).toFixed(1) : String(Math.max(1, Math.round(gb * 1024)));
+    return `${pl ? 'ok. ' : '~'}${pl ? n.replace('.', ',') : n} ${gb >= 1 ? 'GB' : 'MB'}`;
+  }
+
+  // „Zainstaluj wszystko” of one engine block (Doctor) and „Pobierz całość” of a locked stage: one confirmation listing
+  // every missing part (what it downloads, licence, VRAM on this card), then the parts in turn. true = it ran.
+  async runInstallBatch({ title, intro, acts, gb, btn, okLabel }) {
+    const T = window.mdT || ((x) => x);
+    const warn = (a) => (!a.vr ? '' : `<div style="margin-bottom:4px;color:${a.vr.level === 'spill' ? '#f0a03a' : '#f87171'};">${this.esc(T(`⚠ Na tej karcie (${a.vr.card_gb} GB VRAM):`))} <b>${this.esc(T(a.vrHead))}</b> – ${this.esc(T(a.vr.text))}${a.vrEst ? ' ' + this.esc(T(a.vrEst.trim())) : ''}</div>`);
+    const ok = await this.uiDialog({
+      title, ok: okLabel || (gb ? `Zainstaluj wszystko (${this.gbText(gb)})` : 'Zainstaluj wszystko'), cancel: 'Anuluj', tone: acts.some((a) => a.vr) ? 'warn' : 'info',
+      html: `<div style="margin-bottom:8px;">${intro ? `${intro}<br>` : ''}${this.esc(T('Silnik działa tylko z kompletem – instaluję wszystkie brakujące części po kolei:'))}</div>`
+        + `<ol style="margin:0 0 10px 18px;padding:0;">${acts.map((a) => `<li style="margin-bottom:6px;">${warn(a)}${this.esc(T(a.text))}${a.lic ? `<br><small style="color:${a.nc ? '#f87171' : 'var(--text-muted)'};">${this.esc(T('Licencja:'))} ${this.esc(a.lic)}${a.nc ? ' ' + this.esc(T('(NIE do pracy komercyjnej)')) : ''} – ${this.esc(T('pobierając, akceptujesz ją.'))}</small>` : ''}</li>`).join('')}</ol>`
+        + (gb ? `<div style="margin-bottom:8px;font-weight:600;">${this.esc(T('Razem do pobrania:'))} ${this.gbText(gb)}</div>` : '') + this.restartNote() });
+    if (!ok) return false;
+    if (btn) btn.disabled = true;
+    const results = [];
+    for (const a of acts) {
+      if (btn) btn.textContent = `Instaluję: ${a.what}…`;
+      try {
+        const resp = await this.installWithProgress(a.what);
+        if (resp.ok && resp.data.restart_comfy) this.comfyRestartPending = true;
+        results.push({ what: a.what, ok: resp.ok && resp.data.success !== false, lines: resp.ok ? (resp.data.log || []) : [resp.data.detail] });
+      } catch (err) { results.push({ what: a.what, ok: false, lines: [String(err)] }); }
+    }
+    await this.showInstallResults(results);
+    return true;
+  }
+
+  // a click on a stage locked for a missing model (user request 2026-12-06): what must be downloaded for it to work and
+  // „Pobierz całość” with the size – the stage's engine block of the Doctor (engine/stage_models.INSTALL_GROUP)
+  async offerStageInstall(groupKey, stageLabel) {
+    const T = window.mdT || ((x) => x);
+    window.UI.toast(T('Sprawdzam, czego brakuje…'), 2500);
+    let data;
+    try { data = await window.UI.api('GET', '/api/doctor'); } catch (e) { window.UI.toast(String(e.message || e), 6000); return; }
+    const g = (data.groups || []).find((x) => x.key === groupKey);
+    const SOLO = ['restart_comfy', 'comfy_update', 'comfy_rollback'];
+    const acts = [];
+    for (const it of data.items.filter((i) => i.group === groupKey && i.status !== 'ok' && i.action)) {
+      const act = DOCTOR_ACTIONS[it.action];
+      if (!act || SOLO.includes(act[0]) || acts.some((a) => a.what === act[0])) continue;
+      const vr = it.vram && it.vram.level !== 'ok' ? it.vram : null;
+      acts.push({ what: act[0], text: act[1], lic: it.license || '', nc: !!it.license_nc, gb: it.install_gb || 0, vr,
+                  vrHead: !vr ? '' : vr.level === 'spill' ? 'Przelewa się do RAM-u' : vr.level === 'unstable' ? 'Niestabilnie' : 'Nie zmieści się',
+                  vrEst: vr && vr.basis === 'estimate' ? ' (szacunek)' : '' });
+    }
+    const name = (g && g.title) || stageLabel;
+    if (!acts.length) {
+      const restart = data.items.some((i) => i.group === groupKey && i.details && i.details.needs_restart);
+      const go = await this.uiDialog({ title: `${stageLabel}: ${name}`, tone: 'warn', ok: 'Otwórz Doktora', cancel: 'Zamknij',
+        html: this.esc(T(restart ? 'Pliki są pobrane – ComfyUI musi się zrestartować, żeby je załadować (Doktor → „Zrestartuj ComfyUI”).'
+          : 'Doktor nie ma automatycznej instalacji tej części – zobacz opis i link „Pobierz” w Doktorze.')) });
+      if (go) { this.doctorModal.style.display = 'flex'; this.fetchDoctorReport(); }
+      return;
+    }
+    const gb = (g && g.size_gb) || acts.reduce((s, a) => s + (a.gb || 0), 0);
+    const ran = await this.runInstallBatch({ title: `${stageLabel} wymaga pobrania: ${name}`, acts, gb,
+      intro: `<b>${this.esc(T('Ten etap działa dopiero po pobraniu silnika.'))}</b>`,
+      okLabel: gb ? `Pobierz całość (${this.gbText(gb)})` : 'Pobierz całość' });
+    if (ran) { this.checkDoctorStatus(); if (window.MD_OBJ && window.MD_OBJ.reload) window.MD_OBJ.reload(); }
+  }
 
   restartNote() {
     return '<div style="margin-top:10px;padding:10px 12px;border:2px solid var(--accent-warning);border-radius:6px;background:rgba(240,112,58,.14);">'
@@ -2004,6 +2133,8 @@ class MatteDeskViewer {
       const rows = [...root.querySelectorAll('tr.doctor-row')];
       let n = 0;
       rows.forEach((r) => { const on = this.doctorRowShown(r.dataset.module, r.dataset.vram, ms.value, vs.value); r.style.display = on ? '' : 'none'; if (on) n++; });
+      root.querySelectorAll('.doc-grp').forEach((g) => { g.style.display = [...g.querySelectorAll('tr.doctor-row')].some((r) => r.style.display !== 'none') ? '' : 'none'; });
+      root.querySelectorAll('.doc-cat').forEach((c) => { c.style.display = [...c.querySelectorAll('.doc-grp')].some((g) => g.style.display !== 'none') ? '' : 'none'; });
       const cnt = root.querySelector('#doctorFilterCount');
       if (cnt) cnt.textContent = n === rows.length ? '' : window.mdT(`pokazane ${n} z ${rows.length}`);
       try { localStorage.setItem('md_doctor_filter', JSON.stringify({ mod: ms.value, vram: vs.value })); } catch (e) { /* storage blocked */ }
@@ -2020,12 +2151,20 @@ class MatteDeskViewer {
     let w;
     try { w = await window.UI.api('GET', '/api/config/weights'); } catch (e) { return ''; }
     const q = (v) => String(v || '').replace(/"/g, '&quot;');
-    return `<div id="weightsBox" style="margin-top:8px;padding-top:8px;border-top:1px solid #3c3c42;">
-      <b>Wagi poza ComfyUI</b> <span style="color:var(--text-muted);">(ViTMatte, BiRefNet, Sapiens2 – cache Hugging Face)</span><br>
-      folder: <input id="weightsDir" size="46" value="${q(w.source === 'config.local.json' ? w.path : '')}" placeholder="domyślnie: ${q(w.default)} (${q(w.default_source)})" ${inp}>
-      <label style="margin-left:6px;"><input type="checkbox" id="weightsMove" checked> przenieś już pobrane</label>
-      <button class="btn btn-secondary" id="weightsSave" style="margin-left:6px;padding:2px 10px;font-size:12px;">Zapisz</button>
-      <div style="margin-top:4px;color:var(--text-muted);">Teraz: ${this.esc(w.path)} (${this.esc(w.source)}) · zajęte ${w.used_gb} GB · wolne na dysku ${w.free_gb ?? '?'} GB${w.active ? '' : ' · <span style="color:var(--accent-warning);">zacznie działać po restarcie MatteDesk</span>'}. Puste pole = domyślny.</div>
+    const T = window.mdT || ((x) => x);   // the source names come from the server (engine/config.hf_home_default)
+    return `<div id="weightsBox" class="doc-set-card">
+      <div class="doc-set-h">Wagi poza ComfyUI <span class="doc-set-sub">ViTMatte, BiRefNet, Sapiens2 – cache Hugging Face</span></div>
+      <div class="doc-set-grid">
+        <label for="weightsDir">Folder</label>
+        <div class="doc-set-row"><input id="weightsDir" class="doc-set-in wide" value="${q(w.source === 'config.local.json' ? w.path : '')}" placeholder="domyślnie: ${q(w.default)}" ${inp}>
+          <label class="doc-set-chk"><input type="checkbox" id="weightsMove" checked> przenieś już pobrane</label>
+          <button class="btn btn-secondary doc-set-save" id="weightsSave">Zapisz</button></div>
+        <span>Teraz</span>
+        <div class="doc-set-info"><code>${this.esc(w.path)}</code> <span>(${this.esc(T(w.source))})</span></div>
+        <span>Miejsce</span>
+        <div class="doc-set-info">zajęte ${w.used_gb} GB · wolne na dysku ${w.free_gb ?? '?'} GB${w.active ? '' : ' · <span style="color:var(--accent-warning);">zacznie działać po restarcie MatteDesk</span>'}</div>
+      </div>
+      <div class="doc-set-note">Puste pole = folder domyślny: ${q(T(w.default_source))}.</div>
     </div>`;
   }
 
@@ -2075,38 +2214,10 @@ class MatteDeskViewer {
           <option value="runs">działa (także z przelewaniem)</option><option value="warn">tylko z ostrzeżeniem VRAM</option></select></label>
         <span id="doctorFilterCount" style="color:var(--text-muted);"></span>
       </div>`;
-      html += '<table style="width:100%; border-collapse:collapse; font-size:12px;">';
-      const ACTIONS = {
-        install_ffmpeg: ['ffmpeg', 'Wymagane teraz: TAK – wczytywanie ujęć wideo (MP4 / MOV) i podglądy. Instaluje ffmpeg przez winget (Gyan.FFmpeg, ok. 100 MB, akceptuje jego licencję w Twoim imieniu); gdy winget nie działa – pobiera paczkę portable z gyan.dev do bin/ffmpeg MatteDesk. Ścieżka trafia do config.local.json.'],
-        install_git: ['git', 'Wymagane teraz: TAK – Doktor klonuje nim węzły ComfyUI z GitHuba (MatAnyone2, VideoHelperSuite, DepthCrafter) i instaluje CoTracker3. Instaluje Git for Windows przez winget (Git.Git, ok. 60 MB, akceptuje jego licencję w Twoim imieniu); Windows może zapytać o zgodę administratora.'],
-        install_nodes: ['nodes', 'Kopiuje węzły PlateMatte i MatAnyone2-Keyframes do custom_nodes ComfyUI (stara wersja → backups/).'],
-        install_cotracker: ['cotracker', 'Instaluje pakiet CoTracker3 w Pythonie ComfyUI (< 1 MB, PyTorch ComfyUI zostaje bez zmian) i pobiera wagi scaled_offline.pth (97 MB). CoTracker3 liczy się potem na GPU przez ComfyUI.'],
-        install_vitmatte: ['vitmatte', 'Wymagane teraz: NIE – silnik ViTMatte w etapie 5 (wagi tylko niekomercyjne); bez niego etap 5 liczy BiRefNet_HR-matting / Lucida. Pobiera wagi ViTMatte (hustvl/vitmatte-base-composition-1k, ~390 MB) do cache Hugging Face; transformers doinstaluje w Pythonie ComfyUI tylko, jeśli ich brak. ViTMatte liczy się potem na GPU w Pythonie ComfyUI.'],
-        install_birefnet: ['birefnet', 'Wymagane teraz: TAK – silnik krawędzi etapu 5 (wagi MIT, do pracy komercyjnej; zostaje, gdy ViTMatte jest usunięty). Pobiera BiRefNet_HR-matting (444 MB) i Lucida (885 MB) do cache Hugging Face; timm (~3 MB, czasem kornia / einops) doinstaluje w Pythonie ComfyUI tylko, jeśli ich brak – PyTorch ComfyUI bez zmian.'],
-        install_sapiens2: ['sapiens2', 'Wymagane teraz: NIE – opcjonalny przycisk „Zaproponuj pas (Sapiens2)” przy punktach pasa (tylko ludzie). Pobiera wagi Sapiens2-seg-0.4B (1,63 GB) do cache Hugging Face; potrzebuje transformers ≥ 5 w Pythonie ComfyUI (Doktor go nie aktualizuje). Licencja Sapiens2 License (Meta): komercyjnie OK, zakaz nadzoru / biometrii / deepfake.'],
-        install_sam3: ['sam3','Pobiera wagi SAM 3.1 (sam3.1_multiplex_fp16.safetensors, ~1,7 GB) z huggingface.co/Comfy-Org/sam3.1 do models/checkpoints.'],
-        install_matanyone2_weights: ['matanyone2_weights', 'Pobiera wagi MatAnyone2 (matanyone2.pth, ~135 MB) z github.com/pq-yang/MatAnyone2 do models/matanyone2.'],
-        install_matanyone2_node: ['matanyone2_node', 'Klonuje węzeł ComfyUI-MatAnyone2 (github.com/spiritform/comfy-matanyone2) do custom_nodes ComfyUI (jeśli go nie ma), instaluje jego wymagania i uruchamia jego install.py w Pythonie ComfyUI (pakiet matanyone2 z GitHub pq-yang/MatAnyone2, hydra-core, thinplate; kilka MB, PyTorch bez zmian).'],
-        install_lama: ['lama', 'Pobiera big-lama.pt (~196 MB) do models/inpaint (opcjonalne).'],
-        restart_comfy: ['restart_comfy', 'Restartuje ComfyUI (przez ComfyUI-Manager) i czeka, aż wstanie (zwykle 30–90 s). Niezapisane zmiany w oknie ComfyUI przepadną.'],
-        install_depthcrafter_nodes: ['depthcrafter_nodes', 'Klonuje węzły DepthCrafter (github.com/akatz-ai/ComfyUI-DepthCrafter-Nodes) do custom_nodes ComfyUI i instaluje ich wymagania. Wymagane teraz: nie (tylko funkcja „Głębia”). Do czego: mapa głębi ujęcia (etap 0). Model ok. 4–6 GB pobierze się sam przy 1. użyciu.'],
-        install_vhs_nodes: ['vhs_nodes', 'Wymagane teraz: TAK – ujęcia 8-bitowe (PNG/JPG) w SAM 3.1, MatAnyone2 i strefach (węzeł VHS_LoadImagesPath). Klonuje ComfyUI-VideoHelperSuite (github.com/Kosinkadink/ComfyUI-VideoHelperSuite, ok. 1 MB) do custom_nodes ComfyUI i instaluje jego wymagania w Pythonie ComfyUI (imageio-ffmpeg ok. 30 MB; opencv zwykle już jest).'],
-        install_inpaint_nodes: ['inpaint_nodes', 'Klonuje comfyui-inpaint-nodes (github.com/Acly) do custom_nodes ComfyUI (opcjonalne).'],
-        install_videomama: ['videomama', 'Wymagane teraz: nie – tylko etap 4 „VideoMaMa” (opcjonalny). Do czego: kosmyki włosów i detal krawędzi z maski 1+2. Klonuje węzeł ComfyUI-VideoMaMa (github.com/okdalto/ComfyUI-VideoMaMa) do custom_nodes ComfyUI i pobiera 7,1 GB wag (UNet VideoMaMa 6,1 GB z huggingface.co/SammyLim/VideoMaMa + image encoder i VAE SVD-xt 1,5 GB) do models/videomama. Po instalacji węzła – restart ComfyUI.'],
-        install_flux3_klein: ['flux3_klein', 'Wymagane teraz: nie – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „FLUX 3 Image Klein + LoRA Restore”; bez niego zostaje LaMa). Pobiera ok. 20,3 GB: model flux3-image-klein-bf16 11,1 GB → models/diffusion_models, koder qwen3vl_4b_bf16 8,9 GB → models/text_encoders, VAE flux2-vae 0,34 GB → models/vae, z huggingface.co/black-forest-labs/flux-3-image-klein-comfy (przerwane pobieranie wznawia się). Repozytorium „gated”: wymaga logowania do Hugging Face („hf auth login”) i akceptacji dostępu na stronie modelu. Wymaga ComfyUI ≥ 0.41.'],
-        install_klein_restore_lora: ['klein_restore_lora', 'Wymagane teraz: nie – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „FLUX 3 Image Klein + LoRA Restore”). Pobiera LoRA Restore dla FLUX 3 Image Klein (flux-3-image-klein-restore.safetensors, 161 MB) z huggingface.co/ausboss/FLUX-3-Image-Klein-Restore-LoRA do models/loras.'],
-        install_prompt_assist: ['prompt_assist', 'Wymagane teraz: nie – tylko „✨ Popraw opis” w palecie Inpaint (C1): lokalny asystent tłumaczy opis na angielski i przepisuje go według zasad MiniMax-H3 / Wan 2.2 Fun VACE / Qwen-Image-2.1, patrząc na klatkę z zaznaczonym obiektem. Pobiera 8,9 GB (Qwen/Qwen3-VL-4B-Instruct, bf16) z huggingface.co do models/LLM/Qwen3-VL-4B-Instruct (przerwane pobieranie wznawia się). Liczy w Pythonie ComfyUI, model wyładowywany po 3 min bezczynności. Licencja Apache-2.0. Restart ComfyUI niepotrzebny.'],
-        install_qwen21: ['qwen21', 'Wymagane teraz: nie – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „Qwen-Image-2.1”, zalecany do usuwania obiektu z dużych obszarów; bez niego zostają LaMa i FLUX 3 Image Klein + LoRA Restore). Pobiera ok. 17,3 GB: model qwen_image_2.1_int8_convrot 7,3 GB → models/diffusion_models, koder qwen3vl_8b_int8_convrot 9,4 GB → models/text_encoders, VAE qwen_image_2.1_vae_bf16 0,68 GB → models/vae, z huggingface.co/Comfy-Org/Qwen-Image-2.1 (przerwane pobieranie wznawia się). Licencja Qwen Research License – tylko niekomercyjnie.'],
-        install_colmap: ['colmap', 'Wymagane teraz: nie – przyszłe liczenie kamery 3D w trybie Czyszczenie (COLMAP + CoTracker3). Pobiera oficjalną paczkę COLMAP 4.2.1 z CUDA (colmap-x64-windows-cuda.zip, ok. 415 MB) z github.com/colmap/colmap, sprawdza sumę SHA-256 i rozpakowuje do bin/colmap MatteDesk.'],
-        install_comfy_update: ['comfy_update', 'Aktualizuje ComfyUI z gita: zapamiętuje obecną wersję (do cofnięcia), git pull (tylko szybkie przewinięcie – przy lokalnych zmianach nic nie robi), instaluje zależności ComfyUI z przypiętym PyTorchem (CUDA bez zmian). Potem restart ComfyUI. Węzły dodatkowe mogą wymagać aktualizacji – Doktor pokaże, które się nie ładują; „Cofnij aktualizację ComfyUI” wraca do poprzedniej wersji.'],
-        install_comfy_rollback: ['comfy_rollback', 'Cofa ComfyUI do wersji zapamiętanej przed aktualizacją (git reset --keep) i instaluje jej zależności z przypiętym PyTorchem. Potem restart ComfyUI.'],
-        install_seedvr2: ['seedvr2', 'Wymagane teraz: nie – tylko „SeedVR2: podbij klucze karty” w Czyszczeniu 3D. Klonuje węzeł ComfyUI-SeedVR2_VideoUpscaler (github.com/numz) do custom_nodes ComfyUI, instaluje jego wymagania w Pythonie ComfyUI z przypiętym PyTorchem (kilka MB, PyTorch bez zmian) i pobiera wagi wg karty – seedvr2_ema_3b_fp8 (3,4 GB) poniżej 16 GB VRAM, seedvr2_ema_7b_sharp_fp8 (8,2 GB) od 16 GB – + VAE (0,5 GB) z huggingface.co/numz/SeedVR2_comfyUI do models/SEEDVR2 (przerwane pobieranie wznawia się). Też „⤴ Upscale” wersji w Inpaint (C1). Restart ComfyUI niepotrzebny.'],
-        install_vace: ['vace', 'Wymagane teraz: nie – tylko silnik „Wan 2.2 Fun VACE” w Inpaint (C1), alternatywa dla MiniMax-H3 na kartach 12 GB. Klonuje węzeł ComfyUI-GGUF (github.com/city96) do custom_nodes ComfyUI (wymagania w Pythonie ComfyUI, PyTorch przypięty), pobiera dwa eksperty Wan2.2-VACE-Fun-A14B Q4_K_S (2 × 10,6 GB, razem z LoRA Lightning 2 × 1,23 GB do „szybko – 4 kroki”) z huggingface.co/QuantStack/Wan2.2-VACE-Fun-A14B-GGUF do models/diffusion_models oraz – jeśli ich nie ma – koder umt5_xxl_fp8 (6,7 GB) i wan_2.1_vae (0,25 GB). Licencja Apache-2.0. Po instalacji restart ComfyUI.'],
-        install_ltx_inpaint: ['ltx_inpaint', 'Wymagane teraz: nie – tylko silnik „LTX-2.5” w Inpaint (C1). Pobiera IC-LoRA in-/outpainting (ltx-2.3-22b-ic-lora-in-outpainting-0.9, 1,31 GB) z huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting do models/loras. Repo „gated”: zaloguj się do Hugging Face („hf auth login”) i zaakceptuj licencję LTX-2.x na stronie repo. Reszta = pliki etapu 7 LTX-2.5. Licencja LTX-2.x Community (darmowo do 10 mln USD przychodu/rok).'],
-        install_vace_lightning: ['vace_lightning', 'Wymagane teraz: nie – przyspiesza silnik „Wan 2.2 Fun VACE” w Inpaint (C1) ok. 5–10 razy (4 kroki przy CFG 1 zamiast 20 przy CFG 3,5), kosztem trochę szczegółu. Pobiera LoRA lightx2v 4-step T2V v1.1 high + low (2 × 1,23 GB) z huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged do models/loras. Licencja Apache-2.0. Restart ComfyUI niepotrzebny.'],
-        install_void: ['void', 'Wymagane teraz: nie – tylko „VOID – wypełnienie ujęcia” w Czyszczeniu 3D. VOID działa natywnie w ComfyUI (≥ 0.45, bez repozytorium i venv). Pobiera z huggingface.co/Comfy-Org/void-model: void_pass1 (11,1 GB) do models/diffusion_models i cogvideox_vae (0,4 GB) do models/vae; koder t5xxl_fp16 (9,8 GB) do models/text_encoders tylko, gdy żadnego t5xxl nie ma (przerwane pobieranie wznawia się).'],
-        install_ltx: ['ltx', 'Wymagane teraz: nie – tylko etap 7 „LTX-2.5 Alpha-Gen” (opcjonalny). Do czego: generatywna alfa włosów, dymu, rozmycia ruchu. Pobiera ok. 40 GB (transformer int8 21,5 GB, Gemma int8 15,4 GB, VAE 1,8 GB, LoRA Alpha-Gen 1,3 GB) z huggingface.co/Lightricks do models/ (przerwane pobieranie wznawia się). Wymaga logowania do Hugging Face („hf auth login”) i „Agree and Access” na stronach Lightricks/LTX-2.5 i Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen.'],
-      };
+      const rows = {};        // item name -> its <tr> (placed into its engine block below)
+      const grpActs = {};     // group key -> [{what, text, vr...}] = what its „Zainstaluj wszystko” runs
+      const SOLO = ['restart_comfy', 'comfy_update', 'comfy_rollback'];   // environment actions: own buttons in their row
+      const ACTIONS = DOCTOR_ACTIONS;
       const required = [];   // items with an install action -> "Zainstaluj wszystkie brakujące"
       let nRequired = 0;
       for (const it of data.items) {
@@ -2143,18 +2254,66 @@ class MatteDeskViewer {
           : it.license_nc
           ? `<br><small style="color:#f87171;">⚠ ${it.license} – tylko niekomercyjnie</small>`
           : `<br><small style="color:var(--text-muted);">${it.license} – <span style="color:var(--accent-success);">komercyjnie OK</span></small>`;
+        if (act && !SOLO.includes(act[0]) && it.status !== 'ok') {
+          const g = (grpActs[it.group || 'other'] = grpActs[it.group || 'other'] || []);
+          if (!g.some((x) => x.what === act[0])) g.push({ what: act[0], text: act[1], lic: it.license || '', nc: !!it.license_nc, gb: it.install_gb || 0, vr, vrHead, vrEst });
+        }
         const btn = it.action === 'start_comfy'
           ? `<br><button class="btn doctor-start-comfy" style="margin-top:4px;padding:2px 10px;font-size:12px;background:var(--accent-success);color:#06281d;font-weight:700;border:0;">▶ Uruchom ComfyUI</button>`
           : !act ? '' : isRestart
           ? `<br><button class="btn doctor-install" data-what="restart_comfy" data-ask="${act[1]} Kontynuować?" style="margin-top:4px;padding:2px 10px;font-size:12px;background:var(--accent-warning);color:#111;font-weight:700;border:0;">🔁 Zrestartuj ComfyUI</button>`
+          : !SOLO.includes(act[0]) ? ''
           : `<br><button class="btn btn-primary doctor-install" data-what="${act[0]}"${vramAsk} data-ask="${act[1]}${licAsk} Potem ewentualnie restart ComfyUI. Kontynuować?" style="margin-top:4px;padding:2px 10px;font-size:12px;">${{ comfy_update: '⟳ Zaktualizuj ComfyUI', comfy_rollback: '↶ Cofnij aktualizację' }[act[0]] || 'Zainstaluj'}</button>`;
-        html += `<tr class="doctor-row" data-module="${this.esc(it.module || 'system')}" data-vram="${it.vram ? this.esc(it.vram.level) : ''}" style="border-bottom:1px solid var(--bg-hover);">
+        rows[it.name] = `<tr class="doctor-row" data-module="${this.esc(it.module || 'system')}" data-vram="${it.vram ? this.esc(it.vram.level) : ''}" style="border-bottom:1px solid var(--bg-hover);">
           <td style="padding:6px; font-weight:600; color:${color}; width:60px;">[${tag}]</td>
           <td style="padding:6px; color:var(--text-muted); width:140px;">${this.esc(it.name)}</td>
           <td style="padding:6px;">${this.esc(it.message)}${licLine}${vramLine}${it.fix_suggestion ? `<br><small style="color:var(--accent-warning);">Sugestia: ${it.fix_suggestion}</small>` : ''}${(it.links || []).map(l => { const m = l.match(/^(https?:\/\/\S+)(.*)$/); return `<br><small>Pobierz: ${m ? `<a href="${m[1]}" target="_blank" rel="noopener" style="color:#f2bb66;">${m[1]}</a>${m[2]}` : l}</small>`; }).join('')}${btn}</td>
         </tr>`;
       }
-      html += '</table>';
+      // categories like the app's phases, in each the engines – one block per engine, one „Zainstaluj wszystko” (user
+      // decision 2026-12-06: an engine works only with all its parts, so they are never installed apart); expanded =
+      // what it consists of. Layout = doctor.py DOCTOR_GROUPS (report.groups).
+      const byName = Object.fromEntries(data.items.map((i) => [i.name, i]));
+      const groups = (data.groups && data.groups.length) ? data.groups
+        : [{ category: 'system', category_title: 'Wszystko', key: 'other', title: 'Wszystkie pozycje', required: true, items: data.items.map((i) => i.name) }];
+      const lvl = { error: 3, warning: 2, info: 1, ok: 0 };
+      const cats = [];
+      for (const g of groups) {
+        let c = cats.find((x) => x.key === g.category);
+        if (!c) { c = { key: g.category, title: g.category_title, groups: [] }; cats.push(c); }
+        c.groups.push(g);
+      }
+      html += '<div class="doc-cats">';
+      for (const c of cats) {
+        let cMissing = 0;
+        let gHtml = '';
+        for (const g of c.groups) {
+          const its = g.items.map((n) => byName[n]).filter(Boolean);
+          const acts = grpActs[g.key] || [];
+          const worst = its.reduce((m, i) => Math.max(m, lvl[i.status] || 0), 0);
+          const restart = its.some((i) => i.details && i.details.needs_restart);
+          const nOk = its.filter((i) => i.status === 'ok').length;
+          const st = restart ? 'restart' : worst === 3 ? 'error' : worst === 2 ? 'warn' : acts.length ? 'opt' : worst === 1 ? 'info' : 'ok';
+          if (acts.length) cMissing++;
+          // one licence badge per block = its most restrictive part (all licences in the tooltip)
+          const lics = [...new Set(its.filter((i) => i.license).map((i) => i.license))];
+          const lk = its.some((i) => i.license_nc) ? 'nc' : its.some((i) => i.license_limited) ? 'lim' : 'ok';
+          const licB = !lics.length ? '' : `<span class="doc-lic ${lk}" title="${this.esc(lics.join(' · '))}">${{ nc: '⚠ tylko niekomercyjnie', lim: '⚠ komercyjnie z limitem', ok: 'komercyjnie OK' }[lk]}</span>`;
+          const vrs = its.map((i) => i.vram).filter((v) => v && v.level !== 'ok');
+          const vrB = vrs.length ? `<span class="doc-vram" title="${this.esc(vrs.map((v) => v.text).join(' · '))}">⚠ VRAM</span>` : '';
+          const stTxt = { ok: 'zainstalowane', error: 'brakuje', warn: 'brakuje', opt: 'nie zainstalowane', info: 'informacja', restart: 'czeka na restart ComfyUI' }[st];
+          const gBtn = restart
+            ? `<button class="btn doctor-install doc-grp-btn doc-grp-restart" data-what="restart_comfy" data-ask="Restartuje ComfyUI (przez ComfyUI-Manager) i czeka, aż wstanie (zwykle 30–90 s). Niezapisane zmiany w oknie ComfyUI przepadną. Kontynuować?">🔁 Zrestartuj ComfyUI</button>`
+            : acts.length ? `<button class="btn btn-primary doctor-install-grp doc-grp-btn" data-grp="${this.esc(g.key)}">Zainstaluj wszystko</button>${g.size_gb ? `<span class="doc-cnt">${this.gbText(g.size_gb)}</span>` : ''}` : '';
+          gHtml += `<details class="doc-grp st-${st}" data-grp="${this.esc(g.key)}"${st === 'error' || st === 'warn' || st === 'restart' ? ' open' : ''}>
+            <summary class="doc-grp-h"><span class="doc-dot"></span><b class="doc-grp-t">${this.esc(g.title)}</b>
+              <span class="doc-need ${g.required ? 'req' : ''}">${g.required ? 'wymagane' : 'opcjonalne'}</span>
+              <span class="doc-st">${stTxt}</span>${its.length > 1 ? `<span class="doc-cnt">${nOk}/${its.length}</span>` : ''}${licB}${vrB}<span class="doc-sp"></span>${gBtn}</summary>
+            <table class="doc-grp-rows">${g.items.map((n) => rows[n] || '').join('')}</table></details>`;
+        }
+        html += `<section class="doc-cat" data-cat="${this.esc(c.key)}"><div class="doc-cat-h">${this.esc(c.title)}${cMissing ? ` <span class="doc-cat-n">do zainstalowania: ${cMissing}</span>` : ''}</div>${gHtml}</section>`;
+      }
+      html += '</div>';
       if (required.length) {
         const nOpt = required.length - nRequired;
         const col = nRequired ? '#ef4444' : '#e8a33d';
@@ -2173,26 +2332,48 @@ class MatteDeskViewer {
         const isP = cc.flavor === 'git';
         const q = (v) => String(v || '').replace(/"/g, '&quot;');
         const inp = 'style="background:#19191b;color:#dcdcdf;border:1px solid #3c3c42;border-radius:4px;padding:2px 6px;font-size:12px;"';
-        html = `<div style="margin-bottom:12px;padding:10px;border:1px solid #3c3c42;border-radius:6px;font-size:12px;">
-          <b>Używany ComfyUI:</b>
-          <select id="comfyFlavorSel" ${inp}><option value="desktop"${isP ? '' : ' selected'}>ComfyUI Desktop</option><option value="git"${isP ? ' selected' : ''}>ComfyUI z gita / portable</option></select>
-          <span id="comfyGitBox" style="display:${isP ? 'inline' : 'none'};margin-left:8px;">
-            folder (z main.py): <input id="comfyPortDir" size="38" value="${(pf.comfy_dir || '').replace(/"/g, '&quot;')}" ${inp}>
-            port: <input id="comfyPortPort" size="5" value="${pf.comfy_port || 8188}" ${inp}>
-            <label><input type="checkbox" id="comfyPortShared"${pf.shared_models ? ' checked' : ''}> modele wspólne z Desktopem</label>
-          </span>
-          <div id="comfyDesktopBox" style="display:${isP ? 'none' : 'block'};margin-top:6px;">
-            folder ComfyUI (z main.py / custom_nodes): <input id="comfyDeskDir" size="52" value="${q(dk.comfy_dir)}" placeholder="auto: ${q(da.comfy_dir || 'nie wykryto')}" ${inp}>
-            modele: <input id="comfyDeskModels" size="44" value="${q(dk.models_dir)}" placeholder="auto: ${q(da.models_dir || 'nie wykryto')}" ${inp}>
-            port: <input id="comfyDeskPort" size="5" value="${q(dk.comfy_port)}" placeholder="${q(da.comfy_port || 8188)}" ${inp}>
-            <button class="btn btn-secondary" id="comfyDeskAuto" style="padding:2px 8px;font-size:12px;" title="Czyści pola – ścieżki i port wykrywane automatycznie">Wykryj automatycznie</button>
-            <span style="color:var(--text-muted);">puste pole = wykryte automatycznie</span>
+        const ph = (v) => (v ? ` placeholder="auto: ${q(v)}"` : ' placeholder="auto: nie wykryto"');
+        html = `<div class="doc-settings">
+          <div class="doc-set-card">
+            <div class="doc-set-h">ComfyUI <span class="doc-set-sub">„Zainstaluj” działa na tym, który jest używany</span></div>
+            <div class="doc-set-grid">
+              <label for="comfyFlavorSel">Używany ComfyUI</label>
+              <div class="doc-set-row"><select id="comfyFlavorSel" class="doc-set-in" ${inp}><option value="desktop"${isP ? '' : ' selected'}>ComfyUI Desktop</option><option value="git"${isP ? ' selected' : ''}>ComfyUI z gita / portable</option></select></div>
+            </div>
+            <div id="comfyGitBox" class="doc-set-grid" style="display:${isP ? 'grid' : 'none'};">
+              <label for="comfyPortDir">Folder (z main.py)</label>
+              <div class="doc-set-row"><input id="comfyPortDir" class="doc-set-in wide" value="${q(pf.comfy_dir)}" ${inp}></div>
+              <label for="comfyPortPort">Port</label>
+              <div class="doc-set-row"><input id="comfyPortPort" class="doc-set-in port" value="${pf.comfy_port || 8188}" ${inp}>
+                <label class="doc-set-chk"><input type="checkbox" id="comfyPortShared"${pf.shared_models ? ' checked' : ''}> modele wspólne z Desktopem</label></div>
+            </div>
+            <div id="comfyDesktopBox" class="doc-set-grid" style="display:${isP ? 'none' : 'grid'};">
+              <label for="comfyDeskDir">Folder ComfyUI</label>
+              <div class="doc-set-row"><input id="comfyDeskDir" class="doc-set-in wide" value="${q(dk.comfy_dir)}"${ph(da.comfy_dir)} ${inp}></div>
+              <label for="comfyDeskModels">Modele</label>
+              <div class="doc-set-row"><input id="comfyDeskModels" class="doc-set-in wide" value="${q(dk.models_dir)}"${ph(da.models_dir)} ${inp}></div>
+              <label for="comfyDeskPort">Port</label>
+              <div class="doc-set-row"><input id="comfyDeskPort" class="doc-set-in port" value="${q(dk.comfy_port)}" placeholder="${q(da.comfy_port || 8188)}" ${inp}>
+                <button class="btn btn-secondary doc-set-small" id="comfyDeskAuto" title="Czyści pola – ścieżki i port wykrywane automatycznie">Wykryj automatycznie</button>
+                <span class="doc-set-note">puste pole = wykryte automatycznie</span></div>
+            </div>
+            <div class="doc-set-grid">
+              <span>Start</span>
+              <div class="doc-set-row"><label class="doc-set-chk"><input type="checkbox" id="comfyAutostart"${cc.autostart === false ? '' : ' checked'}> uruchamiaj ComfyUI razem z MatteDesk</label></div>
+              <span>Aktywny</span>
+              <div class="doc-set-info"><code>${this.esc(cc.comfy_dir || '(nie ustawiony)')}</code>${cc.kind === 'portable' ? ' (portable)' : ''} · modele <code>${this.esc(cc.models_dir || '-')}</code> · port ${this.esc(cc.comfy_port)}</div>
+            </div>
           </div>
-          <label style="margin-left:10px;"><input type="checkbox" id="comfyAutostart"${cc.autostart === false ? '' : ' checked'}> uruchamiaj ComfyUI razem z MatteDesk</label>
-          <label style="margin-left:10px;">okno MatteDesk: <select id="appBrowserSel" ${inp}><option value="default"${cc.app_browser === 'edge' ? '' : ' selected'}>domyślna przeglądarka</option><option value="edge"${cc.app_browser === 'edge' ? ' selected' : ''}>Edge</option></select></label>
-          <label style="margin-left:10px;"><input type="checkbox" id="updCheckBox"${cc.update_check === false ? '' : ' checked'}> sprawdzaj aktualizacje MatteDesk przy starcie</label>
-          <button class="btn btn-secondary" id="comfySaveBtn" style="margin-left:8px;padding:2px 10px;font-size:12px;">Zapisz</button>
-          <div style="margin-top:6px;color:var(--text-muted);">Aktywny${cc.kind === 'portable' ? ' (ComfyUI portable)' : ''}: ${cc.comfy_dir || '(nie ustawiony)'} · modele: ${cc.models_dir || '-'} · port ${cc.comfy_port}. „Zainstaluj” działa na aktywnym.</div>
+          <div class="doc-set-card">
+            <div class="doc-set-h">MatteDesk</div>
+            <div class="doc-set-grid">
+              <label for="appBrowserSel">Okno MatteDesk</label>
+              <div class="doc-set-row"><select id="appBrowserSel" class="doc-set-in" ${inp}><option value="default"${cc.app_browser === 'edge' ? '' : ' selected'}>domyślna przeglądarka</option><option value="edge"${cc.app_browser === 'edge' ? ' selected' : ''}>Edge</option></select></div>
+              <span>Aktualizacje</span>
+              <div class="doc-set-row"><label class="doc-set-chk"><input type="checkbox" id="updCheckBox"${cc.update_check === false ? '' : ' checked'}> sprawdzaj aktualizacje MatteDesk przy starcie</label></div>
+            </div>
+            <div class="doc-set-foot"><button class="btn btn-primary doc-set-save" id="comfySaveBtn">Zapisz ustawienia ComfyUI i MatteDesk</button></div>
+          </div>
           ${await this.weightsDirHtml(inp)}
         </div>` + html;
       } catch (e) { /* config endpoint unavailable: report only */ }
@@ -2247,8 +2428,8 @@ class MatteDeskViewer {
       const flSel = document.getElementById('comfyFlavorSel');
       if (flSel) {
         flSel.addEventListener('change', () => {
-          document.getElementById('comfyGitBox').style.display = flSel.value === 'git' ? 'inline' : 'none';
-          document.getElementById('comfyDesktopBox').style.display = flSel.value === 'git' ? 'none' : 'block';
+          document.getElementById('comfyGitBox').style.display = flSel.value === 'git' ? 'grid' : 'none';
+          document.getElementById('comfyDesktopBox').style.display = flSel.value === 'git' ? 'none' : 'grid';
         });
         document.getElementById('comfyDeskAuto').addEventListener('click', () => {
           ['comfyDeskDir', 'comfyDeskModels', 'comfyDeskPort'].forEach((id) => { document.getElementById(id).value = ''; });
@@ -2277,6 +2458,7 @@ class MatteDeskViewer {
         b.disabled = true; b.textContent = 'Uruchamiam ComfyUI…';
         const st = await window.UI.api('POST', '/api/comfy/start').catch((e) => ({ state: 'failed', error: e.message }));
         if (st.state === 'failed') { await this.uiDialog({ title: 'Nie udało się uruchomić ComfyUI', tone: 'error', html: this.esc(st.error || '') }); this.fetchDoctorReport(); return; }
+        if (st.state === 'blocked') { await this.uiDialog({ title: 'ComfyUI – nie uruchamiam drugiego', html: this.esc(st.error || '') }); this.fetchDoctorReport(); return; }
         for (let i = 0; i < 120; i++) {   // up to ~4 min
           await new Promise((r) => setTimeout(r, 2000));
           const ls = await window.UI.api('GET', '/api/comfy/launch').catch(() => ({ state: 'starting' }));
@@ -2308,7 +2490,16 @@ class MatteDeskViewer {
         await this.showInstallResults(results);
         this.fetchDoctorReport();
       });
-      this.doctorReportContent.querySelectorAll('.doctor-install').forEach((b) => b.addEventListener('click', async () => {
+      this.doctorReportContent.querySelectorAll('.doctor-install-grp').forEach((b) => b.addEventListener('click', async (e) => {
+        e.preventDefault(); e.stopPropagation();   // the button sits in the block's <summary>: no expand / collapse
+        const g = groups.find((x) => x.key === b.dataset.grp); const acts = grpActs[b.dataset.grp] || [];
+        if (!g || !acts.length) return;
+        if (await this.runInstallBatch({ title: `Zainstalować ${g.title}?`, acts, gb: g.size_gb, btn: b })) {
+          this.fetchDoctorReport(); this.checkDoctorStatus();
+        }
+      }));
+      this.doctorReportContent.querySelectorAll('.doctor-install').forEach((b) => b.addEventListener('click', async (e) => {
+        if (b.closest('summary')) { e.preventDefault(); e.stopPropagation(); }
         const isRestart = b.dataset.what === 'restart_comfy';
         // GPU memory warning of this card first (engine/vram_fit.py), translated piece by piece
         const T = window.mdT || ((s) => s);

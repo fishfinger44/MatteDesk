@@ -1,0 +1,29 @@
+/* UI v4 – agent a4_cleanup only (docs/PLAN_UI_PROSTY.md, Fala 1). */
+
+/* The Cleanup mode has its own phase bar (static/cleanup3d.js renderBar: Inpaint · Wersje
+   [· 4 · Czyszczenie 3D]); the stage tabs of the cut-out phases (#stageTabs, agent A3) never show in it. */
+body.mode-clean #stageTabs { display: none !important; }
+
+/* tabs of „4 · Czyszczenie 3D” (C2–C6), under the phase bar */
+.c3-tabs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; padding: 2px 0 0; }
+.c3-tabs .c3-tab { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; font-size: 12px; }
+.c3-tabs .c3-tab .c3-n { font-size: 10px; opacity: .75; }
+.c3-tabs .c3-tab.done:not(.active) { color: var(--accent-success); }
+.c3-tabs .c3-tab.stale:not(.active) { color: var(--accent-warning); }
+
+/* right panel: one section per phase; the „where are the tools” line under it */
+#cleanupPanel .cu-ph-next { margin-top: 8px; }
+#cleanupPanel .cu-ph .cu-sec-h { margin-top: 10px; }
+#cleanupPanel .cu-grain { display: flex; flex-direction: column; gap: 4px; }
+
+/* the (i) inside titles, section heads and next to buttons */
+#cleanupPanel .stage-title .md-info, .c3-pane .stage-title .md-info { margin-left: 6px; vertical-align: middle; }
+.cu-pal .md-info, .cu-comp-pal .md-info, .cu-anc-pal .md-info, .c3-palette .md-info { margin: 0 3px; flex: 0 0 auto; }
+
+/* the (i) popups: the model comparison and the step descriptions */
+.md-info-pop .cu-models { max-width: 400px; }
+.md-info-pop .cu-mcard-mem { font-size: 10px; margin-top: 2px; }
+.md-info-pop .cu-guide-f { margin-top: 6px; font-size: 11px; }
+.md-info-pop .cu-steps { margin: 6px 0 0 16px; padding: 0; }
+.md-info-pop .c3-what + .c3-what { margin-top: 4px; }
+.md-info-pop .c3-what > span:first-child { font-weight: 600; }

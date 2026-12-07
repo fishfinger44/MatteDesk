@@ -326,3 +326,29 @@ def test_export_and_preview_bit_for_bit_after_the_proxy_cache(proj):
     bp = api.get(f"/api/object/obj/final_touch/frame/{start}?b={ma}&base=1")
     gb = cv2.imdecode(np.frombuffer(bp.content, np.uint8), cv2.IMREAD_GRAYSCALE)
     assert np.array_equal(gb, app_module._alpha_u8(cv2.resize(np.clip(base, 0, 1).astype(np.float32), (pw, ph), interpolation=cv2.INTER_AREA)))
+
+
+def test_brush_opacity_scales_the_whole_stroke():
+    """Brush opacity (user request 2026-12-06): stored only below 1, m of the stroke × opacity, exported as Roto `opc`."""
+    from engine import final_touch as ft
+    from engine import ft_nuke
+    s1 = ft.clean_stroke({"mode": "add", "radius_px": 10, "hardness": 1.0, "p": [[50, 50], [80, 50]]})
+    assert "opacity" not in s1                                   # absent = 1: old strokes keep their JSON / signatures
+    s4 = ft.clean_stroke({**s1, "opacity": 0.4})
+    assert s4["opacity"] == 0.4
+    assert ft.clean_stroke({**s1, "opacity": 7})["radius_px"] and "opacity" not in ft.clean_stroke({**s1, "opacity": 7})
+    full, part = ft.layer([s1], 120, 100), ft.layer([s4], 120, 100)
+    assert abs(full.max() - 1.0) < 1e-6 and abs(part.max() - 0.4) < 1e-6
+    assert np.allclose(part, full * 0.4, atol=1e-6)
+    base = np.full((100, 120), 0.5, np.float32)
+    assert abs(ft.compose(base, ft.layer([{**s4, "mode": "remove"}], 120, 100))[50, 60] - 0.3) < 1e-6   # 0.5 × (1 − 0.4)
+    # Nuke (checked 2026-12-06 in Nuke 15.0v1): Roto `opc` builds up along soft strokes, so an opacity stroke is exported
+    # as its own mask (colour = o on black) + Merge screen / out (+ base · mask for the eraser); none = one RotoPaint
+    plain, rows = ft_nuke.paint_lines({"3": [s1]}, 120, 100, "P", 0, 0)
+    assert rows == 1 and sum(1 for ln in plain if ln == "RotoPaint {") == 1 and "Merge2 {" not in plain
+    er = ft.clean_stroke({**s1, "mode": "erase", "opacity": 0.5})
+    lines, rows = ft_nuke.paint_lines({"3": [s1, s4, {**s1, "mode": "remove"}, er]}, 120, 100, "P", 0, 0)
+    txt = "\n".join(lines)
+    assert "operation screen" in txt and "operation out" in txt and "operation plus" in txt and "push $P_base" in txt
+    assert "r 0.4 g 0.4 b 0.4 a 0.4" in txt and "r 0.5 g 0.5 b 0.5 a 0.5" in txt and "opc" not in txt
+    assert txt.count("RotoPaint {") == 4 and rows == 4   # run · mask add · run (remove) · mask erase

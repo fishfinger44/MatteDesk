@@ -131,6 +131,30 @@ class KeyHistory:
         self.store.delete_key(self.name, frame)
         self.record("delete_key", frame, before)
 
+    BRUSH_KINDS = ("brush", "polygon")   # keys drawn by hand (SAM 3.1 key brush); the rest = the selection (points, corrections)
+
+    def strip_brush(self, frame: int) -> Dict[str, Any]:
+        """„Wyczyść pędzel” (user request 2026-12-06): frame back to its last state without hand-drawn strokes – the newest
+        key of this frame in the history that is not a brush key (SAM 3.1 points / corrections), or no key when the key
+        came from the brush only. Recorded like a save (Ctrl+Z undoes it). {"state": "selection" | "none" | "unchanged" |
+        "unknown", "kind"}; "unknown" = the history no longer reaches the state before the strokes (nothing changed)."""
+        cur = self._snapshot(frame)
+        if cur is None or (cur["json"].get("kind") not in self.BRUSH_KINDS):
+            return {"state": "unchanged", "kind": cur["json"].get("kind") if cur else None}
+        target, found = None, False
+        for e in reversed(self._load()["undo"]):
+            if e["frame"] != frame:
+                continue
+            b = e.get("before")
+            if b is None or b["json"].get("kind") not in self.BRUSH_KINDS:
+                target, found = b, True
+                break
+        if not found:
+            return {"state": "unknown", "kind": cur["json"].get("kind")}
+        self._restore(frame, target)
+        self.record("strip_brush", frame, cur)
+        return {"state": "none" if target is None else "selection", "kind": target["json"].get("kind") if target else None}
+
     def undo(self) -> Optional[Dict[str, Any]]:
         h = self._load()
         if not h["undo"]:

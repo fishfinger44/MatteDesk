@@ -27,6 +27,7 @@ LOCAL = REPO_DIR / "config.local.json"
 DEFAULTS: Dict[str, Any] = {
     "comfy_flavor": "desktop",
     "feature_cleanup3d": True,     # engine/features.py: Cleanup 3D steps C2–C6 (the public copy writes false)
+    "feature_experiments": False,  # engine/features.py: stage „Eksperymenty” hidden (UI v4, user 2026-12-04)
     "comfy_dir": "",
     "comfy_host": "127.0.0.1",
     "comfy_port": 8000,

@@ -20,6 +20,10 @@ DOCTOR = {"core": "„Zainstaluj” przy „Model: SAM 3.1”", "cotracker": "�
           "vitmatte": "„Zainstaluj” przy „Model: ViTMatte” albo „Model: BiRefNet_HR-matting / Lucida”", "ltx": "„Zainstaluj LTX-2.5”"}
 LABEL = {"core": "SAM 3.1", "cotracker": "CoTracker3", "matanyone": "MatAnyone2", "videomama": "VideoMaMa",
          "vitmatte": "ViTMatte", "ltx": "LTX-2.5 Alpha-Gen"}
+# the Doctor's engine block (doctor.DOCTOR_GROUPS key) whose „Zainstaluj wszystko” unlocks the stage – the locked stage's
+# „Pobierz całość” window (user request 2026-12-06); stage 5 = BiRefNet (MIT weights, the required edge engine)
+INSTALL_GROUP = {"core": "sam3", "cotracker": "cotracker3", "matanyone": "matanyone2", "videomama": "videomama",
+                 "vitmatte": "birefnet", "ltx": "ltx"}
 # the SAM3 model gates the whole stage 1 (detect / crops / core)
 ALSO = {"core": ("detect", "crops")}
 
@@ -504,7 +508,7 @@ def model_gate(cfg: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
                    if _md(cfg) or stage == "vitmatte" else
                    f"Brak models_dir w konfiguracji – Doktor (model {LABEL[stage]} niedostępny)")
             for s in (stage,) + ALSO.get(stage, ()):
-                out[s] = {"missing": miss, "why": why, "model": LABEL[stage]}
+                out[s] = {"missing": miss, "why": why, "model": LABEL[stage], "install": INSTALL_GROUP[stage]}
     return out
 
 
@@ -518,10 +522,12 @@ def apply_gate(info: Dict[str, Any], gate: Dict[str, Dict[str, Any]], steps_memb
         g = gate.get(x["id"])
         if g and x["state"] != "done":
             x["state"], x["why"] = "locked", g["why"]
+            x["install"] = g.get("install")
     for s in info.get("steps", []):
         g = next((gate[m] for m in steps_members.get(s["id"], []) if m in gate), None)
         if g:
             s["state"], s["why"] = "locked", g["why"]
             s["models_missing"] = True
+            s["install"] = g.get("install")
     info["models_missing"] = {k: v["why"] for k, v in gate.items()}
     return info

@@ -365,8 +365,8 @@ def ungroup(s: StoreLike, group: str, confirm: bool = False) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------- the composition (step 3)
-SOURCE_LABEL = {"core": "Core (maska 1+2)", "matanyone": "MatAnyone2 (etap 3)", "videomama": "VideoMaMa (etap 4)",
-                "vitmatte": "ViTMatte (etap 5)", "ltx": "LTX-2.5 (etap 7)", "version": "wersja",
+SOURCE_LABEL = {"core": "Core (rdzeń + poprawki)", "matanyone": "MatAnyone2", "videomama": "VideoMaMa",
+                "vitmatte": "ViTMatte", "ltx": "LTX-2.5", "version": "wersja",
                 "final_touch": "Final Touch (etap 8)"}
 
 
@@ -397,7 +397,7 @@ def _source_run(store: ObjectStore, name: str, source: str, run: Optional[str]) 
         if not (od / "core").is_dir() or not any((od / "core").glob("c_*.png")):
             return None, False, "brak rdzenia SAM 3.1 – policz etap 1"
         exists, ok = core_fix_state(store, name)
-        return CORE_RUN, ok or not exists, "" if ok or not exists else "maska 1+2 nieaktualna – „Zastosuj poprawki” (etap 2)"
+        return CORE_RUN, ok or not exists, "" if ok or not exists else "rdzeń + poprawki nieaktualna – „Zastosuj poprawki” (etap 2)"
     if src["source"] in ("version", "active"):
         run = src["run"] if src["source"] == "version" else (store.get(name).get("tool") or {}).get("active_run")
         if not run or not (od / "runs" / run / "run.json").exists():

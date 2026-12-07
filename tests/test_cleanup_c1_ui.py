@@ -30,13 +30,15 @@ def test_inpaint_palette_holds_the_tools_right_panel_the_rest():
         assert f'id="{i}"' in panel and f'id="{i}"' not in pal
     for i in order:
         assert f'id="{i}"' not in panel, i
-    assert "Co robi:" in panel
+    # UI v4 (2026-12-04): „Co robi / Najlepsze do” behind the (i) of the panel title, text unchanged
+    assert "${tip('cu.intro')}" in panel and "Co robi:" not in panel
+    assert "<b>Co robi:</b> <span>usuwa obiekt z ujęcia albo zastępuje go czymś z opisu.</span>" in js
     comp = _fn(js, "compPaletteHtml")
-    # band preview + point tools above the band sliders (544eca7)
-    corder = ["cuBandPv", "cuBandAdd", "cuGrow", "cuSoft", "cuLive", "cuRecompose", "cuHoldout", "cuSkipLost",
-              "cuKept", "cuGrain", "cuGrainStrength"]
+    # band preview + point tools above the band sliders (544eca7); the grain went to phase 3 (right panel, UI v4)
+    corder = ["cuBandPv", "cuBandAdd", "cuGrow", "cuSoft", "cuLive", "cuRecompose", "cuHoldout", "cuSkipLost", "cuKept"]
     cpos = [comp.index(f'id="{i}"') for i in corder]
-    assert cpos == sorted(cpos), "Złożenie palette order"
+    assert cpos == sorted(cpos), "„Pas łaty i ochrona” palette order"
+    assert 'id="cuGrain"' not in comp and 'id="cuGrain"' in panel and 'id="cuGrainStrength"' in panel
     # no inset slider in the C1 band, the old wording is gone
     assert "Wcięcie" not in comp and "Powiększ (px)" not in js and "Miękkość (px)" not in js
     assert "Pas na zewnątrz" in comp and "Wtopienie zewn" in comp
@@ -125,12 +127,17 @@ def test_composite_palette_right_side_moved_blocks_no_duplicates():
     exactly once in the file), „Zapas generowania” stays left; every handler kept."""
     js = (STATIC / "cleanup.js").read_text(encoding="utf-8")
     pal, comp = _fn(js, "paletteHtml"), _fn(js, "compPaletteHtml")
-    assert 'class="pts-palette cu-pal cu-comp-pal" id="cuCompPal"' in comp and "🧩 Złożenie" in comp
+    # UI v4 (2026-12-04): renamed „🎯 Pas łaty i ochrona” (phase 1); the grain moved on to phase 3 (right panel)
+    # UI v5 (2026-12-05): docked in the right panel (phase „Inpaint”), no longer floating
+    assert 'class="cu-pal cu-comp-pal cu-docked" id="cuCompPal"' in comp and "🎯 Pas łaty i ochrona" in comp
     moved = ["cuBandPv", "cuBandAdd", "cuBandRemove", "cuBandClear", "cuGrowR", "cuGrow", "cuSoftR", "cuSoft",
              "cuBandInfo", "cuBandLimit", "cuRecompRow", "cuRecompInfo", "cuLive", "cuRecompose", "cuHoldout",
-             "cuSkipLost", "cuKept", "cuGrain", "cuGrainStrength", "cuGrainStrengthV", "cuGrainInfo"]
+             "cuSkipLost", "cuKept"]
     for i in moved:
         assert f'id="{i}"' in comp and f'id="{i}"' not in pal, i
+    panel = _fn(js, "panelHtml")
+    for i in ("cuGrain", "cuGrainStrength", "cuGrainStrengthV", "cuGrainInfo"):
+        assert js.count(f'id="{i}"') == 1 and f'id="{i}"' in panel, i
     assert 'id="cuGen"' in pal and 'id="cuGen"' not in comp                    # the model run's margin stays left
     ids = re.findall(r'\bid="([A-Za-z][\w-]*)"', js)
     dup = sorted({i for i in ids if ids.count(i) > 1})
@@ -138,11 +145,11 @@ def test_composite_palette_right_side_moved_blocks_no_duplicates():
     for i in moved:   # the handlers still find them
         if i not in ("cuBandInfo", "cuBandLimit", "cuRecompRow", "cuRecompInfo", "cuGrainInfo", "cuGrainStrengthV", "cuGrowR", "cuSoftR", "cuKept"):
             assert f"$('{i}')" in js, i
-    assert "makeFloating($('cuCompPal'), cw, '.pp-head', compPos)" in js and "posStore('md_cu_comp_palette')" in js
-    assert "[[pal, palPos], [$('cuCompPal'), compPos]]" in js                  # shown with the C1 palette only
+    assert "makeFloating($('cuCompPal')" not in js and "ph1.insertAdjacentHTML('beforeend', compPaletteHtml())" in js
+    assert "[[pal, palPos, 2], [$('cuCompPal'), null, 1]]" in js            # phase 1 (= inside Inpaint), the Inpaint palette phase 2
     css = (STATIC / "index.css").read_text(encoding="utf-8")
     assert ":not(#cuPal):not(#cuCompPal) { display: none !important; }" in css and "body:not(.mode-clean) #cuCompPal" in css
-    assert ".cu-comp-pal { left: auto; right: 10px;" in css
+    assert "#cuCompPal.cu-docked { position: static;" in (STATIC / "css" / "v5_lamps.css").read_text(encoding="utf-8")
 
 
 def test_kept_objects_list_overlay_and_jump_to_cutting():
@@ -151,7 +158,7 @@ def test_kept_objects_list_overlay_and_jump_to_cutting():
     for s in ("cu-kept-sw", "keptMaskLabel(k.mask)", "data-kept-eye", "data-kept-on", "data-kept-cut", "→ Wycinanie",
               "łata może go przykryć"):
         assert s in rk, s
-    assert "if (m.source === 'final_touch') return 'Final Touch';" in js and "return 'rdzeń 1+2';" in js
+    assert "if (m.source === 'final_touch') return 'Final Touch';" in js and "return 'rdzeń + poprawki';" in js
     # the overlay: the server's holdout alpha + cut, drawn by an overlay hook, re-asked on frame / band / reload
     assert "/api/cleanup/holdout/${encodeURIComponent(n)}/${f}?grow_px=" in js
     assert "v.overlayHooks.push(drawHoldout)" in js
@@ -251,3 +258,68 @@ def test_cleanup_draws_nothing_of_the_cutout_stages_2026_11_15():
     assert "if (cleanMode()) {" in d and "drawOthers(ctx, img, f);" in d and "window.MD_BANDPTS.draw(ctx, img, k, f);" in d
     css = (STATIC / "index.css").read_text(encoding="utf-8")
     assert "body.mode-clean .zone-palette { display: none !important; }" in css
+
+
+def _phase_sections(panel: str) -> dict:
+    out = {}
+    for n in ("1", "2", "3"):
+        a = panel.index(f'data-cu-ph="{n}"')
+        b = panel.index('data-cu-ph="', a + 5) if n != "3" else len(panel)
+        out[n] = panel[a:b]
+    return out
+
+
+def test_c1_phases_ui_v4_2026_12_04():
+    """UI v4 (docs/PLAN_UI_PROSTY.md p. 5): step C1 in three phases of its own bar – 1 · Co usunąć (the cleaned thing,
+    the patch band, the protection) · 2 · Wypełnienie (model, description, anchors, seed, strength, the run) · 3 · Wersje
+    (version list, grain); each control in ONE phase (palette or panel, never both)."""
+    js = (STATIC / "cleanup.js").read_text(encoding="utf-8")
+    labels = re.findall(r"\{ n: (\d), label: '([^']+)'", js)
+    assert labels == [("2", "Inpaint")]   # UI v5 (2026-12-05): „Co usunąć” and „Wersje” merged into Inpaint
+    assert "const phOn = (n) => C.phase === n || (n !== 2 && C.phase === 2);" in js
+    sec = _phase_sections(_fn(js, "panelHtml"))
+    assert 'id="cuObjects"' in sec["1"]
+    assert 'id="cuAnchors"' in sec["2"]
+    assert 'id="cuVersions"' in sec["1"] and 'id="cuGrain"' in sec["3"]   # versions on top (UI v5)
+    # the palettes follow the phases: „🎯 Pas łaty i ochrona” = 1, „🧹 Inpaint” = 2 (none in 3)
+    pv = _fn(js, "palVis")
+    assert "[[pal, palPos, 2], [$('cuCompPal'), null, 1]]" in pv and "phShown(n)" in pv
+    assert "🎯 Pas łaty i ochrona" in _fn(js, "compPaletteHtml") and "🧩 Złożenie</div>" not in js
+    # the band editor and the holdout overlays only in phase 1, the anchors only in phase 2
+    assert "const bandOwner = () => (phShown(1) && C.info" in js and "if (!vw || !phShown(1) || !C.info" in js
+    anc = (STATIC / "cleanup_anchors.js").read_text(encoding="utf-8")
+    assert "window.MD_CLEANUP.fillShown ??" in anc and "const c1 = () => fillOn();" in anc
+    # the run lands in „3 · Wersje”; the phase is remembered per project
+    assert "setPhase(3);   // the new version waits" in js and "md_cu_phase:" in js
+    assert "PHASES, get phase() { return C.phase; }, setPhase, phaseState, get fillShown()" in js
+
+
+def test_no_duplicate_controls_between_palettes_and_panel_ui_v4():
+    """Every control id of the C1 palettes appears in exactly one template (palette OR panel) – no duplicates."""
+    js = (STATIC / "cleanup.js").read_text(encoding="utf-8")
+    parts = {n: _fn(js, n) for n in ("paletteHtml", "compPaletteHtml", "panelHtml")}
+    ids = {n: set(re.findall(r'id="(cu[A-Za-z0-9]+)"', t)) for n, t in parts.items()}
+    names = list(ids)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            assert not (ids[a] & ids[b]), (a, b, ids[a] & ids[b])
+    # the model is picked in ONE place (the select); the comparison is read only behind the (i) next to it
+    assert "data-cu-pick" not in js and "$('cuGuide')" not in js and 'id="cuGuide"' not in js
+    assert "Model ${tip('cu.models')}<select id=\"cuModel\"" in parts["paletteHtml"]
+    assert "infoText('cu.models'" in js
+
+
+def test_long_titles_behind_info_ui_v4():
+    """No static title= text over 200 chars in the Cleanup scripts: those texts are behind the (i) (TIPS, text
+    unchanged); per-row dynamic titles (version cards, kept objects, anchors, cards) are left as they are."""
+    for f in ("cleanup.js", "cleanup_anchors.js", "cleanup3d.js"):
+        src = (STATIC / f).read_text(encoding="utf-8")
+        for m in re.finditer(r' title="([^"$]{201,})"', src):
+            raise AssertionError(f"{f}: long title {m.group(1)[:60]}…")
+        assert "const TIPS = {" in src and "infoText(key, { html: esc(t) })" in src
+    cu = (STATIC / "cleanup.js").read_text(encoding="utf-8")
+    # a sample: the „Zapas generowania” help is in TIPS, word for word, and its label has the (i)
+    assert "Zapas generowania: o ile px POZA pasem łaty model wideo rysuje jeszcze nowy obraz" in cu
+    assert "Zapas generowania ${tip('cu.t6')}<input" in cu
+    c3 = (STATIC / "cleanup3d.js").read_text(encoding="utf-8")
+    assert "<div class=\"stage-title\">C2 Kamera 3D ${what(" in c3 and "infoText(key, { html: `<div class=\"c3-what\">" in c3

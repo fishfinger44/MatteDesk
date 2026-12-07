@@ -130,9 +130,9 @@ KLEIN_AFFECTS = "silnik „FLUX 3 Image Klein + LoRA Restore” w Czyszczeniu 3D
 
 # key -> (label in the Doctor, what stops working, paths(cfg)); the order = the Doctor's list
 MODELS: Dict[str, tuple] = {
-    "ltx": ("LTX-2.5 Alpha-Gen", "etap 7 „LTX-2.5”", _ltx),
-    "videomama": ("VideoMaMa", "etap 4 „VideoMaMa”", _videomama),
-    "matanyone2": ("MatAnyone2", "etap 3 „MatAnyone2” (i silnik MatAnyone2 w Eksperymentach)", _matanyone2),
+    "ltx": ("LTX-2.5 Alpha-Gen", "„LTX-2.5”", _ltx),
+    "videomama": ("VideoMaMa", "„VideoMaMa”", _videomama),
+    "matanyone2": ("MatAnyone2", "„MatAnyone2” (i silnik MatAnyone2 w Eksperymentach)", _matanyone2),
     "vitmatte": ("ViTMatte", "silnik ViTMatte w etapie 5 (zostaje BiRefNet_HR-matting / Lucida)", _vitmatte),
     "sapiens2": ("Sapiens2-seg-0.4B", "przycisk „Zaproponuj pas (Sapiens2)”", _sapiens2),
     "lama": ("LaMa (big-lama)", "LaMa w trybie „🧹 Czyszczenie” i dziury clean plate'u auto (zostaje OpenCV)", _lama),

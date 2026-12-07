@@ -4,8 +4,9 @@
 
 The objects to remove are picked in the Objects palette – a whole group or single objects – and the mask is the one
 chosen AT the object:
-  * a group: its composition (the members' „Do grupy z:” alphas + seams, engine/groups.group_alpha_loader = run
-    token "core" of the group entity);
+  * a group: the mask picked in its row of the Objects palette (engine/groups.group_mask – a result computed on the
+    whole group, user decision 2026-12-06: the group's output goes on to Cleanup as to the export), else its
+    composition (the members' „Do grupy z:” alphas + seams, engine/groups.group_alpha_loader = run token "core");
   * a member of a group: its „Do grupy z:” (engine/groups.member_run) – the same choice the alpha uses;
   * an object without a group: its own choice in the palette, kept in the Cleanup settings `sources[name]` (a stage
     "core" / "matanyone" / "videomama" / "vitmatte" / "ltx" / "final_touch", or a version token "v###"); empty = the
@@ -45,6 +46,11 @@ def resolve(store: Any, obj: Dict[str, Any], sources: Optional[Dict[str, str]] =
     from engine.export import CORE_RUN
     name = obj["name"]
     if obj.get("kind") == "group":
+        gm = groups.group_mask(store, name)   # the group's output picked in the Objects palette (2026-12-06)
+        if gm and gm != "core":
+            run, ok, why = (groups.ft_run(store, name) if gm == "final_touch" else groups._source_run(store, name, gm, None))
+            if run:
+                return {"run": run, "source": gm, "valid": bool(ok), "by": "group", "why": ""}
         ms = groups.active_members(store, name)
         if not ms:
             return {"run": None, "source": "group", "valid": False, "by": "group",
@@ -76,4 +82,4 @@ def resolve(store: Any, obj: Dict[str, Any], sources: Optional[Dict[str, str]] =
         return {"run": act, "source": "active", "valid": True, "by": "own", "why": ""}
     run, ok, why = groups._source_run(store, name, "core", None)
     return {"run": run, "source": "core", "valid": bool(ok), "by": "own",
-            "why": "" if run else "brak maski – policz etap 1 (SAM 3.1) w trybie Wycinanie"}
+            "why": "" if run else "brak maski – policz „Rdzeń” (SAM 3.1) w trybie Wycinanie"}

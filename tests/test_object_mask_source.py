@@ -63,7 +63,8 @@ def test_c1_has_no_mask_picker_and_cards_pick_the_model_2026_11_15():
     root = Path(__file__).resolve().parents[1]
     js = (root / "static" / "cleanup.js").read_text(encoding="utf-8")
     assert "cuMaskSrc" not in js and "maskOptions" not in js and "zmień w palecie Obiekty" in js
-    assert 'data-cu-pick="${esc(x.id)}"' in js and "data-cu-minstall" in js and "$('cuGuide').addEventListener('click'" in js
+    # UI v4 (2026-12-04): the model cards are a read-only comparison behind the (i) next to the select (one picker)
+    assert "data-cu-pick" not in js and "infoText('cu.models'" in js and "function guideHtml(d, cur)" in js
     assert "if (m.available) return vramLine(m.vram);" in js
     src = (root / "api" / "cleanup.py").read_text(encoding="utf-8")
     assert "return resolve(objects(), o, {})" in src

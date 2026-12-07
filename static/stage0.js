@@ -1,6 +1,10 @@
 // MatteDesk – Copyright (C) 2026 Lech Gruszewski
 // SPDX-License-Identifier: GPL-3.0-or-later
-// static/stage0.js – stage 0 "Plate'y" (shot level): plates & proxies, agreement of clear plate / backlit with beauty
+// static/stage0.js – the „Plate'y” view (UI v4, docs/PLAN_UI_PROSTY.md section 2; before: stage 0 of the bar). Opened by
+// window.MD.openPlatesView(plate) – „Przejrzyj →” of the project dialog's repair (static/plate_repair.js) or
+// „Projekt → Plate'y…” – never through the stage bar (A3 removes stage 0 from it). Organised per plate (tabs Beauty /
+// Clear plate / Backlit / Głębia): the repair chain's steps of the plate, then its review sections.
+// Former header: shot level: plates & proxies, agreement of clear plate / backlit with beauty
 // (compare on the canvas: A/B, wipe, difference, contours; measure; preview "po dopasowaniu" without writing files;
 // then the user decides to write <plate>_align), cleaning (deflicker / denoise – any plate), camera 2D, depth.
 // Alignment applies only to the auxiliary plates (that is what it is for); nothing is ever cut out of them.
@@ -13,10 +17,21 @@
   let info = null;          // /api/project/stages
   let aux = null;           // auxiliary plate shown in the compare section
   let report = null;        // Align_<aux>.json (report dict) or null
+  // UI v4 view per plate: the tab shown (beauty | cleanplate | backlit | depth) + the repair chain (GET /api/plate/chain)
+  const PV_KINDS = ['beauty', 'cleanplate', 'backlit', 'depth'];
+  const PV_LABEL = { beauty: 'Beauty', cleanplate: 'Clear plate', backlit: 'Backlit', depth: 'Głębia' };
+  let pv = 'beauty';
+  let chainSt = null;
+  window.UI.infoText('pv.align', { title: 'Zgodność z beauty', html: `Z clear plate'u i backlitu nic nie wycinamy – służą jako miarka krawędzi (clear plate) i źródło sylwetki (backlit). Motion control potrafi nie trzymać ruchu między przejazdami: sprawdź, czy plate pasuje do beauty, a jeśli nie – „Zmierz dopasowanie” i obejrzyj wynik, zanim zapiszesz <code>_align</code>.<br><br>
+    Plate'y i przyciski porównań (Plate / A/B / Wipe / Różnica / Kontury) są w rzędzie pod górnym paskiem, pod wyborem plate'ów (lewy ↔ prawy). Pomiar dotyczy clear plate'u / backlitu wybranego w zakładce.<br><br>
+    <b>Backlit</b> to ten sam przebieg kamery co beauty – z założenia 1:1, bez wyrównania; pomiar tylko po zaznaczeniu „zmierz mimo to”.` });
 
   const pane = window.MD.el(`<div class="stage-pane" data-stage="0">
-    <div class="pane-title">0 · Plate'y <span class="muted">(ujęcie)</span></div>
-    <div class="pane-section">
+    <div class="pane-title">Plate'y <span class="muted">(ujęcie – przegląd naprawy)</span></div>
+    <div class="pv-top"><div class="pv-tabs" id="pvTabs"></div>
+      <button class="btn btn-secondary btn-xs pv-back" id="pvBack" title="Wróć do wycinania (plate beauty, ostatni etap)">← Wycinanie</button></div>
+    <div class="pv-chain" id="pvChain"></div>
+    <div class="pane-section" data-pv="beauty,cleanplate,backlit,depth">
       <div class="sec-title">Plate'y w projekcie</div>
       <div id="p0Plates"></div>
       <div class="row"><label title="Krzywa lin ↔ log plate'u (tylko krzywa, bez gamutu): domyślna krzywa trybu Log w palecie MergeMatte i w eksporcie .nk; auto = propozycja z typu źródła / colorspace manifestu / nagłówka EXR (ACES, ARRI, Sony, RED). Zapis w project.json, nie w manifeście">Profil koloru<select id="p0ColorProfile" class="form-input input-sm" title="auto = propozycja (powód w nawiasie) albo krzywa wybrana ręcznie; MergeMatte „z profilu plate'u” i eksport .nk używają tej krzywej"></select></label></div>
@@ -24,7 +39,7 @@
       <label class="row" title="Pokaż plate w podglądzie przez krzywą wybranego profilu (lin → log, jak w trybie Log MergeMatte i w .nk). Tylko podgląd: modele nadal liczą na stałym obrazie PlateToDisplay – wyniki i cache bez zmian"><input type="checkbox" id="p0ProfileView" title="Podgląd plate'u przez krzywą profilu koloru – tylko podgląd, obliczenia bez zmian"> 👁 Podgląd przez profil <span class="muted">(tylko podgląd, nie zmienia obliczeń)</span></label>
       <div class="row"><button class="btn btn-secondary btn-sm" id="p0Manage">⚙ Zarządzaj plate'ami</button><button class="btn btn-secondary btn-sm" id="p0Proxy" title="Proxy 1920 px dla oglądanego plate'u">⚡ Proxy (ten plate)</button></div>
     </div>
-    <div class="pane-section" id="p0QaSec">
+    <div class="pane-section" id="p0QaSec" data-pv="beauty,cleanplate,backlit">
       <div class="sec-title">Kontrola klatek <span class="muted">(uszkodzone klatki – naprawa raz, potem wszędzie plate naprawiony)</span></div>
       <div class="row"><label>Plate<select id="p0QaPlate" class="form-input input-sm"></select></label>
         <button class="btn btn-primary btn-sm" id="p0QaRun">🔍 Sprawdź klatki</button>
@@ -39,10 +54,8 @@
       <div class="row"><button class="btn btn-secondary btn-sm" id="p0QaAccept" style="display:none">✔ Przyjmij propozycje</button>
         <button class="btn btn-warning btn-sm" id="p0QaWrite" disabled>💾 Zapisz naprawiony plate (_fix)</button></div>
     </div>
-    <div class="pane-section" id="p0AlignSec">
-      <div class="sec-title">Zgodność z beauty <span class="muted">(clear plate / backlit)</span></div>
-      <div class="muted">Z tych plate'ów nic nie wycinamy – służą jako miarka krawędzi (clear plate) i źródło sylwetki (backlit). Motion control potrafi nie trzymać ruchu między przejazdami: sprawdź, czy plate pasuje do beauty, a jeśli nie – „Zmierz dopasowanie” i obejrzyj wynik zanim zapiszesz.</div>
-      <div class="muted">Plate'y i przyciski porównań (Plate / A/B / Wipe / Różnica / Kontury) są w rzędzie pod górnym paskiem, pod wyborem plate'ów (lewy ↔ prawy). Pomiar dotyczy clear plate'u / backlitu z pary na górze.</div>
+    <div class="pane-section" id="p0AlignSec" data-pv="cleanplate,backlit">
+      <div class="sec-title">Zgodność z beauty <span class="muted">(clear plate / backlit)</span> ${window.UI.infoBtn('pv.align', 'Jak sprawdzić zgodność z beauty')}</div>
       <div class="status-card" id="p0AlignCard"><span class="badge badge-info" id="p0AlignBadge">Nie mierzono</span><div id="p0AlignText" class="muted"></div></div>
       <label class="chk" id="p0BacklitForceL" style="display:none" title="Backlit (X2) to ten sam przebieg kamery motion control co beauty – z założenia jest 1:1, różnice to szum światła, nie przesunięcie (decyzja użytkownika 2026-11-03). Pomiar tylko na jawne życzenie"><input type="checkbox" id="p0BacklitForce" title="Zmierz backlit mimo założenia 1:1 z beauty"> Backlit: zmierz mimo to (domyślnie 1:1 z beauty, bez wyrównania)</label>
       <label class="chk" id="p0AlignedL" title="Proxy plate'u przekształcone pomiarem – podgląd wyniku „Skoryguj plate” bez zapisu na dysk"><input type="checkbox" id="p0Aligned"> Pokaż po dopasowaniu</label>
@@ -51,7 +64,7 @@
       <div class="p0-block">
         <div class="p0-block-t">Wykluczenia z pomiaru</div>
         <div class="p0-line" id="p0ExclRow">
-          <label class="chk" title="Pomiar omija maski 1+2 (rdzeń SAM 3.1 + poprawki) zaznaczonych obiektów na KAŻDEJ klatce, poszerzone o podany margines (cienie kontaktowe, miękkie krawędzie); obszar statyczny modelu lokalnego liczony ze wszystkich klatek kotwicznych. Zmiana maski obiektu po pomiarze = „Zmierz ponownie”"><input type="checkbox" id="p0ExclObj" checked title="Omijaj maski 1+2 zaznaczonych obiektów (na każdej klatce)"> Wyklucz obiekty</label>
+          <label class="chk" title="Pomiar omija rdzenie + poprawki (rdzeń SAM 3.1 + pędzel) zaznaczonych obiektów na KAŻDEJ klatce, poszerzone o podany margines (cienie kontaktowe, miękkie krawędzie); obszar statyczny modelu lokalnego liczony ze wszystkich klatek kotwicznych. Zmiana maski obiektu po pomiarze = „Zmierz ponownie”"><input type="checkbox" id="p0ExclObj" checked title="Omijaj rdzenie + poprawki zaznaczonych obiektów (na każdej klatce)"> Wyklucz obiekty</label>
           <label class="p0-inline" title="Margines wokół maski obiektu w px plate'u (domyślnie 32)">margines +<input type="number" id="p0ExclDilate" class="input-sm p0-excl-px" value="32" min="0" max="400" step="4" title="Margines wokół maski obiektu w px plate'u (domyślnie 32)"> px</label>
         </div>
         <div id="p0ExclList" class="p0-excl-list muted"></div>
@@ -82,32 +95,33 @@
       </div>
       <div class="progress-bar-container" id="p0AlignProg" style="display:none"><div class="progress-bar-fill" id="p0AlignFill" style="width:0%"></div><span class="progress-text" id="p0AlignTxt"></span></div>
     </div>
-    <div class="pane-section">
+    <div class="pane-section" data-pv="beauty,cleanplate,backlit">
       <div class="sec-title">Czyszczenie plate'u <span class="muted">(deflicker / odszumianie – każdy plate)</span></div>
       <div id="p0Clean"></div>
       <button class="btn btn-repair" id="p0CleanOpen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L3 17.7 6.3 21l6.3-6.3a4 4 0 0 0 5.1-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/><path d="M19 3v3M17.5 4.5h3M5 3v2M4 4h2" stroke-width="1.6"/></svg><span>Napraw</span></button>
     </div>
-    <div class="pane-section">
+    <div class="pane-section" data-pv="beauty">
       <div class="sec-title">Plate do maskowania <span class="muted">(wejście SAM 3.1 / MatAnyone2 – projekt)</span></div>
       <div class="row"><label>Odszumianie plate'u do maskowania<select id="p0Denoise" class="form-input"></select></label></div>
       <div id="p0DenoiseInfo" class="muted"></div>
     </div>
-    <div class="pane-section">
+    <div class="pane-section" data-pv="beauty">
       <div class="sec-title">Kamera 2D</div>
       <div id="p0Camera" class="muted"></div>
       <button class="btn btn-secondary btn-sm" id="p0CameraOpen">📹 Ruch kamery…</button>
     </div>
-    <div class="pane-section">
+    <div class="pane-section" data-pv="depth">
       <div class="sec-title">Głębia</div>
       <div id="p0Depth" class="muted"></div>
       <button class="btn btn-secondary btn-sm" id="p0DepthOpen">🌗 Głębia…</button>
     </div>
     <div class="stage-status" id="st0Status"></div>
-    <button class="btn btn-primary next-btn" id="st0Next">Dalej → 1. Wykryj</button>
+    <button class="btn btn-primary next-btn" id="st0Next" title="Wróć do wycinania na beauty">Dalej → Zaznacz</button>
   </div>`);
 
   async function refresh() {
     try { info = await window.MD.api('GET', '/api/project/stages'); } catch (e) { info = null; }
+    try { chainSt = info ? await window.MD.api('GET', '/api/plate/chain') : null; } catch (e) { chainSt = null; }
     render();
     window.MD.renderStageBar();
     loadColorProfile();
@@ -148,8 +162,71 @@
     if (c.state === 'other' && c.override) out += b('clear_override', 'Cofnij „użyj mimo to”', 'Wróć do wyniku sprawdzania: plate nie będzie używany w etapach.');
     return out;
   }
+  // ---- UI v4: tabs per plate, the plate's repair chain, sections of that plate only
+  const pvPlates = () => PV_KINDS.filter((k) => k === 'depth' || (info && info.plates.some((p) => p.name === k)));
+  function renderTabs() {
+    const box = $('pvTabs'); if (!box) return;
+    const ks = pvPlates();
+    if (!ks.includes(pv)) pv = 'beauty';
+    box.innerHTML = ks.map((k) => {
+      const st = chainSt && chainSt.plates[k] ? (chainSt.plates[k].error ? 'error' : chainSt.plates[k].state) : '';
+      return `<button type="button" class="pv-tab ${k === pv ? 'cur' : ''}" data-k="${k}" title="${window.MD.esc(PV_LABEL[k])}: naprawa i przegląd${st ? ` – ${window.MD.esc(st)}` : ''}"><span class="pv-dot ${window.MD.esc(st)}"></span>${window.MD.esc(PV_LABEL[k])}</button>`;
+    }).join('');
+    box.querySelectorAll('.pv-tab').forEach((b) => b.addEventListener('click', () => selectPv(b.dataset.k, true)));
+    for (const root of [pane, palette]) {
+      if (!root) continue;
+      root.querySelectorAll('.pane-section[data-pv]').forEach((sec) => sec.classList.toggle('pv-hide', !sec.dataset.pv.split(',').includes(pv)));
+    }
+  }
+  function renderChain() {
+    const box = $('pvChain'); if (!box) return;
+    const c = chainSt && chainSt.plates[pv];
+    if (!c) { box.innerHTML = ''; return; }
+    const icon = { done: '✓', todo: '…', wait: '⏸', blocked: '🔒', review: '👁' };
+    const steps = c.steps.filter((x) => x.state !== 'off');
+    const fixWait = c.steps.some((x) => x.id === 'fix' && x.state === 'wait');
+    const fixTodo = c.next === 'fix';
+    const running = !!chainSt.running;
+    box.innerHTML = `<div class="sec-title">Naprawa plate'u ${window.UI.infoBtn(`pr.${pv}`, 'Co robi naprawa tego plate\'u')}</div>` +
+      (steps.length ? steps.map((x) => `<span class="pr-step pr-step-${window.MD.esc(x.state)}" title="${window.MD.esc(x.note || x.state)}">${icon[x.state] || ''} ${window.MD.esc(x.label)}${x.note ? ` – ${window.MD.esc(x.note)}` : ''}</span>`).join('<br>')
+        : '<span class="muted">Nic nie wybrano – zaznacz naprawy w oknie projektu (Projekt → Plate\'y…).</span>') +
+      (c.error ? `<div class="pr-err">⚠ ${window.MD.esc(c.error)}</div>` : '') +
+      (fixWait ? `<div class="pr-note pr-wait">⏸ Czeka na Twoje decyzje: wybierz naprawę każdej oflagowanej klatki w „Kontrola klatek”, potem „▶ Dokończ naprawę”.</div>` : '') +
+      (c.state === 'todo' ? `<div class="pr-actions"><button type="button" class="btn btn-primary btn-sm" id="pvRun" ${running ? 'disabled' : ''} title="Dalsze kroki łańcucha w tle (okno postępu z „Przerwij”)">${running ? 'liczy się…' : fixTodo ? '▶ Dokończ naprawę' : '▶ Napraw'}</button></div>` : '');
+    const b = $('pvRun');
+    if (b) b.addEventListener('click', () => { if (window.MD_PLATE_REPAIR) window.MD_PLATE_REPAIR.run([pv]); });
+  }
+  function selectPv(k, setPlate) {
+    if (!PV_KINDS.includes(k)) return;
+    pv = k;
+    qaSel = null;
+    if (k !== 'depth') qaPlate = k;
+    if (setPlate && info && info.plates.some((p) => p.name === k) && V().activePlate !== k) {
+      V().setActivePlate(k);   // an aux plate switches objects.js to its aux mode; beauty would leave the view – back to it:
+      if (window.MD.stage !== window.MD.ST.PLATES) window.MD.setStage(window.MD.ST.PLATES);
+    }
+    render();
+  }
+  function backToCutting() {
+    if ((V().activePlate || 'beauty') !== 'beauty') V().setActivePlate('beauty');
+    const S = window.MD.S || {};
+    window.MD.setStage(S.lastObjStage != null && S.lastObjStage !== window.MD.ST.PLATES ? S.lastObjStage : window.MD.ST.SAM3);
+  }
+  // the real view entry (replaces the Fala 0 placeholder of objects.js); never relies on the stage bar button
+  async function openPlatesView(plate) {
+    if (!V() || !V().projectLoaded) { window.MD.toast('Najpierw otwórz projekt'); return; }
+    if (!info) await refresh();
+    const k = PV_KINDS.includes(plate) ? plate : (PV_KINDS.includes(V().activePlate) ? V().activePlate : pv);
+    window.MD.setStage(window.MD.ST.PLATES);
+    selectPv(k, true);
+    if (window.MD.stage !== window.MD.ST.PLATES) window.MD.setStage(window.MD.ST.PLATES);
+    refresh();
+  }
+
   function render() {
     if (!info) { $('p0Plates').innerHTML = '<div class="muted">Otwórz projekt.</div>'; return; }
+    renderTabs();
+    renderChain();
     const cur = V().activePlate || 'beauty';
     $('p0Plates').innerHTML = info.plates.map((p) => `
       <div class="row-item plate-row ${p.name === cur ? 'cur' : ''}" data-p="${window.MD.esc(p.name)}" title="Kliknij: pokaż ten plate">
@@ -174,11 +251,12 @@
 
     // alignment section: only for the auxiliary plates present
     const auxes = info.plates.filter((p) => AUX.includes(p.name)).map((p) => p.name);
-    $('p0AlignSec').style.display = auxes.length ? '' : 'none';
+    $('p0AlignSec').style.display = auxes.length && AUX.includes(pv) ? '' : 'none';
     if (auxes.length) {
       // the plate to measure = the auxiliary one of the header pair (left first), else the last used / first available
       const refP = V().compare.ref;
-      if (AUX.includes(cur)) aux = cur; else if (AUX.includes(refP)) aux = refP; else if (!aux || !auxes.includes(aux)) aux = auxes[0];
+      if (AUX.includes(pv) && auxes.includes(pv)) aux = pv;
+      else if (AUX.includes(cur)) aux = cur; else if (AUX.includes(refP)) aux = refP; else if (!aux || !auxes.includes(aux)) aux = auxes[0];
       renderAlign();
     }
     // cleaning per plate
@@ -191,7 +269,7 @@
     $('p0Depth').textContent = info.depth.done ? 'Policzono (podpowiedź kolejności obiektów).' : 'Nie policzono (opcjonalne).';
     const on = AUX.includes(cur);
     V().syncCompareUi();
-    $('st0Status').textContent = info.plate_qa_block ? `⚠ ${info.plate_qa_block}` : (on ? `Oglądasz „${cur}”. Narzędzia obiektów (etapy 1–5) są wyłączone – wycinamy tylko z beauty. Przytrzymaj C = beauty.` : '');
+    $('st0Status').textContent = info.plate_qa_block ? `⚠ ${info.plate_qa_block}` : (on ? `Oglądasz „${cur}”. Narzędzia obiektów są wyłączone – wycinamy tylko z beauty. Przytrzymaj C = beauty.` : '');
     loadQa();
   }
   // plate-to-mask denoise (project.json mask_plate_denoise): auto / on / off, shared by the core and the final pass
@@ -216,8 +294,8 @@
     const list = $('p0ExclList');
     for (const o of objs) if (!excl._seen || !excl._seen.has(o.name)) excl.objects.add(o.name);   // new object = ticked
     excl._seen = new Set(objs.map((o) => o.name));
-    list.innerHTML = objs.length ? objs.map((o) => `<label class="chk p0-excl-obj" title="Maska 1+2 obiektu „${window.MD.esc(o.name)}” wykluczona z pomiaru"><input type="checkbox" data-o="${window.MD.esc(o.name)}" ${excl.objects.has(o.name) ? 'checked' : ''}> ${window.MD.esc(o.name)}</label>`).join('')
-      : '<span title="Obiekty z rdzeniem SAM 3.1 pojawią się tu po etapie 1 – wtedy warto zmierzyć ponownie">(brak obiektów z rdzeniem – pomiar omija tylko to, co różni się od beauty)</span>';
+    list.innerHTML = objs.length ? objs.map((o) => `<label class="chk p0-excl-obj" title="Rdzeń + poprawki obiektu „${window.MD.esc(o.name)}” wykluczona z pomiaru"><input type="checkbox" data-o="${window.MD.esc(o.name)}" ${excl.objects.has(o.name) ? 'checked' : ''}> ${window.MD.esc(o.name)}</label>`).join('')
+      : '<span title="Obiekty z rdzeniem SAM 3.1 pojawią się tu po „Rdzeń” – wtedy warto zmierzyć ponownie">(brak obiektów z rdzeniem – pomiar omija tylko to, co różni się od beauty)</span>';
     list.querySelectorAll('input').forEach((c) => c.addEventListener('change', () => { if (c.checked) excl.objects.add(c.dataset.o); else excl.objects.delete(c.dataset.o); }));
     const b = excl.box;
     $('p0ExclRectInfo').textContent = b ? `${b[0]},${b[1]} → ${b[2]},${b[3]} px` : (excl.arming ? 'przeciągnij na obrazie…' : '');
@@ -440,8 +518,8 @@
     else {
       t = `${rep.n || Object.keys(rep.frames).length} kl. sprawdzone w ${rep.seconds} s · oflagowane: <b>${(rep.flagged || []).length}</b>`;
       if (g.state === 'other') t += '<br>Plate wskazuje teraz inny plik niż sprawdzony – „Sprawdź klatki” ponownie.';
-      if (g.state === 'undecided') t += '<br>Etap 1 zablokowany, dopóki każda oflagowana klatka nie ma decyzji (naprawa albo „zostaw”).';
-      if (g.state === 'pending') t += '<br>Decyzje gotowe – „Zapisz naprawiony plate (_fix)” (etap 1 czeka na zapis).';
+      if (g.state === 'undecided') t += '<br>Wycinanie zablokowane, dopóki każda oflagowana klatka nie ma decyzji (naprawa albo „zostaw”).';
+      if (g.state === 'pending') t += '<br>Decyzje gotowe – „Zapisz naprawiony plate (_fix)” (wycinanie czeka na zapis).';
       if (g.state === 'fixed' && fix) t += `<br>W użyciu: <code>${window.MD.esc(fix.pattern)}</code>`;
     }
     $('p0QaText').innerHTML = t;
@@ -647,7 +725,10 @@
     $('p0CleanOpen').addEventListener('click', () => V().openCleanModal());
     $('p0CameraOpen').addEventListener('click', () => V().openCameraModal());
     $('p0DepthOpen').addEventListener('click', () => window.openDepthModal && window.openDepthModal());
+    $('pvBack').addEventListener('click', backToCutting);
+    $('st0Next').addEventListener('click', backToCutting);
     window.addEventListener('md-plate', (e) => {
+      if (e.detail && PV_KINDS.includes(e.detail.plate) && window.MD.stage === window.MD.ST.PLATES) { pv = e.detail.plate; if (pv !== 'depth') qaPlate = pv; }
       if (info) render(); V().syncCompareUi();
       const p = info && e.detail && info.plates.find((x) => x.name === e.detail.plate);
       if (p && info.n_frames && p.proxy_count < info.n_frames) window.MD.toast(`„${p.name}”: proxy ${p.proxy_count}/${info.n_frames} klatek – brakujące liczone na żywo (wolniej); pełne proxy: „Proxy (ten plate)”`, 6000);
@@ -684,7 +765,9 @@
   }
   window.addEventListener('md-stage', (e) => showPalette(e.detail.stage));
   window.addEventListener('md-project', () => showPalette(window.MD.stage));
+  window.MD.openPlatesView = openPlatesView;   // objects.js ran before this file: its placeholder is replaced here
   window.addEventListener('DOMContentLoaded', () => {
+    window.MD.openPlatesView = openPlatesView;
     window.MD.registerPane(0, { el: pane, show() { refresh(); } });
     buildPalette(); showPalette(window.MD.stage);
     wire();

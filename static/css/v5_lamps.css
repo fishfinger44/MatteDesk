@@ -1,0 +1,305 @@
+/* UI v5 look (user decisions 2026-12-05): ONE meaning per colour.
+   - lamp (lit, pressed-in, glowing, LED dot) = "you are here": active mode, phase, stage tab, picked tool
+   - gold fill = the panel's main action (.btn-primary that computes) – never a state
+   - neutral grey = view toggles, menus, data, secondary actions
+   - green = adds, red = subtracts (tools data-t *_add / *_remove)
+   - Cleanup mode (body.mode-clean) lights the lamps turquoise */
+:root { --lamp: 232,163,61; --add: 52,211,153; --sub: 248,113,113; --neutral-on: #3a3a40; }
+body.mode-clean { --lamp: 43,179,163; }
+
+/* neutral: menu, view toggles, compare, data */
+#openProjectModalBtn { background: var(--bg-card) !important; color: var(--text-main) !important; border: 1px solid var(--border-subtle) !important; }
+.view-mode-tabs .tab-btn.active, .seg-cmp button.active { background: var(--neutral-on) !important; color: #fff !important; border-color: var(--neutral-on) !important; }
+.view-mode-tabs .tab-btn:not(.active), .seg-cmp button:not(.active) { color: var(--text-muted); }
+.hud-mask { border-color: #55555c !important; color: var(--text-main) !important; }
+.version-tag { background: transparent !important; color: var(--text-dim) !important; border-color: var(--border-subtle) !important; }
+.btn-play { background: var(--neutral-on) !important; color: #fff !important; }
+input[type=checkbox] { accent-color: #8a8a92; }
+input[type=range] { accent-color: #b8b8be; }
+
+/* secondary actions = outline (not the panel's main action) */
+#objNewBtn, .band-seed-btn, .next-btn { background: transparent !important; color: var(--text-main) !important; border: 1px solid #55555c !important; }
+.next-btn { border-style: dashed !important; }
+
+/* selected object row: a lit bar on the left, no gold frame */
+.ol-row.cur { background: rgba(255,255,255,.07) !important; box-shadow: inset 3px 0 0 rgb(var(--lamp)) !important; border-color: transparent !important; }
+
+/* mode switch */
+#modeSwitch { background: var(--bg-darkest); border: 1px solid var(--border-subtle) !important; border-radius: 8px; padding: 3px; gap: 4px; }
+#modeSwitch .btn { font-size: 13px !important; padding: 6px 16px !important; }
+#modeSwitch .btn:not(.btn-primary) { color: var(--text-dim) !important; }
+
+/* phases: done = green tick only, no number */
+.stage-item.phase-item { color: var(--text-muted) !important; }
+.stage-item.phase-item .stage-n { display: none !important; }
+.stage-item.phase-item.done .stage-ic { color: var(--accent-success) !important; }
+.stage-item.phase-item.current .stage-ic { display: none !important; }
+
+/* OFF = slightly raised */
+#modeSwitch .btn:not(.btn-primary), .stage-item.phase-item:not(.current), .phase-tabs .stage-tab:not(.current),
+[data-t$="_add"]:not(.active), [data-t$="_remove"]:not(.active) {
+  background: linear-gradient(180deg, #262629, #1f1f22) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 1px 1px rgba(0,0,0,.3) !important;
+  border: 1px solid #2a2a2e !important; border-radius: 6px !important; }
+
+/* ON = lamp: pressed in, light from inside, glow */
+#modeSwitch .btn.btn-primary, .stage-item.phase-item.current, .phase-tabs .stage-tab.current,
+[data-t$="_add"].active, [data-t$="_remove"].active, #toolsSidebar .tool-btn.active {
+  --L: var(--lamp);
+  background: radial-gradient(120% 140% at 50% 0%, rgba(var(--L),.38) 0%, rgba(var(--L),.12) 55%, rgba(0,0,0,.25) 100%) !important;
+  border: 1px solid rgba(var(--L),.95) !important; border-radius: 6px !important;
+  color: rgb(255 236 200) !important; font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.7), 0 0 22px 2px rgba(var(--L),.45), 0 0 4px rgba(var(--L),.9),
+    inset 0 2px 4px rgba(0,0,0,.55), inset 0 -1px 0 rgba(255,255,255,.12), inset 0 0 16px rgba(var(--L),.35) !important;
+  text-shadow: 0 0 6px rgba(var(--L),.9), 0 0 14px rgba(var(--L),.5) !important; }
+body.mode-clean #modeSwitch .btn.btn-primary, body.mode-clean .stage-item.phase-item.current, body.mode-clean .phase-tabs .stage-tab.current { color: rgb(210 255 248) !important; }
+.phase-tabs .stage-tab.current .stage-label { color: inherit !important; }
+/* LED dot on the mode and the phase */
+#modeSwitch .btn.btn-primary::before, .stage-item.phase-item.current::before {
+  content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: middle;
+  background: radial-gradient(circle at 40% 35%, #fff 0 18%, rgb(var(--lamp)) 45%, rgba(var(--lamp),.6) 100%);
+  box-shadow: 0 0 4px 1px rgba(var(--lamp),1), 0 0 10px 3px rgba(var(--lamp),.6); }
+
+/* add / subtract tools: own colour always, lamp in that colour when picked */
+[data-t$="_add"] { --tc: var(--add); }
+[data-t$="_remove"] { --tc: var(--sub); }
+[data-t$="_add"], [data-t$="_remove"], [data-t$="_add"] .tool-label, [data-t$="_remove"] .tool-label { color: rgb(var(--tc)) !important; }
+[data-t$="_add"]:not(.active), [data-t$="_remove"]:not(.active) { border-color: rgba(var(--tc),.3) !important; }
+[data-t$="_add"].active, [data-t$="_remove"].active { --L: var(--tc); }
+[data-t$="_add"].active .tool-label, [data-t$="_remove"].active .tool-label { color: #fff !important; text-shadow: 0 0 6px rgba(var(--tc),1); }
+.pts-palette .pp-tools .tool-btn.pp-tool { flex: 1 1 0; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; white-space: nowrap; }
+
+/* left tool bar: icon squares, the name in the one hover tip (static/icon_hint.js, used for every title) */
+#toolsSidebar .tool-btn { width: 40px !important; height: 40px !important; min-height: 40px !important; padding: 0 !important; margin: 4px auto !important;
+  display: flex !important; align-items: center; justify-content: center; border-radius: 7px !important; }
+#toolsSidebar .tool-btn .tool-label { display: none !important; }
+#toolsSidebar .tool-btn .tool-icon { font-size: 18px !important; line-height: 1; margin: 0 !important; }
+.md-tip { position: fixed; z-index: 20000; white-space: nowrap; background: #0d0d0f; color: #eee; border: 1px solid #3a3a40; border-radius: 5px;
+  padding: 5px 9px; font-size: 12px; line-height: 1.4; box-shadow: 0 4px 12px rgba(0,0,0,.5); pointer-events: none;
+  max-width: 340px; white-space: pre-line; display: none; }
+.md-tip.md-tip-short { white-space: nowrap; max-width: none; }
+
+/* object list: sans font so the tree lines (├ └) line up with the names */
+#objSelect, #objSelect option { font-family: var(--font-sans); font-size: 13px; }
+#objSelect option { padding: 3px 6px; }
+
+/* every dropdown looks the same (user 2026-12-05): flat dark field, own chevron, sans font, lamp ring on focus */
+select:not([multiple]):not([size]) {
+  -webkit-appearance: none; appearance: none; cursor: pointer; font-family: var(--font-sans);
+  background-color: var(--bg-darkest);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239a9aa0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important; background-position: right 7px center !important; background-size: 9px 6px !important;
+  padding-right: 22px !important; border: 1px solid var(--border-subtle); border-radius: 5px; color: var(--text-main);
+  text-overflow: ellipsis; }
+select:not([multiple]):not([size]):hover:not(:disabled) { border-color: #4a4a52; }
+select:not([multiple]):not([size]):focus { outline: none; border-color: rgba(var(--lamp),.9); box-shadow: 0 0 0 2px rgba(var(--lamp),.25); }
+select:disabled { opacity: .5; cursor: default; }
+select option { background: var(--bg-panel); color: var(--text-main); font-family: var(--font-sans); }
+select option:disabled { color: var(--text-dim); }
+select optgroup { background: var(--bg-darkest); color: var(--text-muted); font-style: normal; font-weight: 600; }
+
+/* header layers (UI v5 view layers 2026-12-05): „Core ▬●▬ 45 %   Edge ▬●▬ 60 %” – a lit name = the layer is on */
+.ov-layers { display: flex; align-items: center; gap: 6px; }
+.ov-layers .lay-name { background: linear-gradient(180deg, #262629, #1f1f22); border: 1px solid #2a2a2e; border-radius: 5px; color: var(--text-muted);
+  font: 600 12px var(--font-sans); padding: 3px 9px; cursor: pointer; }
+.ov-layers .lay-name + input { margin-left: 2px; }
+.ov-layers .ovs-val + .lay-name { margin-left: 10px; }
+.ov-layers .lay-name.on { --L: var(--lamp); color: rgb(255 236 200); border-color: rgba(var(--L),.9);
+  background: radial-gradient(120% 140% at 50% 0%, rgba(var(--L),.34), rgba(var(--L),.1) 55%, rgba(0,0,0,.25));
+  box-shadow: 0 0 10px rgba(var(--L),.4), inset 0 1px 3px rgba(0,0,0,.5); text-shadow: 0 0 6px rgba(var(--L),.8); }
+.ov-layers .lay-name:disabled, .ov-layers input:disabled { opacity: .4; cursor: default; }
+.ov-layers .ovs-val { min-width: 34px; font-size: 11px; color: var(--text-muted); }
+.ov-layers.disabled .ovs-val { opacity: .4; }
+
+/* the same lamps in Cleanup (user 2026-12-05: the button styles in every stage, also Cleanup): its phase bar and the
+   „Czyszczenie 3D” tabs; its view tabs neutral like the cut-out's */
+.stage-item.cu-phase { color: var(--text-muted) !important; }
+.stage-item.cu-phase .stage-n { display: none !important; }
+.stage-item.cu-phase.done .stage-ic { color: var(--accent-success) !important; }
+.stage-item.cu-phase.current .stage-ic { display: none !important; }
+.stage-item.cu-phase:not(.current), .c3-tabs .c3-tab:not(.current) {
+  background: linear-gradient(180deg, #262629, #1f1f22) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 1px 1px rgba(0,0,0,.3) !important;
+  border: 1px solid #2a2a2e !important; border-radius: 6px !important; }
+.stage-item.cu-phase.current, .c3-tabs .c3-tab.current {
+  --L: var(--lamp);
+  background: radial-gradient(120% 140% at 50% 0%, rgba(var(--L),.38) 0%, rgba(var(--L),.12) 55%, rgba(0,0,0,.25) 100%) !important;
+  border: 1px solid rgba(var(--L),.95) !important; border-radius: 6px !important;
+  color: rgb(210 255 248) !important; font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.7), 0 0 22px 2px rgba(var(--L),.45), 0 0 4px rgba(var(--L),.9),
+    inset 0 2px 4px rgba(0,0,0,.55), inset 0 -1px 0 rgba(255,255,255,.12), inset 0 0 16px rgba(var(--L),.35) !important;
+  text-shadow: 0 0 6px rgba(var(--L),.9), 0 0 14px rgba(var(--L),.5) !important; }
+.stage-item.cu-phase.current::before {
+  content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: middle;
+  background: radial-gradient(circle at 40% 35%, #fff 0 18%, rgb(var(--lamp)) 45%, rgba(var(--lamp),.6) 100%);
+  box-shadow: 0 0 4px 1px rgba(var(--lamp),1), 0 0 10px 3px rgba(var(--lamp),.6); }
+#c3ViewTabs .tab-btn.active { background: var(--neutral-on) !important; color: #fff !important; border-color: var(--neutral-on) !important; }
+#c3ViewTabs .tab-btn:not(.active) { color: var(--text-muted); }
+/* Cleanup drawing tools: the eraser subtracts (red), the area tools add (green) */
+[data-c3tool="erase"] { --tc: var(--sub); }
+[data-c3tool="brush"], [data-c3tool="curve"], [data-c3tool="rect"] { --tc: var(--add); }
+[data-c3tool], [data-c3tool] .tool-label { color: rgb(var(--tc)) !important; }
+[data-c3tool]:not(.active) { border-color: rgba(var(--tc),.3) !important; }
+#toolsSidebar [data-c3tool].active { --L: var(--tc); }
+.ov-layers .ovs-opacity { width: 64px; }
+body.mode-clean #overlayStyle { display: none !important; }   /* Cleanup has its own views; the cut-out layers do not apply there */
+
+/* Objects palette in the cut-out (user 2026-12-05: a clean list) – no opacity column, no depth numbers, a wide mask
+   picker, members indented under their group with a guide line; Cleanup keeps its own layout (no .ol-cut there) */
+.other-layers.ol-cut { min-width: 340px; padding: 8px 10px; gap: 2px; border-radius: 6px; background: rgba(18,18,20,.93); }
+.other-layers.ol-cut .ol-head { padding-bottom: 4px; margin-bottom: 2px; border-bottom: 1px solid var(--border-subtle); }
+.other-layers.ol-cut .ol-row { gap: 6px; padding: 3px 4px; border-radius: 4px; min-height: 24px; }
+.other-layers.ol-cut .ol-row.grp-part { grid-template-columns: 10px 14px 18px 14px minmax(70px, 1fr) 118px 56px 16px; gap: 6px; }
+.other-layers.ol-cut .ol-row.solo { grid-template-columns: 10px 0 18px 14px minmax(70px, 1fr) 118px 16px; gap: 6px; }
+.other-layers.ol-cut .ol-row:not(.grp-part):not(.solo):not(.grp-head) { grid-template-columns: 10px 0 18px 14px minmax(70px, 1fr) 16px; }
+.other-layers.ol-cut .ol-row.grp-head { grid-template-columns: 14px 0 14px minmax(70px, 1fr) auto 16px; margin-top: 4px; }
+.other-layers.ol-cut .ol-row.grp-head:first-of-type { margin-top: 0; }
+.other-layers.ol-cut .ol-src, .other-layers.ol-cut .ol-gmask { max-width: none; width: 100%; height: 22px; font-size: 11px; }
+.other-layers.ol-cut .ol-name { font-size: 12px; }
+.other-layers.ol-cut .ol-row.cur .ol-name { font-weight: 600; color: #fff; }
+.other-layers.ol-cut .ol-color { width: 14px; height: 14px; padding: 0; border: 1px solid rgba(255,255,255,.15); border-radius: 3px; }
+.other-layers.ol-cut .ol-row.grp-part { margin-left: 16px; }
+.other-layers.ol-cut .ol-row.grp-part::before { left: -9px; border-left-color: #3a3a40; }
+.other-layers.ol-cut .ol-seam { margin-left: 16px; padding: 0 4px 4px 8px !important; font-size: 11px; }
+.other-layers.ol-cut .ol-del { opacity: .45; }
+.other-layers.ol-cut .ol-row:hover .ol-del { opacity: 1; }
+
+/* UI v5 header (user 2026-12-05): the plate pair sits in the compare row (it IS the compared pair), so the top bar keeps
+   the Core / Edge sliders; the "✓ done · next step" text next to the phases is gone */
+#compareInner { display: flex; align-items: center; gap: 10px; }
+.plate-selector-pill.in-compare { height: 24px; padding: 0 6px; gap: 4px; font-size: 11px; background: transparent; border-color: var(--border-subtle); }
+.plate-selector-pill.in-compare .plate-select-dropdown { font-size: 11px; height: 20px; }
+.plate-selector-pill.in-compare .plate-manage-btn { height: 20px; padding: 0 4px; font-size: 11px; }
+#stageHint { display: none !important; }
+/* group row of the Objects palette: "members: 2" + the group's mask picker on one line */
+.other-layers.ol-cut .ol-row.grp-head .ol-status { display: flex; align-items: center; gap: 6px; overflow: visible; white-space: nowrap; color: var(--text-muted); }
+.other-layers.ol-cut .ol-row.grp-head .ol-gmask { width: 150px; }
+.other-layers.ol-cut { min-width: 360px; }
+/* the pinned palette column is ~360 px: the member row fits it (picker 100, seam 48) */
+.other-layers.ol-cut { min-width: 0; }
+.other-layers.ol-cut .ol-row.grp-part { grid-template-columns: 10px 14px 18px 14px minmax(50px, 1fr) 100px 48px 16px; gap: 5px; }
+.other-layers.ol-cut .ol-row.solo { grid-template-columns: 10px 0 18px 14px minmax(50px, 1fr) 100px 16px; gap: 5px; }
+.other-layers.ol-cut .ol-row.grp-head .ol-gmask { width: 130px; }
+.other-layers.ol-cut .ol-mseam input[type=range] { width: 28px !important; }
+
+/* UI v5 (2026-12-05): the cleaned row in the Objects palette = the mode's lamp colour (turquoise in Cleanup), the
+   🧹 mark fits the grip column; the Cleanup palettes: Inpaint top left, anchors next to it, band + protection top right */
+.other-layers .ol-row.cu-on { background: rgba(var(--lamp), .16); box-shadow: inset 0 0 0 1px rgba(var(--lamp), .65), inset 3px 0 0 rgb(var(--lamp)); }
+.other-layers .ol-row.cu-on, .other-layers .ol-row.cu-on .ol-sub, .other-layers .ol-row.cu-on .ol-status { color: var(--text-main); }
+.other-layers.ol-cut .ol-clean-ico { margin-left: -3px; padding: 0; font-size: 11px; background: none; box-shadow: none; }
+.other-layers .ol-clean { padding: 0 2px; margin-right: 3px; background: none; box-shadow: none; border: none; }
+body.mode-clean .cu-anc-pal { left: 312px; }
+
+#c3StepHint { display: none !important; }
+#cuCompPal.cu-docked { position: static; width: auto; max-height: none; overflow: visible; padding: 0; margin-top: 10px;
+  background: none; border: none; box-shadow: none; backdrop-filter: none; }
+#cuCompPal .cu-docked-h { display: none; }
+/* one row = label (i) · control on the right, fixed widths so the rows line up – the (i) buttons broke the old grids */
+.cu-pal > label.zone-slider, .cu-pal > label.cu-gen, .cu-pal > label.cu-input, #cuAnchorPal .cu-anc-head label.cu-anc-dn, #cuCompPal label.edge-px {
+  display: flex !important; align-items: center; flex-wrap: wrap; gap: 4px 6px; white-space: nowrap; font-size: 12px;
+  width: 100%; box-sizing: border-box; grid-template-columns: none; flex-direction: row !important; }
+.cu-pal > label.zone-slider > input[type=range], .cu-pal > label.cu-gen > input[type=range],
+#cuAnchorPal label.cu-anc-dn > input[type=range], #cuCompPal label.edge-px > input[type=range] { flex: 1 1 60px; width: auto; max-width: 100px; min-width: 50px; margin-left: auto; }
+.cu-pal > label.zone-slider > input[type=number], .cu-pal > label.cu-gen > input[type=number], .cu-pal > label.zone-slider > .md-num,
+#cuAnchorPal label.cu-anc-dn > .md-num, #cuAnchorPal label.cu-anc-dn > b, #cuCompPal label.edge-px > input[type=number] { flex: 0 0 58px; width: 58px; height: 22px; box-sizing: border-box; }
+.cu-pal > label.cu-input > select { flex: 0 0 172px; width: 172px !important; margin-left: auto; }
+.cu-pal > label#cuSeedRow > input[type=number] { flex: 0 0 136px; width: 136px; margin-left: auto; }
+.cu-pal #cuStrengthVal { flex-basis: 100%; text-align: right; font-size: 10.5px; }
+.cu-row2 > label { display: grid !important; grid-template-columns: auto 1fr; align-items: center; column-gap: 4px; }
+.cu-row2 > label > select { grid-column: 1 / -1; width: 100%; }
+.cu-row2 > label > .md-info { justify-self: start; }
+#cuCompPal .cu-band-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+#cuCompPal .cu-band-row .chk { margin-right: auto; }
+#cleanupPanel .cu-grain > label { display: flex !important; flex-direction: row !important; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+#cleanupPanel .cu-grain > label > select { flex: 0 0 140px; width: 140px; margin-left: auto; }
+#cleanupPanel .cu-grain > label > input[type=range] { flex: 1 1 60px; min-width: 50px; margin-left: auto; }
+
+/* „👁 Podgląd klatek” / „▶ Policz” pairs of the edge stages (user request 2026-12-06): one look in every palette, the next
+   step lit like a stage lamp (objects.js updateRunPairs adds .md-next) */
+.md-run-pair { display: flex; gap: 6px; border-top: 1px solid var(--border-subtle); padding-top: 8px; margin-top: 4px; }
+.md-run-pair .btn { flex: 1 1 0; min-height: 30px; font-size: 12px; font-weight: 600; white-space: nowrap; border-radius: 6px !important;
+  background: linear-gradient(180deg, #2a2a2e, #212124) !important; border: 1px solid #3a3a40 !important; color: #d8d8dc !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 1px 1px rgba(0,0,0,.3) !important; }
+.md-run-pair .btn:not(:disabled):hover { border-color: rgba(var(--lamp),.6) !important; color: #fff !important; }
+.md-run-pair .btn.md-next:not(:disabled) {
+  --L: var(--lamp);
+  background: radial-gradient(120% 140% at 50% 0%, rgba(var(--L),.38) 0%, rgba(var(--L),.12) 55%, rgba(0,0,0,.25) 100%) !important;
+  border: 1px solid rgba(var(--L),.95) !important; color: rgb(255 236 200) !important;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.7), 0 0 22px 2px rgba(var(--L),.45), 0 0 4px rgba(var(--L),.9),
+    inset 0 2px 4px rgba(0,0,0,.55), inset 0 -1px 0 rgba(255,255,255,.12), inset 0 0 16px rgba(var(--L),.35) !important;
+  text-shadow: 0 0 6px rgba(var(--L),.9), 0 0 14px rgba(var(--L),.5) !important; }
+.md-run-pair .btn:disabled { opacity: .45; }
+
+/* Doctor (user decision 2026-12-06): categories like the phases, one block per engine with one „Zainstaluj wszystko” */
+.doc-cats { display: flex; flex-direction: column; gap: 14px; font-size: 12px; }
+.doc-cat-h { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim);
+  padding: 0 2px 5px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 6px; }
+.doc-cat-n { margin-left: 8px; color: rgb(var(--lamp)); letter-spacing: 0; text-transform: none; font-weight: 600; }
+.doc-grp { border: 1px solid #2f2f34; border-radius: 6px; margin-bottom: 6px; background: rgba(255,255,255,.02); }
+.doc-grp[open] { background: rgba(255,255,255,.035); }
+.doc-grp-h { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; list-style: none; min-height: 30px; }
+.doc-grp-h::-webkit-details-marker { display: none; }
+.doc-grp-h::before { content: '▸'; color: var(--text-dim); width: 10px; transition: transform .12s; }
+.doc-grp[open] > .doc-grp-h::before { transform: rotate(90deg); }
+.doc-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #10b981; box-shadow: 0 0 6px rgba(16,185,129,.6); }
+.doc-grp.st-error .doc-dot { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,.7); }
+.doc-grp.st-warn .doc-dot { background: #f0703a; box-shadow: 0 0 6px rgba(240,112,58,.7); }
+.doc-grp.st-opt .doc-dot, .doc-grp.st-info .doc-dot { background: #6b6b74; box-shadow: none; }
+.doc-grp.st-restart .doc-dot { background: rgb(var(--lamp)); box-shadow: 0 0 6px rgba(var(--lamp),.8); }
+.doc-grp.st-error { border-color: rgba(239,68,68,.55); }
+.doc-grp.st-warn { border-color: rgba(240,112,58,.5); }
+.doc-grp-t { font-size: 13px; color: #e8e8ea; }
+.doc-need { font-size: 10px; padding: 1px 6px; border-radius: 8px; border: 1px solid #3a3a40; color: var(--text-dim); }
+.doc-need.req { border-color: rgba(var(--lamp),.6); color: rgb(var(--lamp)); }
+.doc-st { color: var(--text-dim); }
+.doc-grp.st-error .doc-st, .doc-grp.st-warn .doc-st { color: #f59e7a; }
+.doc-lic { font-size: 10px; padding: 1px 6px; border-radius: 8px; border: 1px solid currentColor; }
+.doc-lic.ok { color: #34d399; } .doc-lic.nc { color: #f87171; } .doc-lic.lim { color: #f0a03a; }
+.doc-vram { font-size: 10px; color: #f0a03a; }
+.doc-sp { flex: 1; }
+.doc-grp-btn { padding: 3px 12px !important; font-size: 12px !important; white-space: nowrap; }
+.doc-grp-restart { background: var(--accent-warning) !important; color: #111 !important; font-weight: 700; border: 0 !important; }
+.doc-grp-rows { width: 100%; border-collapse: collapse; border-top: 1px solid #2f2f34; }
+.doc-grp-rows tr:last-child { border-bottom: 0 !important; }
+.doc-cnt { font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.doc-grp-btn + .doc-cnt { margin-left: -4px; padding: 1px 5px; border-radius: 8px; background: rgba(var(--lamp),.2); color: rgb(var(--lamp)); }
+
+/* Doctor settings (user request 2026-12-06): cards with a label | field grid instead of one wrapped line */
+.doc-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 10px; margin-bottom: 14px; font-size: 12px; }
+.doc-set-card { border: 1px solid #2f2f34; border-radius: 6px; padding: 10px 12px; background: rgba(255,255,255,.02); }
+.doc-settings > .doc-set-card:first-child { grid-row: span 2; }
+.doc-set-h { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim);
+  padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid var(--border-subtle); }
+.doc-set-sub { margin-left: 6px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-muted); }
+.doc-set-grid { display: grid; grid-template-columns: 130px 1fr; gap: 7px 10px; align-items: center; margin-bottom: 7px; }
+.doc-set-grid > label, .doc-set-grid > span { color: var(--text-dim); text-align: right; }
+.doc-set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.doc-set-in { box-sizing: border-box; min-height: 26px; }
+.doc-set-in.wide { flex: 1 1 260px; min-width: 0; }
+.doc-set-in.port { width: 70px; }
+.doc-set-chk { display: inline-flex; align-items: center; gap: 5px; color: #dcdcdf; cursor: pointer; }
+.doc-set-info { color: var(--text-muted); line-height: 1.5; word-break: break-all; }
+.doc-set-info code { color: #dcdcdf; background: #19191b; padding: 1px 4px; border-radius: 3px; }
+.doc-set-note { color: var(--text-muted); font-size: 11px; }
+.doc-set-small { padding: 2px 8px !important; font-size: 11px !important; }
+.doc-set-save { padding: 4px 14px !important; font-size: 12px !important; }
+.doc-set-foot { display: flex; justify-content: flex-end; margin-top: 4px; }
+/* a stage locked for a missing model opens „Pobierz całość” – clickable */
+.stage-tab.no-model, .stage-item.no-model { cursor: pointer !important; }
+
+/* „🧹 Wyczyść pędzel” under the brushes (user request 2026-12-06): the tool look, a quiet red edge (it removes) */
+#toolsSidebar .tool-btn.tool-clear { margin-top: 2px; color: #f3a3a3 !important; border: 1px solid rgba(248,113,113,.3) !important;
+  background: linear-gradient(180deg, #262629, #1f1f22) !important; border-radius: 6px !important; }
+#toolsSidebar .tool-btn.tool-clear:hover { border-color: rgba(248,113,113,.7) !important; color: #fff !important;
+  box-shadow: 0 0 10px rgba(248,113,113,.25) !important; }
+#toolsSidebar .tool-btn.tool-clear .tool-label { color: inherit !important; }
+/* SAM 3.1 points palette: „Wyczyść punkty” small, above the frame / whole-shot pair */
+.pts-palette .pp-clear-row { display: flex; justify-content: flex-end; }
+.pts-palette .pp-clear-row .pp-clear { padding: 1px 8px; font-size: 11px; }
+
+/* „Zaawansowane” of the edge palettes (MatAnyone2 / VideoMaMa / LTX-2.5; ViTMatte has its own in .zone-palette) */
+.pts-palette .md-adv { border-top: 1px solid var(--border-subtle); margin-top: 6px; padding-top: 4px; }
+.pts-palette .md-adv > summary { cursor: pointer; font-weight: 600; color: var(--text-dim); padding: 3px 0; user-select: none; }
+.pts-palette .md-adv[open] > summary { color: var(--text); }
+.pts-palette .md-adv > .pp-sec:first-of-type { border-top: 0; }
+.pts-palette .pp-chk .md-info { margin-left: auto; }

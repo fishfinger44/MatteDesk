@@ -31,7 +31,7 @@ NEEDS: Dict[str, Dict[str, Any]] = {
         "basis": "measured", "why": "szczyt 22,5 GB na RTX 4090 przy 1280×736 / 97 kl. (ładowanie dynamiczne)",
         "tiers": [(23.0, "spill", "mieści się z dynamicznym ładowaniem wag (część z 22B w RAM-ie) – potrzebne ≥ 64 GB RAM"),
                   (0.0, "no", "przy {gb} GB VRAM nie zmieści się: szczyt 22,5 GB nawet z dynamicznym ładowaniem; "
-                              "etap 7 wymaga karty 24 GB")]},
+                              "LTX-2.5 wymaga karty 24 GB")]},
     "void": {
         "basis": "measured", "why": "szczyt 16,4 GB w 1344×768, okno 57 kl. (stary tryb repo + venv, RTX 4090, 2026-11-08); "
                                   "natywnie w ComfyUI (od 2026-11-11) bez pomiaru",

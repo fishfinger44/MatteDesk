@@ -11,7 +11,8 @@ Storage: `<obj dir>/final_touch/final_touch.json` (never the shot manifest):
   their defaults = base + strokes bit for bit.
   base.source = an export source (core | matanyone | videomama | vitmatte | ltx | active | version; run = the version for
   "version"); None = the default (the result of the last computed stage, like the export source).
-  stroke = {"mode": "add" | "remove" | "erase", "radius_px": r, "hardness": 0..1, "p": [[x, y] | [x, y, r], ...]} in plate
+  stroke = {"mode": "add" | "remove" | "erase", "radius_px": r, "hardness": 0..1, "opacity": 0..1 (absent = 1),
+            "p": [[x, y] | [x, y, r], ...]} in plate
   pixels – strokes are kept as PATHS (plan §3: re-rasterised at any resolution, later tracked), the raster is computed.
 Correction layer C in [-1, 1] per frame (strokes in order, opacity m = the soft brush mask):
   add: C += m (1 - C) (towards +1) · remove: C -= m (1 + C) (towards -1) · erase: C *= 1 - m (back to the base)
@@ -106,7 +107,9 @@ def clean_stroke(s: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("p: [[x, y] | [x, y, r], ...] – co najmniej jeden punkt")
     r = float(s.get("radius_px") or 8)
     h = float(s.get("hardness", HARDNESS_DEFAULT))
+    op = max(0.0, min(1.0, float(s.get("opacity", 1.0))))   # brush opacity (user request 2026-12-06): the whole stroke's strength
     return {"mode": mode, "radius_px": max(0.5, min(2000.0, r)), "hardness": max(0.0, min(1.0, h)),
+            **({"opacity": round(op, 3)} if op < 1.0 else {}),   # absent = 1: old strokes and their signatures unchanged
             "p": [[round(float(c), 2) for c in q[:3]] for q in pts]}
 
 
@@ -261,6 +264,9 @@ def stroke_mask_roi(s: Dict[str, Any], w: int, h: int):
         dist = cv2.distanceTransform((roi > 0).astype(np.uint8), cv2.DIST_L2, 5)
         t = np.clip(dist / feather, 0.0, 1.0)
         m = (t * t * (3.0 - 2.0 * t)).astype(np.float32)      # smoothstep: soft, no visible ring
+    op = float(s.get("opacity", 1.0))
+    if op < 1.0:   # opacity scales the whole stroke (one pass, no build-up along the path)
+        m = m * np.float32(max(0.0, op))
     return x0, y0, m
 
 

@@ -1169,7 +1169,7 @@ class ObjectPipeline:
             sf = [f for f in frames if seg.first <= f <= seg.last]
             for f in sf:
                 n += 1
-                job_progress("Maska 1+2 jako wersja", n, len(frames))
+                job_progress("Rdzeń + poprawki jako wersja", n, len(frames))
                 c = (extract_crop(core2[f].astype(np.float32), seg) > 0.5).astype(np.float32)
                 write_alpha_exr(run_dir / "alpha" / seg.seg_id / f"a_{f:04d}.exr", c)
                 job_thumb(f, c, seg.crop)
@@ -1191,7 +1191,7 @@ class ObjectPipeline:
         self.store.update(name, tool={"stage_runs": {**(self.store.get(name)["tool"].get("stage_runs") or {}),
                                                      "core_base": run_dir.name}})
         if progress_cb:
-            progress_cb("Maska 1+2 jako wersja", len(frames), len(frames))
+            progress_cb("Rdzeń + poprawki jako wersja", len(frames), len(frames))
         return run_dir.name
 
     def ltx_guides(self, name: str, seg: CropSegment, frames: Sequence[int], core2: Dict[int, np.ndarray],
@@ -1230,8 +1230,8 @@ class ObjectPipeline:
         else:
             run, _, _ = stage_run(self.store, name, src)
         if not run:
-            raise ValueError(f"Maska LTX-2.5 = wynik etapu {'MatAnyone2' if src == 'matanyone' else 'ViTMatte'} – brak tego wyniku; "
-                             "policz etap albo wybierz maskę 1+2")
+            raise ValueError(f"Maska LTX-2.5 = wynik {'MatAnyone2' if src == 'matanyone' else 'ViTMatte'} – brak tego wyniku; "
+                             "policz etap albo wybierz rdzeń + poprawki")
         ld = run_alpha_loader(self.store.dir(name), run, self.w, self.h)
         return {f: ld(f) > 0.5 for f in frames}
 
@@ -1475,7 +1475,7 @@ class ObjectPipeline:
         run, ok, why = stage_run(self.store, name, "matanyone")
         if not run or not ok:
             raise ValueError("Baza VideoMaMa = wynik MatAnyone2 (etap 3) – " + (why or "brak tego wyniku") +
-                             "; przelicz MatAnyone2 albo wybierz bazę „maska 1+2”")
+                             "; przelicz MatAnyone2 albo wybierz bazę „rdzeń + poprawki”")
         ld = run_alpha_loader(self.store.dir(name), run, self.w, self.h)
         return _FrameMap(frames, lambda f: ld(f).astype(np.float32)), run
 
@@ -1716,7 +1716,7 @@ class ObjectPipeline:
         """Stage 2 „▶▶ Zastosuj poprawki” (user decision 2026-10-15): the mask 1+2 = SAM 3.1 core (stabilised as for the
         edge pass) + the brush corrections (zones params.source = brush, propagated by CoTracker3) on the shot ->
         <obj>/core_fix/c_####.png (full frames, 0 / 255) + core_fix.json {sig}. Exactly the core stage 3 (MatAnyone2)
-        starts from (before the shrink / grow slider); the export source "rdzeń (1+2)"."""
+        starts from (before the shrink / grow slider); the export source "rdzeń + poprawki"."""
         from engine.stages import core_fix_sig, zone_dicts
         from engine.workarea import intervals_from_frames
         obj = self.store.get(name)
@@ -1731,7 +1731,7 @@ class ObjectPipeline:
         d.mkdir(parents=True, exist_ok=True)
         changed = 0
         for i, f in enumerate(frames):
-            job_progress("Zapis maski 1+2", i + 1, len(frames))
+            job_progress("Zapis rdzenia + poprawek", i + 1, len(frames))
             cv2.imwrite(str(d / f"c_{f:04d}.png"), fixed[f].astype(np.uint8) * 255)
             job_thumb(f, fixed[f])
             changed += int((fixed[f] != core[f]).sum())
@@ -2722,16 +2722,11 @@ class ObjectPipeline:
         return ex
 
     def group_sure_default(self, name: str) -> Optional[List[str]]:
-        """Default sure foreground of a group's zone (user report 2026-10-16): the members in FRONT – depth_order lower
-        than the backmost member's (CLIP2_A: Hands 0 sure, Head 1 matted); all at the same depth -> None (old rule:
-        the parts). Only CLIP2_A had groups when this replaced the parts rule."""
-        members = self.group_members(name) or []
-        if not members:
-            return None
-        depth = {m: int(self.store.get(m).get("depth_order", 0) or 0) for m in members}
-        back = max(depth.values())
-        front = [m for m in members if depth[m] < back]
-        return front or None
+        """Default sure foreground of a group's zone: none (user decision 2026-12-06) – the ViTMatte band runs around the
+        WHOLE group composition, as the band of every other edge stage (SD160 TIger: animal in front of its tail was cut
+        out of the zone, the band showed only around the tail). A member that must stay solid (CLIP2_A: hands in front of
+        the hair) is ticked in „Grupa – pewny pierwszy plan” (params.sure_fg). Until then: the members in front."""
+        return [] if self.group_members(name) else None
 
     def _member_core_loader(self, name: str, frames: Sequence[int]):
         """f -> the own mask 1+2 of a group member (core_fix/ when present in that frame, else the SAM 3.1 core; a frame
@@ -3157,7 +3152,7 @@ class ObjectPipeline:
                 run, ok, why = stage_run(self.store, name, "matanyone")
                 if not run or not ok:
                     raise ValueError("najpierw etap 3 MatAnyone2 („▶ Przelicz MatAnyone2”)" + (f" – {why}" if why else "")
-                                     + " albo baza ViTMatte = maska 1+2")
+                                     + " albo baza ViTMatte = rdzeń + poprawki")
             kinds = ("brush", "matte")
         if not run:
             raise ValueError("brak wersji – najpierw „Przelicz finalnie”")
@@ -3211,7 +3206,7 @@ class ObjectPipeline:
                 c0 = cv2.imread(str(rdir / "core" / seg.seg_id / f"c_{f:04d}.png"), cv2.IMREAD_GRAYSCALE)
                 if c0 is None or not np.array_equal(c0 > 127, extract_crop(cmp[f].astype(np.float32), seg) > 0.5):
                     raise CoreChanged("rdzeń (albo poprawki pędzlem) zmienił się od tej wersji – „Przelicz finalnie” "
-                                      "(etap 3: „▶ Przelicz MatAnyone2”) zamiast „Zastosuj”")
+                                      "(„▶ Przelicz MatAnyone2”) zamiast „Zastosuj”")
         new_dir = next_run_dir(self.store.dir(name))
         tq = tick("core_check", tq)
         per_seg: Dict[str, Dict[int, np.ndarray]] = {}

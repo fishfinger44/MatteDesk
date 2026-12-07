@@ -57,7 +57,7 @@ def test_mask_of_group_member_and_object(store):
     assert own["run"] == "v001" and own["by"] == "own"
     assert resolve(store, by["legs"], {"legs": "core"})["run"] == CORE_RUN
     none = resolve(store, by["empty"])
-    assert none["run"] is None and "etap 1" in none["why"]                 # no mask: cannot be cleaned
+    assert none["run"] is None and "„Rdzeń”" in none["why"]                 # no mask: cannot be cleaned
     assert {a["source"] for a in available(store, "legs")} >= {"core", "v001"}
     assert available(store, "empty") == []
 
@@ -156,3 +156,21 @@ def test_show_version_keeps_the_composite_band_2026_11_15(api):
     s = c.post("/api/cleanup/versions/v001/show").json()["settings"]
     assert s["prompt"] == "old prompt"                                     # the version's own
     assert s["grow_px"] == -10 and s["soft_px"] == 20 and s["band_keys"] == {} and s["holdout_off"] == []
+
+
+def test_group_mask_picked_in_the_palette_goes_to_cleanup(store):
+    """User decision 2026-12-06: the group's mask picked in its row of the Objects palette (its output) is what Cleanup
+    removes, like the export; „suma członków + szwy” / nothing picked = the composition."""
+    import json
+    rd = store.dir("body") / "runs" / "v001"
+    rd.mkdir(parents=True)
+    (rd / "run.json").write_text(json.dumps({"stage": "matanyone"}))
+    store.update("body", tool={"stage_runs": {"matanyone": "v001"}})
+    assert "matanyone" in groups.whole_results(store, "body")
+    groups.set_group_mask(store, "body", "matanyone")
+    g = resolve(store, store.get("body"))
+    assert g["run"] == "v001" and g["source"] == "matanyone" and g["by"] == "group"
+    groups.set_group_mask(store, "body", "core")
+    assert resolve(store, store.get("body"))["run"] == CORE_RUN
+    groups.set_group_mask(store, "body", None)
+    assert resolve(store, store.get("body"))["run"] == CORE_RUN

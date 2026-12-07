@@ -183,7 +183,7 @@ def _vitmatte(pipe: Any, name: str, frames: List[int]) -> Dict[int, np.ndarray]:
         run, ok, why = stage_run(pipe.store, name, vb)
         if not run or not ok:
             raise ValueError(f"baza ViTMatte ({'MatAnyone2' if vb == 'matanyone' else 'VideoMaMa'}) nie jest policzona"
-                             + (f" – {why}" if why else "") + " – policz ten etap albo wybierz bazę „maska 1+2”")
+                             + (f" – {why}" if why else "") + " – policz ten etap albo wybierz bazę „rdzeń + poprawki”")
         base_alpha = run_alpha_loader(pipe.store.dir(name), run, pipe.w, pipe.h, sub="alpha_base")
         base = {f: base_alpha(f).astype(np.float32) for f in frames}
     zres = pipe.apply_zones(name, frames, core, keys, probs=soft, base_alpha=base_alpha, kinds=("brush", "matte"))

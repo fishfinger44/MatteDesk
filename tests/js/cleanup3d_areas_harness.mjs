@@ -137,7 +137,7 @@ const q = (name, m = mount()) => m.querySelector(`[data-ar="${name}"]`);
 // ---------------------------------------------------------------- C4 on a key frame: tools + an empty layer list
 document.querySelector('#modeSwitch [data-mode="clean"]').click();
 await wait();
-document.querySelector('#c3StepList [data-c3step="keys"]').click();
+window.MD_CLEANUP3D.setStep('keys');   // UI v4: C2–C6 = tabs of „4 · Czyszczenie 3D”
 C3.selectCard('sea');
 await wait();
 assert(A.cur && A.cur.type === 'key' && A.cur.key === 'key:sea:60', `target = the key of the current frame (${A.cur && A.cur.key})`);
@@ -319,7 +319,7 @@ assert(lastToast().includes('morze F10') && lastToast().includes('morze F60') &&
 assert(!A.cache['key:sea:10'], 'keys reload their areas after a mark');
 
 // ---------------------------------------------------------------- C3: the extent of a card
-document.querySelector('#c3StepList [data-c3step="cards"]').click();
+window.MD_CLEANUP3D.setStep('cards');   // UI v4: C2–C6 = tabs of „4 · Czyszczenie 3D”
 await wait();
 const em = $('c3ExtentMount');
 assert(A.cur && A.cur.type === 'extent' && A.cur.key === 'ext:sea' && q('info', em).textContent.includes('cała karta'), 'extent target of the selected card');
