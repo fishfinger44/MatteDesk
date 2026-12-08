@@ -84,6 +84,9 @@ class ShotProject:
 
         pj = work_dir / "project.json"
         data: Dict[str, Any] = read_state(pj) or {}
+        if not data:   # a new project: the plates' frame check (QA) off by default (user decision 2026-12-08)
+            from engine.plate_chain import NEW_PROJECT
+            data["plate_repair"] = {k: dict(v) for k, v in NEW_PROJECT.items()}
         data.setdefault("schema", PROJECT_SCHEMA)
         data.setdefault("plates_added", {})
         data.setdefault("plates_hidden", [])
@@ -95,8 +98,12 @@ class ShotProject:
         proj.save()
         return proj
 
+    def refresh_summary(self) -> None:
+        """Summary fields (range, size, fps) again from the effective manifest – after `shot_override` changed."""
+        self._refresh_summary(load_defaults())
+
     def _refresh_summary(self, defaults: Dict[str, Any]) -> None:
-        m = self._manifest
+        m = self.effective_manifest()   # a replaced beauty's range / size (shot_override) wins over the manifest
         plate_w, plate_h = resolve_plate_size(self.effective_manifest())
         self.data.update({
             "shot": m.get("shot", "unknown"),
@@ -126,6 +133,8 @@ class ShotProject:
             plates.pop(name, None)
         plates.update(self.data.get("plates_added", {}))
         m["plates"] = plates
+        # the beauty replaced by another clip (engine/beauty_swap.py, 2026-12-08): its range / size / fps
+        m.update({k: v for k, v in (self.data.get("shot_override") or {}).items() if v is not None})
         return m
 
     @property

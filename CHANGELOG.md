@@ -1,5 +1,22 @@
 # MatteDesk – changelog
 
+## 0.71 – 2026-12-08
+- **One plates window.** The gear by the plate selector, "Manage plates" in the Plates view and Project ▾ › Plates… open
+  the same window as the new-project wizard: plate repair under every plate, a status line (frames, proxy, preview,
+  remove) and the target background BG field. Clearing an auxiliary plate's field and saving removes it from the project
+  (files on disk stay).
+- **One file picker** for plates and external masks: click any frame of a sequence or an MP4 / MOV – the sequence is
+  found by itself.
+- **Replacing the beauty with another clip.** A warning first, with every object, its keyframes and its size; then the
+  objects (keys, masks, results) and the old beauty's proxies / frame check are deleted, exports stay, and the timeline
+  takes the new clip's range and resolution. The shot manifest is never written. A beauty replaced in an older version
+  (timeline still the old clip's) is detected the same way.
+- **New project:** plate frame check (QA) off by default.
+- **New object:** the Core layer switches to 35 % and, when a prompt is given, Update frame runs by itself; the Edge
+  layer switches to 35 % when a stage gets a frame preview or a whole result. The stage preview overlay follows the Edge
+  layer slider.
+- Fix: the Core layer slider could stay locked at 0, so the SAM 3.1 points of a new object were not shown.
+
 ## 0.70 – 2026-12-07
 - **Simpler interface.** Project ▾ menu (New / Open / Recent / Plates… / Save / Save as…, Ctrl+O / Ctrl+S /
   Ctrl+Shift+S) and a start screen; a new project needs only the working folder and the Beauty plate. Plate repair is

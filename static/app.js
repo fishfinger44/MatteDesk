@@ -239,21 +239,10 @@ class MatteDeskViewer {
     this.btnRunCameraTrack = document.getElementById('btnRunCameraTrack');
     this.btnExportCameraNk = document.getElementById('btnExportCameraNk');
 
-    // Plates Management Modal
+
+    // ⚙ by the plate selector = the project dialog in the „plates” mode (user 2026-12-08: one plates window)
     this.openPlatesModalBtn = document.getElementById('openPlatesModalBtn');
-    this.platesModal = document.getElementById('platesModal');
-    this.closePlatesModalBtn = document.getElementById('closePlatesModalBtn');
-    this.closePlatesBtn = document.getElementById('closePlatesBtn');
-    this.platesModalShotName = document.getElementById('platesModalShotName');
-    this.platesListContainer = document.getElementById('platesListContainer');
-    this.plateNameSelect = document.getElementById('plateNameSelect');
-    this.customPlateNameGroup = document.getElementById('customPlateNameGroup');
-    this.customPlateNameInput = document.getElementById('customPlateNameInput');
-    this.platePatternInput = document.getElementById('platePatternInput');
-    this.btnInspectPlatePath = document.getElementById('btnInspectPlatePath');
-    this.plateInspectResult = document.getElementById('plateInspectResult');
-    this.plateGenProxiesCheckbox = document.getElementById('plateGenProxiesCheckbox');
-    this.btnSavePlate = document.getElementById('btnSavePlate');
+    this.inputBgPlate = document.getElementById('inputBgPlate');   // target background BG (the project dialog)
   }
 
   initEvents() {
@@ -572,7 +561,7 @@ class MatteDeskViewer {
     document.querySelectorAll('.btn-browse-plate').forEach((btn) => {
       btn.addEventListener('click', () => {
         const targetId = btn.getAttribute('data-target');
-        this.browsePlateFolder(targetId, btn.hasAttribute('data-file'));
+        this.browsePlateFolder(targetId);
       });
     });
     // frame numbering of a new shot: keep the file range (default) or start at N (like mocha)
@@ -663,36 +652,9 @@ class MatteDeskViewer {
       this.btnExportCameraNk.addEventListener('click', () => this.exportCameraNk());
     }
 
-    // Plates Management Modal Events
+    // ⚙ by the plate selector -> the project dialog in the „plates” mode (same window as „Projekt ▾ → Plate'y…”)
     if (this.openPlatesModalBtn) {
       this.openPlatesModalBtn.addEventListener('click', () => this.openPlatesModal());
-    }
-    if (this.closePlatesModalBtn) {
-      this.closePlatesModalBtn.addEventListener('click', () => {
-        this.platesModal.style.display = 'none';
-      });
-    }
-    if (this.closePlatesBtn) {
-      this.closePlatesBtn.addEventListener('click', () => {
-        this.platesModal.style.display = 'none';
-      });
-    }
-    if (this.plateNameSelect) {
-      this.plateNameSelect.addEventListener('change', (e) => {
-        if (this.customPlateNameGroup) {
-          this.customPlateNameGroup.style.display = e.target.value === 'custom' ? 'block' : 'none';
-        }
-      });
-    }
-    const btnBrowsePlate = document.getElementById('btnBrowsePlatePath');
-    if (btnBrowsePlate) btnBrowsePlate.addEventListener('click', () => this.browsePlatePath());
-    const btnBrowseFile = document.getElementById('btnBrowsePlateFile');
-    if (btnBrowseFile) btnBrowseFile.addEventListener('click', () => this.browsePlatePath(true));
-    if (this.btnInspectPlatePath) {
-      this.btnInspectPlatePath.addEventListener('click', () => this.inspectPlatePath());
-    }
-    if (this.btnSavePlate) {
-      this.btnSavePlate.addEventListener('click', () => this.savePlate());
     }
   }
 
@@ -742,9 +704,7 @@ class MatteDeskViewer {
     } else if (msg.type === 'plates_updated') {
       this.updatePlateSelector(msg.plates);
       window.dispatchEvent(new CustomEvent('md-plates-updated', { detail: msg }));
-      if (this.platesModal && this.platesModal.style.display !== 'none') {
-        this.fetchAndRenderPlates();
-      }
+      if (this.platesDialogOpen()) this.renderPlateStatus();
     }
   }
 
@@ -790,6 +750,9 @@ class MatteDeskViewer {
     set(this.inputCleanPlate, plates.cleanplate || plates.clean_plate);
     set(this.inputBacklitPlate, plates.backlit);
     set(this.inputDepthPlate, plates.depth);
+    set(this.inputBgPlate, typeof plates.bg === 'string' ? plates.bg : '');
+    this._dialogPlates = { ...plates };   // „plates” mode: what the project had (a cleared field = remove that plate)
+    document.querySelectorAll('#openProjectModal .plate-status').forEach((el) => { el.innerHTML = ''; });
     if (window.MD_PROJECT_SCAN) window.MD_PROJECT_SCAN.hide();
     if (this.beautyRangeHint) { this.beautyRangeHint.textContent = ''; this.beautyRangeHint.className = 'field-hint'; }
     if (this.workDirStatusHint) {
@@ -809,7 +772,7 @@ class MatteDeskViewer {
     this.syncAuxPlates(true);
     this.openProjectModal.style.display = 'flex';
     if (mode !== 'plates' && workDir) this.inspectWorkingDir(workDir);
-    else if (mode === 'plates' && this.inputBeautyPlate.value) this.inspectBeautyRange();
+    if (mode === 'plates') this.renderPlateStatus();
     setTimeout(() => { if (mode !== 'plates' && this.workDirInput) this.workDirInput.focus(); }, 0);
   }
 
@@ -824,7 +787,7 @@ class MatteDeskViewer {
 
   // unfold the auxiliary plates when a field has a path (a manifest / the project with them); `reset` folds them otherwise
   syncAuxPlates(reset = false) {
-    const any = [this.inputCleanPlate, this.inputBacklitPlate, this.inputDepthPlate].some((el) => el && el.value.trim());
+    const any = [this.inputCleanPlate, this.inputBacklitPlate, this.inputDepthPlate, this.inputBgPlate].some((el) => el && el.value.trim());
     if (any) this.setAuxPlatesOpen(true);
     else if (reset) this.setAuxPlatesOpen(false);
   }
@@ -846,23 +809,28 @@ class MatteDeskViewer {
     }
   }
 
-  // project wizard: 📁 = sequence folder, 🎞️ = a file (one frame of a sequence, or a video – decoded to a sequence on open)
-  async browsePlateFolder(targetInputId, file = false) {
+  // project wizard: one picker for every plate (user 2026-12-08) – click any frame of a sequence or a video file; a frame
+  // is turned into the sequence pattern right away (a video is decoded to a sequence when the project opens)
+  async browsePlateFolder(targetInputId) {
     try {
-      const res = await fetch(file ? '/api/dialog/pick_file' : '/api/dialog/pick_folder', {
+      const res = await fetch('/api/dialog/pick_file', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: window.mdT(file ? 'Wybierz plik (klatka albo wideo)' : "Wybierz folder sekwencji plate'u") })
+        body: JSON.stringify({ title: window.mdT('Wskaż plik: klatkę sekwencji albo wideo') })
       });
-      const data = await res.json();
-      const picked = file ? data.path : data.folder;
-      if (picked) {
-        const input = document.getElementById(targetInputId);
-        if (input) {
-          input.value = picked;
-          if (input === this.inputBeautyPlate) this.inspectBeautyRange();
-        }
-      }
+      const picked = (await res.json()).path;
+      const input = document.getElementById(targetInputId);
+      if (!picked || !input) return;
+      input.value = picked;
+      if (input === this.inputBeautyPlate) { this.inspectBeautyRange(); return; }
+      try {   // auxiliary plates: the same frame -> pattern as beauty
+        const r = await fetch('/api/project/plate/inspect', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: picked })
+        });
+        const info = (await r.json()).info || {};
+        const single = input === this.inputBgPlate && !(info.frame_count > 1);   // BG: one still image stays a file
+        if (info.exists && !single && info.source_type !== 'video' && info.pattern && input.value === picked) input.value = info.pattern;
+      } catch (e) { /* the raw path stays – it is resolved again when the project opens */ }
     } catch (e) {
       console.warn('Native picker failed:', e);
     }
@@ -984,6 +952,19 @@ class MatteDeskViewer {
       plates.depth = this.inputDepthPlate.value.trim();
     }
 
+    // „plates” mode: a cleared field of an auxiliary plate / BG = remove it from the project (asked once, below)
+    const plateMode = this.projectDialogMode === 'plates' && this.projectLoaded;
+    const had = plateMode ? (this._dialogPlates || {}) : {};
+    const fields = { cleanplate: this.inputCleanPlate, backlit: this.inputBacklitPlate, depth: this.inputDepthPlate, bg: this.inputBgPlate };
+    const removed = Object.keys(fields).filter((k) => {
+      const prev = k === 'cleanplate' ? (had.cleanplate || had.clean_plate) : had[k];
+      return typeof prev === 'string' && prev && fields[k] && !fields[k].value.trim();
+    });
+    if (removed.length && !(await this.uiConfirm(`Usunąć z projektu: ${removed.join(', ')}? (pliki na dysku zostają)`,
+      { title: "Usunąć plate'y?", ok: 'Usuń', tone: 'error' }))) return;
+    const bgNew = this.inputBgPlate ? this.inputBgPlate.value.trim() : '';
+    const bgOld = typeof had.bg === 'string' ? had.bg : (this._bgPattern || '');
+
     const startAt = document.querySelector('input[name="frameNumbering"][value="start"]');
     let firstFrame = null;
     if (startAt && startAt.checked) {
@@ -996,22 +977,33 @@ class MatteDeskViewer {
 
     this.showLoading(true, 'Wczytywanie / konfigurowanie projektu...');
     try {
-      const res = await fetch('/api/project/open_or_create', {
+      const post = (confirm) => fetch('/api/project/open_or_create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           work_dir: workDir,
           plates: plates,
-          first_frame: firstFrame
+          first_frame: firstFrame,
+          confirm_beauty_swap: !!confirm
         })
       });
-      const api = await readApiResponse(res);
+      let res = await post(false);
+      let api = await readApiResponse(res);
+      const swap = this.beautySwapPlan(res, api);   // another beauty clip: objects deleted after the user's yes
+      if (swap) {
+        this.showLoading(false);
+        if (!(await this.confirmBeautySwap(swap))) return;
+        this.showLoading(true, "Wymiana plate'u beauty...");
+        res = await post(true);
+        api = await readApiResponse(res);
+      }
       const data = api.data;
       if (api.ok && data.success) {
         this.openProjectModal.style.display = 'none';
         this.currentWorkDir = workDir;
         this.applyOpened(data);
-        this.showToast(`Projekt ${data.manifest?.shot || ''} otwarty pomyślnie`);
+        await this.savePlateExtras(removed, bgNew !== bgOld ? bgNew : null);
+        this.showToast(plateMode ? "Plate'y zapisane" : `Projekt ${data.manifest?.shot || ''} otwarty pomyślnie`);
         // static/project_menu.js: after „Nowy…” the „＋ Nowy obiekt” window (only a project without objects)
         window.dispatchEvent(new CustomEvent('md-project-dialog-done', { detail: { mode: this.projectDialogMode || 'open', data } }));
       } else {
@@ -1022,6 +1014,28 @@ class MatteDeskViewer {
     } finally {
       this.showLoading(false);
     }
+  }
+
+  // the 409 of a beauty replaced by another clip (engine/beauty_swap.py, user decision 2026-12-08) -> its plan, else null
+  beautySwapPlan(res, api) {
+    const d = api && api.data && api.data.detail;
+    return res.status === 409 && d && d.needs_confirm && d.beauty_swap ? d.beauty_swap : null;
+  }
+
+  // the warning before the swap: every object (keys, masks, results) is deleted for good; exports stay
+  async confirmBeautySwap(plan) {
+    const esc = window.UI.esc;
+    const objs = plan.objects || [];
+    const list = objs.length
+      ? `<ul class="md-delete-list">${objs.map((o) => `<li><b>${esc(o.name)}</b> – ${o.keys} kl. kluczowych, ${esc(window.UI.bytes(o.bytes))}</li>`).join('')}</ul>`
+      : '<div class="muted">Projekt nie ma jeszcze obiektów.</div>';
+    return window.UI.confirmDelete({
+      title: 'Wymienić plate beauty na inny klip?', ok: objs.length ? `Usuń ${objs.length} obiekt(y) i wymień` : 'Wymień beauty',
+      size: plan.freed_bytes,
+      what: `Wszystkie obiekty są wycinane z beauty – po wymianie klipu ich klatki kluczowe, maski i wyniki nie pasują. Zostaną usunięte:${list}
+        <div>Także proxy i kontrola klatek (QA) starego beauty. Oś czasu przyjmie długość i rozdzielczość nowego klipu.</div>
+        <div><b>Wyeksportowane maski zostają</b> w folderze eksportu.</div>`,
+    });
   }
 
   // One open of a project = one apply: its POST response and its WS event carry the same `open_id`, in any order
@@ -1132,8 +1146,7 @@ class MatteDeskViewer {
     if (!name) return;
     if (name === 'bg' && !this._bgPattern) {   // no target background yet: open the plates dialog on the BG form
       if (this.plateRefSelect) this.plateRefSelect.value = this.compare.ref;
-      this.openPlatesModal();
-      setTimeout(() => this.preparePlateForm('bg'), 300);
+      this.openPlatesModal('bg');
       return;
     }
     const wasBg = this.isBgRef();
@@ -2768,322 +2781,119 @@ class MatteDeskViewer {
   }
 
   // --------------------------------------------------------------------------
-  // Plate Management Modal (Add / Update / Inspect / Delete Plates)
+  // Plates of the open project = the project dialog in the „plates” mode (user 2026-12-08: one window, the same as
+  // the new-project wizard, with the plate repair under every plate). `focus`: a field to show (e.g. 'bg').
   // --------------------------------------------------------------------------
-  openPlatesModal() {
+  openPlatesModal(focus = '') {
     if (!this.projectLoaded) {
       alert('Najpierw otwórz projekt ujęcia.');
       return;
     }
-    if (this.platesModalShotName) {
-      this.platesModalShotName.textContent = `Ujęcie: ${this.shotNameDisplay ? this.shotNameDisplay.textContent : '-'}`;
-    }
-    this.platesModal.style.display = 'flex';
-    this.fetchAndRenderPlates();
+    this.showProjectModal('plates');
+    const input = { beauty: this.inputBeautyPlate, cleanplate: this.inputCleanPlate, backlit: this.inputBacklitPlate,
+      depth: this.inputDepthPlate, bg: this.inputBgPlate }[focus];
+    if (!input) return;
+    if (input !== this.inputBeautyPlate) this.setAuxPlatesOpen(true);
+    setTimeout(() => { input.scrollIntoView({ block: 'center' }); input.focus(); }, 0);
   }
 
-  async fetchAndRenderPlates() {
-    if (!this.platesListContainer) return;
-    this.platesListContainer.innerHTML = '<div class="spinner"></div> Wczytywanie płyt...';
+  platesDialogOpen() {
+    return this.projectDialogMode === 'plates' && !!this.openProjectModal && this.openProjectModal.style.display !== 'none';
+  }
+
+  // status of every plate under its field: frames, proxy, resolution mismatch + 👁 Podgląd / ⚡ Proxy / 🗑
+  async renderPlateStatus() {
+    let plates = [];
     try {
-      const res = await fetch('/api/project/plates');
-      const data = await res.json();
-      if (data.success) {
-        this.renderPlatesList(data.plates);
-      } else {
-        this.platesListContainer.innerHTML = `<div class="field-hint error">Błąd: ${this.esc(data.detail || 'Nie udało się wczytać listy płyt')}</div>`;
-      }
-    } catch (e) {
-      this.platesListContainer.innerHTML = `<div class="field-hint error">Błąd połączenia: ${e}</div>`;
+      const data = await window.UI.api('GET', '/api/project/plates');
+      plates = data.success ? (data.plates || []) : [];
+    } catch (e) { return; }
+    if (!this.platesDialogOpen()) return;
+    const esc = (t) => this.esc(t);
+    const known = ['beauty', 'cleanplate', 'backlit', 'depth', 'bg'];
+    const box = (k) => document.getElementById(`plateStatus-${k}`);
+    known.forEach((k) => { const b = box(k); if (b) b.innerHTML = ''; });
+    const others = [];
+    for (const p of plates) {
+      const k = p.name === 'clean_plate' ? 'cleanplate' : p.name;
+      if (!known.includes(k)) { others.push(p); continue; }
+      const b = box(k); if (!b || !p.pattern) continue;
+      b.innerHTML = this.plateStatusHtml(p);
+      this.wirePlateStatus(b, p);
+    }
+    const bgBox = box('bg');
+    if (bgBox && others.length) {   // own roles from older projects: listed, can be removed
+      const div = document.createElement('div');
+      div.className = 'plate-status-others';
+      div.innerHTML = `<span class="muted">Inne plate'y projektu:</span>`;
+      others.forEach((p) => {
+        const row = document.createElement('div');
+        row.className = 'plate-status';
+        row.innerHTML = `<span class="plate-badge plate-badge-custom">${esc(p.name)}</span> ${this.plateStatusHtml(p)}`;
+        this.wirePlateStatus(row, p);
+        div.appendChild(row);
+      });
+      bgBox.appendChild(div);
     }
   }
 
-  // fill the "add / update" form of the plates dialog for one role (BG row, "change path", BG chosen in the header)
-  preparePlateForm(name, pattern = '') {
-    if (!this.plateNameSelect) return;
-    const known = [...this.plateNameSelect.options].some((o) => o.value === name);
-    this.plateNameSelect.value = known ? name : 'custom';
-    if (!known && this.customPlateNameInput) this.customPlateNameInput.value = name;
-    if (this.customPlateNameGroup) this.customPlateNameGroup.style.display = known ? 'none' : 'block';
-    this.platePatternInput.value = pattern || '';
-    if (this.plateInspectResult) {
-      this.plateInspectResult.textContent = name === 'bg'
-        ? 'Tło docelowe BG: pojedyncza klatka, sekwencja albo wideo – „📄 Plik…” albo „📁 Przeglądaj…”, potem „💾 Zapisz plate w projekcie”.'
-        : 'Możesz wkleić folder sekwencji albo ścieżkę z wzorcem ####.';
-      this.plateInspectResult.className = 'field-hint';
-    }
-    this.platePatternInput.scrollIntoView({ block: 'center' });
-    this.platePatternInput.focus();
+  plateStatusHtml(p) {
+    const esc = (t) => this.esc(t);
+    const bg = p.name === 'bg';
+    let h = `<span class="plate-stat-pill ${p.exists ? 'success' : 'warning'}">${p.exists ? `✓ ${p.frame_count} kl.` : '⚠️ Brak plików'}</span>`;
+    if (p.mismatch) h += ` <span class="plate-stat-pill warning" title="Inna rozdzielczość niż beauty – ten plate nie jest używany w żadnym etapie (pewnie z innego ujęcia). Podmień go albo usuń.">⚠️ ${esc(p.mismatch)}</span>`;
+    if (!bg) h += ` <span class="plate-stat-pill ${p.proxy_count > 0 ? 'success' : ''}">${p.proxy_count > 0 ? `Proxy: ${p.proxy_count} kl.` : 'Brak proxy'}</span>`;
+    h += `<span class="plate-status-actions">`;
+    if (p.exists) h += `<button type="button" class="btn btn-ghost btn-xs" data-act="view" title="${bg ? 'Pokaż wycięcie na tym tle (porównanie „BG”)' : 'Przełącz widok na ten plate'}">👁️ Podgląd</button>`;
+    if (!bg && p.exists && !(p.proxy_count > 0)) h += `<button type="button" class="btn btn-ghost btn-xs" data-act="proxy" title="Wygeneruj proxy 1920 px dla tego plate'u">⚡ Proxy</button>`;
+    if (!p.is_primary) h += `<button type="button" class="btn btn-ghost btn-xs text-danger" data-act="del" title="Usuń ten plate z projektu (pliki na dysku zostają)">🗑️</button>`;
+    return h + `</span>`;
   }
 
-  renderPlatesList(plates) {
-    if (!this.platesListContainer) return;
-    this.platesListContainer.innerHTML = '';
-    if (!plates || plates.length === 0) {
-      this.platesListContainer.innerHTML = '<div class="field-hint">Brak zdefiniowanych płyt w projekcie.</div>';
-      return;
-    }
-    // the target background is not a plate of the shot, but it is set here: a row even when it is missing
-    if (!plates.some((p) => p.name === 'bg')) {
-      const card = document.createElement('div');
-      card.className = 'plate-card plate-card-empty';
-      card.innerHTML = `<div class="plate-card-left"><div class="plate-card-header"><span class="plate-badge plate-badge-custom">bg</span>
-        <span class="plate-title">Tło docelowe (BG) – podgląd compu</span></div>
-        <div class="plate-pattern-text">Nie ustawione – pojedyncza klatka, sekwencja albo wideo, na którym oglądasz wycięcie (prawa strona porównania „BG”).</div></div>`;
-      const acts = document.createElement('div'); acts.className = 'plate-card-actions';
-      const set = document.createElement('button'); set.className = 'btn btn-primary btn-xs'; set.textContent = '➕ Ustaw BG…';
-      set.onclick = () => this.preparePlateForm('bg');
-      acts.appendChild(set); card.appendChild(acts);
-      this.platesListContainer.appendChild(card);
-    }
-
-    plates.forEach((p) => {
-      const card = document.createElement('div');
-      card.className = 'plate-card';
-
-      let badgeClass = 'plate-badge-custom';
-      if (p.name === 'beauty') badgeClass = 'plate-badge-beauty';
-      else if (p.name === 'cleanplate' || p.name === 'clean_plate') badgeClass = 'plate-badge-cleanplate';
-      else if (p.name === 'backlit') badgeClass = 'plate-badge-backlit';
-      else if (p.name === 'depth') badgeClass = 'plate-badge-depth';
-
-      const left = document.createElement('div');
-      left.className = 'plate-card-left';
-
-      const header = document.createElement('div');
-      header.className = 'plate-card-header';
-      header.innerHTML = `
-        <span class="plate-badge ${badgeClass}">${this.esc(p.name)}</span>
-        <span class="plate-title">${this.esc(p.label || p.name)}</span>
-      `;
-
-      const patternEl = document.createElement('div');
-      patternEl.className = 'plate-pattern-text';
-      patternEl.textContent = p.pattern || '(Brak przypisanej ścieżki)';
-      patternEl.title = p.pattern || '';
-
-      const stats = document.createElement('div');
-      stats.className = 'plate-card-stats';
-
-      const fileStat = document.createElement('span');
-      fileStat.className = `plate-stat-pill ${p.exists ? 'success' : 'warning'}`;
-      fileStat.textContent = p.exists ? `✓ ${p.frame_count} kl.` : '⚠️ Brak plików';
-      stats.appendChild(fileStat);
-      if (p.mismatch) {   // backlit / clear plate of another resolution: not used by any stage
-        const mm = document.createElement('span');
-        mm.className = 'plate-stat-pill warning';
-        mm.textContent = `⚠️ ${p.mismatch}`;
-        mm.title = 'Inna rozdzielczość niż beauty – ten plate nie jest używany w żadnym etapie (pewnie z innego ujęcia). Podmień go albo usuń.';
-        stats.appendChild(mm);
-      }
-
-      const proxyStat = document.createElement('span');
-      proxyStat.className = `plate-stat-pill ${p.proxy_count > 0 ? 'success' : ''}`;
-      proxyStat.textContent = p.proxy_count > 0 ? `Proxy: ${p.proxy_count} kl.` : 'Brak proxy';
-      stats.appendChild(proxyStat);
-
-      left.appendChild(header);
-      left.appendChild(patternEl);
-      left.appendChild(stats);
-
-      const actions = document.createElement('div');
-      actions.className = 'plate-card-actions';
-
-      // Button: Select & View
-      const btnView = document.createElement('button');
-      btnView.className = 'btn btn-secondary btn-xs';
-      btnView.textContent = '👁️ Podgląd';
-      btnView.title = 'Przełącz widok na tę warstwę';
-      btnView.onclick = () => {
-        this.setActivePlate(p.name);
-        this.platesModal.style.display = 'none';
-        this.showToast(`Przełączono podgląd na warstwę: ${p.label || p.name}`);
-      };
-      actions.appendChild(btnView);
-
-      // Button: change the path (fills the form below for this role)
-      const btnEdit = document.createElement('button');
-      btnEdit.className = 'btn btn-ghost btn-xs';
-      btnEdit.textContent = '✎ Zmień';
-      btnEdit.title = 'Zmień ścieżkę tej warstwy (formularz poniżej)';
-      btnEdit.onclick = () => this.preparePlateForm(p.name, p.pattern || '');
-      actions.appendChild(btnEdit);
-
-      // Button: Generate Proxy (if available and needed)
-      if (p.exists && p.proxy_count === 0) {
-        const btnGen = document.createElement('button');
-        btnGen.className = 'btn btn-ghost btn-xs';
-        btnGen.textContent = '⚡ Proxy';
-        btnGen.title = 'Wygeneruj proxy 1920px dla tej płyty';
-        btnGen.onclick = async () => {
-          this.showToast(`Generowanie proxy dla ${p.name}...`);
-          try {
-            const res = await fetch(`/api/project/generate_proxies?plate=${encodeURIComponent(p.name)}`, { method: 'POST' });
-            const d = await res.json();
-            if (d.success) {
-              this.showToast(`Wygenerowano ${d.rendered_count} klatek proxy dla ${p.name}!`);
-              this.fetchAndRenderPlates();
-            }
-          } catch (e) {
-            alert(`Błąd generowania proxy: ${e}`);
-          }
-        };
-        actions.appendChild(btnGen);
-      }
-
-      // Button: Delete (only for auxiliary plates, not beauty)
-      if (!p.is_primary) {
-        const btnDel = document.createElement('button');
-        btnDel.className = 'btn btn-ghost btn-xs text-danger';
-        btnDel.textContent = '🗑️';
-        btnDel.title = 'Usuń tę warstwę z projektu';
-        btnDel.onclick = () => this.deletePlate(p.name);
-        actions.appendChild(btnDel);
-      }
-
-      card.appendChild(left);
-      card.appendChild(actions);
-      this.platesListContainer.appendChild(card);
+  wirePlateStatus(el, p) {
+    const on = (act, fn) => { const b = el.querySelector(`[data-act="${act}"]`); if (b) b.onclick = fn; };
+    on('view', () => {
+      this.openProjectModal.style.display = 'none';
+      if (p.name === 'bg') { this.setCompareRef('bg'); return; }
+      this.setActivePlate(p.name);
+      this.showToast(`Podgląd: ${p.label || p.name}`);
+    });
+    on('proxy', async () => {
+      this.showToast(`Generowanie proxy dla ${p.name}...`);
+      try {
+        const d = await window.UI.api('POST', `/api/project/generate_proxies?plate=${encodeURIComponent(p.name)}`);
+        if (d.success) { this.showToast(`Proxy ${p.name}: ${d.rendered_count} kl.`); this.renderPlateStatus(); }
+      } catch (e) { alert(`Błąd generowania proxy: ${e}`); }
+    });
+    on('del', async () => {
+      if (!(await this.uiConfirm(`Plate „${p.name}” zostanie usunięty z projektu (pliki na dysku zostają).`, { title: 'Usunąć plate?', ok: 'Usuń', tone: 'error' }))) return;
+      await this.savePlateExtras([p.name], null);
     });
   }
 
-  // "Browse…" in the plates dialog: native folder picker (starts in the folder of the current path), then checks the sequence
-  async browsePlatePath(file = false) {
-    const cur = this.platePatternInput.value.trim().replace(/\\/g, '/');
-    const start = cur ? (/#|%0\d*d|\.\w{2,4}$/.test(cur.split('/').pop()) ? cur.split('/').slice(0, -1).join('/') : cur) : '';
-    try {
-      const res = await fetch(file ? '/api/dialog/pick_file' : '/api/dialog/pick_folder', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: window.mdT(file ? 'Wybierz plik (klatka albo wideo)' : "Wybierz folder sekwencji plate'u"), initial_dir: start || null })   // system dialog title in the UI language
-      });
-      const data = await res.json();
-      const picked = file ? data.path : data.folder;
-      if (!picked) return;
-      this.platePatternInput.value = picked;
-      await this.inspectPlatePath();
-    } catch (e) {
-      this.plateInspectResult.textContent = `Okno wyboru folderu: ${e}`;
-      this.plateInspectResult.className = 'field-hint error';
+  // after the dialog is saved (or 🗑): plates removed from the project + the target background BG set / changed
+  async savePlateExtras(removed = [], bg = null) {
+    const field = { cleanplate: this.inputCleanPlate, clean_plate: this.inputCleanPlate, backlit: this.inputBacklitPlate,
+      depth: this.inputDepthPlate, bg: this.inputBgPlate };
+    const apply = (data) => { if (data.manifest && data.manifest.plates) this.updatePlateSelector(data.manifest.plates); };
+    for (const name of removed) {
+      try {
+        const data = await window.UI.api('DELETE', `/api/project/plate/${encodeURIComponent(name)}`);
+        if (!data.success) { alert(`Błąd usuwania ${name}: ${data.detail || data.error}`); continue; }
+        apply(data);
+        if (field[name]) field[name].value = '';
+        if (this._dialogPlates) delete this._dialogPlates[name];
+        this.showToast(`Usunięto z projektu: ${name}`);
+      } catch (e) { alert(`Błąd usuwania ${name}: ${e.message || e}`); }
     }
-  }
-
-  async inspectPlatePath() {
-    const rawPath = this.platePatternInput.value.trim();
-    if (!rawPath) {
-      this.plateInspectResult.textContent = 'Wprowadź najpierw ścieżkę lub folder.';
-      this.plateInspectResult.className = 'field-hint error';
-      return;
+    if (bg) {
+      try {
+        const data = await window.UI.api('POST', '/api/project/plate/update', { plate_name: 'bg', pattern: bg, generate_proxies: false });
+        if (data.success) { apply(data); if (this._dialogPlates) this._dialogPlates.bg = bg; }
+        else alert(`Błąd zapisu tła BG: ${data.detail || data.error}`);
+      } catch (e) { alert(`Błąd zapisu tła BG: ${e.message || e}`); }
     }
-
-    this.plateInspectResult.textContent = 'Sprawdzanie ścieżki i wykrywanie klatek...';
-    this.plateInspectResult.className = 'field-hint';
-
-    try {
-      const res = await fetch('/api/project/plate/inspect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: rawPath })
-      });
-      const data = await res.json();
-      if (data.success && data.info) {
-        const info = data.info;
-        if (info.exists && info.frame_count > 0) {
-          const dims = (info.width && info.height) ? `${info.width}x${info.height}, ` : '';
-          this.plateInspectResult.textContent = `✓ Wykryto sekwencję: ${info.frame_count} klatek (${dims}${info.colorspace || 'ACES'}, ${info.source_type || 'sekwencja'})`;
-          this.plateInspectResult.className = 'field-hint success';
-          if (info.pattern && info.pattern !== rawPath) {
-            this.platePatternInput.value = info.pattern;
-          }
-        } else if (info.exists) {
-          this.plateInspectResult.textContent = 'Folder istnieje, ale nie znaleziono w nim pasujących klatek obrazu.';
-          this.plateInspectResult.className = 'field-hint error';
-        } else {
-          this.plateInspectResult.textContent = '⚠️ Ścieżka nie istnieje na dysku. Zostanie zapisana jako podana.';
-          this.plateInspectResult.className = 'field-hint warning';
-        }
-      }
-    } catch (e) {
-      this.plateInspectResult.textContent = `Błąd sprawdzania: ${e}`;
-      this.plateInspectResult.className = 'field-hint error';
-    }
-  }
-
-  async savePlate() {
-    const selName = this.plateNameSelect.value;
-    const plateName = selName === 'custom' ? this.customPlateNameInput.value.trim() : selName;
-    if (!plateName) {
-      alert('Podaj identyfikator płyty.');
-      return;
-    }
-
-    const pattern = this.platePatternInput.value.trim();
-    if (!pattern) {
-      alert('Podaj ścieżkę lub folder dla płyty.');
-      return;
-    }
-
-    const genProxies = this.plateGenProxiesCheckbox.checked;
-
-    this.btnSavePlate.disabled = true;
-    this.btnSavePlate.textContent = 'Zapisywanie...';
-
-    try {
-      const res = await fetch('/api/project/plate/update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          plate_name: plateName,
-          pattern: pattern,
-          generate_proxies: genProxies
-        })
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        this.showToast(`Płyta ${plateName} zapisana pomyślnie!`);
-        this.platePatternInput.value = '';
-        this.plateInspectResult.textContent = 'Możesz wkleić bezpośredni folder sekwencji lub ścieżkę z wzorcem ####.';
-        this.plateInspectResult.className = 'field-hint';
-        if (this.customPlateNameInput) this.customPlateNameInput.value = '';
-
-        // Update selector and refresh list
-        if (data.manifest && data.manifest.plates) {
-          this.updatePlateSelector(data.manifest.plates);
-        }
-        this.fetchAndRenderPlates();
-      } else {
-        alert(`Błąd zapisu płyty: ${data.detail || data.error}`);
-      }
-    } catch (e) {
-      alert(`Błąd połączenia: ${e}`);
-    } finally {
-      this.btnSavePlate.disabled = false;
-      this.btnSavePlate.textContent = '💾 Zapisz płytę w projekcie';
-    }
-  }
-
-  async deletePlate(plateName) {
-    if (!(await this.uiConfirm(`Plate „${plateName}” zostanie usunięty z projektu.`, { title: 'Usunąć plate?', ok: 'Usuń', tone: 'error' }))) {
-      return;
-    }
-
-    try {
-      const res = await fetch(`/api/project/plate/${encodeURIComponent(plateName)}`, {
-        method: 'DELETE'
-      });
-      const data = await res.json();
-      if (data.success) {
-        this.showToast(`Płyta ${plateName} usunięta`);
-        if (data.manifest && data.manifest.plates) {
-          this.updatePlateSelector(data.manifest.plates);
-        }
-        this.fetchAndRenderPlates();
-      } else {
-        alert(`Błąd: ${data.detail || data.error}`);
-      }
-    } catch (e) {
-      alert(`Błąd połączenia: ${e}`);
-    }
+    if (this.platesDialogOpen()) this.renderPlateStatus();
   }
 
   // -------------------------------------------------------------------------

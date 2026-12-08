@@ -40,3 +40,9 @@
 .pv-chain { font-size: 12px; margin-bottom: 6px; }
 .pv-chain .pr-step { margin-right: 8px; }
 .pane-section.pv-hide { display: none !important; }   /* stage-0 pane + its floating palette */
+
+/* plates of the open project (project dialog, „plates” mode, 2026-12-08): status line under each plate field */
+.plate-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.plate-status:empty { display: none; }
+.plate-status .plate-status-actions { display: inline-flex; gap: 4px; margin-left: auto; }
+.plate-status-others { display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 6px; }

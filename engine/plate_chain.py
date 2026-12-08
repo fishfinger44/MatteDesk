@@ -26,6 +26,9 @@ DEFAULTS: Dict[str, Dict[str, bool]] = {
     "backlit": {"qa": True, "denoise": False, "deflicker": False},
     "depth": {"compute": False},
 }
+# a NEW project starts with the frame check (QA) off on every plate (user decision 2026-12-08) – written into its
+# project.json once at creation, so projects opened before keep the DEFAULTS above
+NEW_PROJECT: Dict[str, Dict[str, bool]] = {k: {"qa": False} for k, v in DEFAULTS.items() if "qa" in v}
 
 LABELS = {"qa": "Kontrola klatek", "fix": "Naprawa (_fix)", "proxy": "Proxy 1920 px", "clean": "Deflicker / odszumianie", "align": "Wyrównanie do beauty",
           "camera": "Kamera 2D", "depth": "Głębia (DepthCrafter)"}

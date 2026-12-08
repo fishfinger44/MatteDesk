@@ -42,6 +42,7 @@ from engine.lru import LockedLRU
 from engine.objects import ObjectNotFound
 from doctor import EnvironmentDoctor
 from engine.coords import CoordTransformer, FrameMapper
+from engine import beauty_swap  # noqa: E402 - after the OPENCV_IO_ENABLE_OPENEXR line above
 from engine.ingest import (VIDEO_EXT, MediaInspector, ProjectCreator, ProxyGenerator, is_video_file, renumber_sequence,
                            video_to_sequence)
 from engine.export import EXPORT_FALLBACK, EXPORT_SOURCE_LABEL, EXPORT_SOURCES
@@ -570,6 +571,7 @@ class UpdatePlateRequest(BaseModel):
     plate_name: str
     pattern: str
     generate_proxies: bool = False
+    confirm: bool = False   # beauty replaced by another clip: the objects are deleted (409 + needs_confirm first)
 
 
 class InspectPathRequest(BaseModel):
@@ -593,6 +595,7 @@ class OpenOrCreateProjectRequest(BaseModel):
     colorspace: Optional[str] = "ACES2065-1"
     # new shot only: None = keep the frame numbers of the files (e.g. 1001-1100); N = renumber so the shot starts at N
     first_frame: Optional[int] = None
+    confirm_beauty_swap: bool = False   # an existing shot with another beauty clip: objects deleted (409 first)
 
 
 def _activate_project(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -1175,6 +1178,21 @@ def _open_work_dir(req: OpenOrCreateProjectRequest) -> Dict[str, Any]:
         data = creator.init_project_from_manifest(manifest_file)
         proj: ShotProject = data["shot_project"]
         manifest_plates = proj.manifest.get("plates") or {}
+        new_beauty = (req.plates.get("beauty") or "").strip()
+        if new_beauty and beauty_swap.is_swap(proj, new_beauty, proj.work_dir):
+            # another beauty clip (user decision 2026-12-08): objects deleted after the user's yes, new range / size
+            if not req.confirm_beauty_swap and beauty_swap.needs_confirm(proj):
+                raise HTTPException(status_code=409, detail={"needs_confirm": True, "beauty_swap": beauty_swap.plan(proj)})
+            vinfo: Dict[str, Any] = {}
+            if is_video_file(new_beauty):
+                vinfo = video_to_sequence(new_beauty, proj.work_dir, int(proj.manifest.get("first", 1)))
+                new_beauty = vinfo["pattern"]
+            binfo = MediaInspector.resolve_sequence_pattern(new_beauty)
+            if not binfo.get("frame_count"):
+                raise HTTPException(status_code=400, detail=f"Beauty: brak klatek w {new_beauty}")
+            beauty_swap.apply(proj, binfo.get("pattern", new_beauty), {**vinfo, **{k: v for k, v in binfo.items() if v is not None}})
+            manifest_plates = {**manifest_plates, "beauty": proj.effective_manifest()["plates"]["beauty"]}
+            req.plates = {k: v for k, v in req.plates.items() if k != "beauty"}
         for k, v in req.plates.items():
             if v and v.strip():
                 v = v.strip()
@@ -1547,12 +1565,29 @@ async def update_project_plate(req: UpdatePlateRequest):
 
     pattern = req.pattern.strip()
     m0 = STATE["manifest"]
+    proj_now: ShotProject = STATE["shot_project"]
+    # another beauty clip (user decision 2026-12-08): every object is deleted, the timeline takes the new clip's range
+    swap = plate_name == "beauty" and beauty_swap.is_swap(proj_now, pattern, STATE["work_dir"])
+    if swap and not req.confirm and beauty_swap.needs_confirm(proj_now):
+        raise HTTPException(status_code=409, detail={"needs_confirm": True, "beauty_swap": beauty_swap.plan(proj_now)})
+    vinfo: Dict[str, Any] = {}
     if plate_name != "bg" and is_video_file(pattern) and STATE.get("work_dir"):
         # plates are always sequences (proxies, QA, Comfy): a video is decoded once into <work>/source/<name>/
         first_v = int(m0.get("first", 1))
-        pattern = (await asyncio.get_running_loop().run_in_executor(
-            None, lambda: video_to_sequence(pattern, STATE["work_dir"], first_v)))["pattern"]
+        vinfo = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: video_to_sequence(pattern, STATE["work_dir"], first_v))
+        pattern = vinfo["pattern"]
     info = MediaInspector.resolve_sequence_pattern(pattern)
+    if swap:
+        res = beauty_swap.apply(proj_now, info.get("pattern", pattern), {**vinfo, **{k: v for k, v in info.items() if v is not None}})
+        project = _activate_project({"shot_project": proj_now})   # new range / size / open id, objects gone
+        manifest = STATE["manifest"]
+        await ws_manager.broadcast({"type": "project_opened", "open_id": STATE["open_id"], "shot": manifest.get("shot"),
+                                    "first_frame": project["first_frame"], "last_frame": project["last_frame"]})
+        return {"success": True, "plate_name": plate_name, "pattern": manifest["plates"].get("beauty"),
+                "manifest": manifest, "rendered_proxies": 0, "info": info, "beauty_swap": res,
+                "opened": {"success": True, "project": project, "manifest": manifest,
+                           "work_dir": str(proj_now.work_dir), "open_id": STATE["open_id"]}}
     if _is_aux_plate(plate_name) and info.get("width") and info.get("height") and m0.get("plate_w") and \
             (int(info["width"]), int(info["height"])) != (int(m0["plate_w"]), int(m0["plate_h"])):
         # 2026-10-17: SH010 4096x2731 plates set in a 1440x2560 project broke QA of every stage

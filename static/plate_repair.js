@@ -21,6 +21,9 @@
     backlit: { qa: true, denoise: false, deflicker: false },
     depth: { compute: false },
   };
+  // a project not open yet (the „Nowy…” dialog) starts with QA off – engine/plate_chain.NEW_PROJECT (user 2026-12-08)
+  const NEW_PROJECT = { beauty: { qa: false }, cleanplate: { qa: false }, backlit: { qa: false } };
+  const newOpts = (k) => ({ ...DEFAULTS[k], ...(NEW_PROJECT[k] || {}), ...(pending[k] || {}) });
   const OPT = {
     qa: ['Kontrola klatek', 'QA → _fix'],
     proxy: ['Proxy 1920 px', 'podgląd'],
@@ -70,7 +73,7 @@
   const dialogOpen = () => { const m = $('openProjectModal'); return !!m && m.style.display !== 'none' && m.getClientRects().length > 0; };   // offsetParent is null for the fixed backdrop
   function optsOf(k) {
     if (isOpenProject() && chain && chain.plates[k]) return chain.plates[k].options;
-    return { ...DEFAULTS[k], ...(pending[k] || {}) };
+    return newOpts(k);
   }
 
   async function refresh() {
@@ -91,7 +94,7 @@
     const st = (STEP_OF[o] || []).map((id) => steps[id]).filter(Boolean);
     const shown = st.find((s) => s.state === 'wait') || st.find((s) => s.state !== 'done' && s.state !== 'off') || st[st.length - 1];
     const dis = o === 'compute' && steps.depth && steps.depth.state === 'blocked';
-    return `<div class="pr-row"><label class="pr-opt" title="${esc(hint || lab)}"><input type="checkbox" data-k="${k}" data-o="${o}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}> ${esc(lab)}${hint ? ` <span class="muted">(${esc(hint)})</span>` : ''}</label>${extra}${on || o === 'compute' ? stepPill(shown) : ''}</div>`;
+    return `<div class="pr-row"><label class="pr-opt" title="${esc(hint || lab)}"><input type="checkbox" data-k="${k}" data-o="${o}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}> ${esc(lab)}${hint ? ` <span class="muted">(<span>${esc(hint)}</span>)</span>` : ''}</label>${extra}${on || o === 'compute' ? stepPill(shown) : ''}</div>`;
   }
 
   function render(k) {
@@ -252,7 +255,7 @@
   function snapshotCommit() {
     if (isOpenProject()) { commit = null; return; }
     const opts = {};
-    KINDS.forEach((k) => { opts[k] = { ...DEFAULTS[k], ...(pending[k] || {}) }; });
+    KINDS.forEach((k) => { opts[k] = newOpts(k); });
     commit = { work: norm(($('workDirInput') || {}).value), opts, denoise: pendingDenoise, at: Date.now() };
   }
   async function applyCommit() {

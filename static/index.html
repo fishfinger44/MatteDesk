@@ -253,10 +253,10 @@
               <label for="inputBeautyPlate">Beauty (X1) <span class="required-asterisk">* wymagany</span> – z niego wycinamy:</label>
               <div class="input-with-action">
                 <input type="text" id="inputBeautyPlate" class="form-input" placeholder="Folder sekwencji, plik z wzorcem ####.exr albo plik wideo (MP4/MOV)">
-                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBeautyPlate" title="Wybierz folder">📁</button>
-                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBeautyPlate" data-file="1" title="Wybierz plik (klatka albo wideo)">🎞️</button>
+                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBeautyPlate" title="Wskaż plik: dowolną klatkę sekwencji (EXR / PNG / JPG / TIFF / DPX) albo wideo (MP4 / MOV) – sekwencja wykryje się sama">📂</button>
               </div>
               <span class="field-hint" id="beautyRangeHint"></span>
+              <div class="plate-status" id="plateStatus-beauty"></div>
               <div class="plate-repair" id="plateRepair-beauty"></div><!-- UI v4: repair of this plate (agent A2) -->
             </div>
             <div class="form-group" id="frameNumberingGroup">
@@ -268,36 +268,44 @@
               </div>
               <span class="field-hint">Inna pierwsza klatka = plate'y podlinkowane z nową numeracją w folderze roboczym (bez kopiowania); eksport też w tej numeracji.</span>
             </div>
-            <button type="button" class="btn btn-ghost btn-sm aux-plates-toggle" id="auxPlatesToggle" aria-expanded="false" title="Plate'y pomocnicze są opcjonalne: clear plate (miarka krawędzi), backlit (sylwetka), gotowa mapa głębi">
-              <span class="aux-plates-arrow">▸</span> + Plate'y pomocnicze <span class="aux-plates-hint">clear plate, backlit, głębia</span>
+            <button type="button" class="btn btn-ghost btn-sm aux-plates-toggle" id="auxPlatesToggle" aria-expanded="false" title="Plate'y pomocnicze są opcjonalne: clear plate (miarka krawędzi), backlit (sylwetka), gotowa mapa głębi, tło docelowe BG (podgląd compu)">
+              <span class="aux-plates-arrow">▸</span> + Plate'y pomocnicze <span class="aux-plates-hint">clear plate, backlit, głębia, tło BG</span>
             </button>
             <div class="aux-plates-box" id="auxPlatesBox" hidden>
             <div class="form-group">
               <label for="inputCleanPlate">Clear plate (samo tło) <span class="optional-label">(opcjonalny – tylko miarka krawędzi, nigdy maska)</span>:</label>
               <div class="input-with-action">
-                <input type="text" id="inputCleanPlate" class="form-input" placeholder="Folder sekwencji lub plik z wzorcem ####">
-                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputCleanPlate" title="Wybierz folder">📁</button>
-                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputCleanPlate" data-file="1" title="Wybierz plik (klatka albo wideo)">🎞️</button>
+                <input type="text" id="inputCleanPlate" class="form-input" placeholder="Klatka sekwencji, wzorzec #### albo wideo (MP4 / MOV)">
+                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputCleanPlate" title="Wskaż plik: dowolną klatkę sekwencji (EXR / PNG / JPG / TIFF / DPX) albo wideo (MP4 / MOV) – sekwencja wykryje się sama">📂</button>
               </div>
+              <div class="plate-status" id="plateStatus-cleanplate"></div>
               <div class="plate-repair" id="plateRepair-cleanplate"></div><!-- UI v4: repair of this plate (agent A2) -->
             </div>
             <div class="form-group">
               <label for="inputBacklitPlate">Backlit (X2, sylwetka) <span class="optional-label">(opcjonalny – źródło maski, gdy obiekt zasłania światło)</span>:</label>
               <div class="input-with-action">
-                <input type="text" id="inputBacklitPlate" class="form-input" placeholder="Folder sekwencji lub plik z wzorcem ####">
-                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBacklitPlate" title="Wybierz folder">📁</button>
-                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBacklitPlate" data-file="1" title="Wybierz plik (klatka albo wideo)">🎞️</button>
+                <input type="text" id="inputBacklitPlate" class="form-input" placeholder="Klatka sekwencji, wzorzec #### albo wideo (MP4 / MOV)">
+                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBacklitPlate" title="Wskaż plik: dowolną klatkę sekwencji (EXR / PNG / JPG / TIFF / DPX) albo wideo (MP4 / MOV) – sekwencja wykryje się sama">📂</button>
               </div>
+              <div class="plate-status" id="plateStatus-backlit"></div>
               <div class="plate-repair" id="plateRepair-backlit"></div><!-- UI v4: repair of this plate (agent A2) -->
             </div>
             <div class="form-group">
               <label for="inputDepthPlate">Głębia <span class="optional-label">(opcjonalny – gotowa mapa; inaczej policzy ją „Głębia” w plate'ach)</span>:</label>
               <div class="input-with-action">
-                <input type="text" id="inputDepthPlate" class="form-input" placeholder="Folder sekwencji lub plik z wzorcem ####">
-                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputDepthPlate" title="Wybierz folder">📁</button>
-                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputDepthPlate" data-file="1" title="Wybierz plik (klatka albo wideo)">🎞️</button>
+                <input type="text" id="inputDepthPlate" class="form-input" placeholder="Klatka sekwencji, wzorzec #### albo wideo (MP4 / MOV)">
+                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputDepthPlate" title="Wskaż plik: dowolną klatkę sekwencji (EXR / PNG / JPG / TIFF / DPX) albo wideo (MP4 / MOV) – sekwencja wykryje się sama">📂</button>
               </div>
+              <div class="plate-status" id="plateStatus-depth"></div>
               <div class="plate-repair" id="plateRepair-depth"></div><!-- UI v4: repair of this plate (agent A2) -->
+            </div>
+            <div class="form-group">
+              <label for="inputBgPlate">Tło docelowe (BG) <span class="optional-label">(opcjonalne – podgląd compu: wycięcie na tym tle, prawa strona porównania „BG”; nie jest plate'em ujęcia)</span>:</label>
+              <div class="input-with-action">
+                <input type="text" id="inputBgPlate" class="form-input" placeholder="Pojedyncza klatka, klatka sekwencji albo wideo (MP4 / MOV)">
+                <button type="button" class="btn btn-ghost btn-sm btn-browse-plate" data-target="inputBgPlate" title="Wskaż plik: pojedynczy obraz, dowolną klatkę sekwencji albo wideo (MP4 / MOV)">📂</button>
+              </div>
+              <div class="plate-status" id="plateStatus-bg"></div>
             </div>
             </div><!-- /auxPlatesBox -->
           </div>
@@ -459,66 +467,6 @@
         <div class="modal-footer">
           <button class="btn btn-secondary" id="btnExportCameraNk" disabled>📄 Group do Nuke'a</button>
           <button class="btn btn-primary" id="btnRunCameraTrack">▶️ Analizuj ruch kamery</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Plates Management Modal -->
-    <div class="modal-backdrop" id="platesModal" style="display: none;">
-      <div class="modal-card modal-large">
-        <div class="modal-header">
-          <div class="modal-title-group">
-            <h3>🎞️ Plate'y ujęcia</h3>
-            <span class="modal-subtitle" id="platesModalShotName">Ujęcie: -</span>
-          </div>
-          <button class="modal-close-btn" id="closePlatesModalBtn">✕</button>
-        </div>
-        <div class="modal-body">
-          <div class="plates-section">
-            <div class="section-title">Plate'y w projekcie</div>
-            <div class="plates-list" id="platesListContainer"><div class="spinner"></div> Wczytywanie...</div>
-          </div>
-          <div class="plates-section add-plate-section">
-            <div class="section-title">Dodaj nowy plate lub zaktualizuj istniejący</div>
-            <form id="addPlateForm" class="add-plate-form" onsubmit="return false;">
-              <div class="form-row">
-                <div class="form-group flex-1">
-                  <label for="plateNameSelect">Rola plate'u:</label>
-                  <select id="plateNameSelect" class="form-input">
-                    <option value="cleanplate">Clear plate (cleanplate)</option>
-                    <option value="backlit">Backlit (backlit)</option>
-                    <option value="beauty">Beauty (beauty)</option>
-                    <option value="depth">Głębia (depth)</option>
-                    <option value="bg">Tło docelowe – podgląd compu (bg): klatka EXR/PNG, sekwencja albo MP4</option>
-                    <option value="custom">Własny...</option>
-                  </select>
-                </div>
-                <div class="form-group flex-1" id="customPlateNameGroup" style="display: none;">
-                  <label for="customPlateNameInput">Własny identyfikator:</label>
-                  <input type="text" id="customPlateNameInput" class="form-input" placeholder="np. lighting_rim, fg_plate">
-                </div>
-              </div>
-              <div class="form-group">
-                <label for="platePatternInput">Ścieżka do sekwencji lub folderu:</label>
-                <div class="input-with-action">
-                  <input type="text" id="platePatternInput" class="form-input" placeholder="Folder sekwencji lub plik z wzorcem ####">
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnBrowsePlateFile" title="Wybierz pojedynczy plik: klatkę (EXR / PNG / JPG / TIFF) albo wideo (MP4 / MOV) – np. tło docelowe BG">📄 Plik…</button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnBrowsePlatePath" title="Wybierz folder sekwencji w oknie systemowym – potem od razu sprawdza klatki">📁 Przeglądaj…</button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnInspectPlatePath" title="Sprawdza ścieżkę na dysku: wykrywa sekwencję (liczba klatek, rozdzielczość, typ), folder zamienia na wzorzec ####. Nic nie zapisuje">🔍 Sprawdź sekwencję</button>
-                </div>
-                <span class="field-hint" id="plateInspectResult">Możesz wkleić folder sekwencji albo ścieżkę z wzorcem ####.</span>
-              </div>
-              <div class="form-group-checkbox">
-                <label class="checkbox-label"><input type="checkbox" id="plateGenProxiesCheckbox" checked><span>Wygeneruj proxy 1920 px od razu po zapisaniu</span></label>
-              </div>
-              <div class="form-actions">
-                <button type="button" class="btn btn-primary" id="btnSavePlate">💾 Zapisz plate w projekcie</button>
-              </div>
-            </form>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-secondary" id="closePlatesBtn">Zamknij</button>
         </div>
       </div>
     </div>

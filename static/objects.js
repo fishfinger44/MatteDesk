@@ -593,6 +593,8 @@
     try { return { ...d, ...(JSON.parse(localStorage.getItem('md_layers') || '{}') || {}) }; } catch (e) { return d; }
   })();
   const saveLayers = () => { try { localStorage.setItem('md_layers', JSON.stringify(S.layers)); } catch (e) { /* private mode */ } };
+  const LAYER_ON = 35;   // opacity a layer is switched to automatically (new object: Core; a new result: Edge – user 2026-12-08)
+  const setLayer = (l, v) => { S.layers[l] = v; if (v > 0) S.layers[`${l}Last`] = v; saveLayers(); S._ovsUiLayer = undefined; };
   const coreView = () => plateLayers() && S.layers.core > 0;
   // Alpha / Comp in a stage with its own mask = exactly the mask of the stage (matteFor; user report 2026-10-22)
   const stageMaskView = () => !!(S.obj && !S.auxMode && !S.viewRun && (S.view === 'alpha' || S.view === 'comp')
@@ -811,7 +813,14 @@
     const box = $('overlayStyle'); if (!box) return;
     if ($('layCore')) {
       const on = plateLayers() && !!S.obj && !S.auxMode;
-      const cOk = on && viewAllowed('core'), eWhy = on ? edgeReason() : '';
+      // Core = opacity only: never locked while an object is selected – the SAM 3.1 keys are drawn on this layer before any
+      // core exists, and a remembered 0 with a locked slider hid them for good (user report 2026-12-08)
+      const cOk = on, eWhy = on ? edgeReason() : '';
+      // Edge turns on at 35 % when the object's current stage gets something to show – a frame preview or a whole result
+      // computed now (user 2026-12-08); not on switching objects / stages (the key changes, nothing is forced)
+      const ek = `${S.obj}|${S.stage}`;
+      if (on && S._edgeWas && S._edgeWas.k === ek && S._edgeWas.why && !eWhy) setLayer('edge', LAYER_ON);
+      S._edgeWas = on ? { k: ek, why: eWhy } : null;
       const uk = `${on}|${cOk}|${eWhy}|${S.layers.core}|${S.layers.edge}|${S.obj}`;
       if (uk === S._ovsUiLayer) return;
       S._ovsUiLayer = uk;
@@ -1962,12 +1971,21 @@
         const name = $('newObjName').value.trim(), prompt = $('newObjPrompt').value.trim();
         try { await api('POST', '/api/object', { name, prompts: prompt ? [prompt] : [] }); }
         catch (e) { throw new Error(`Nie dodano: ${e.message}`); }
-        return name;
+        return { name, prompt };
       },
-    }).then(async (name) => {
-      if (!name) return;
+    }).then(async (res) => {
+      if (!res) return;
+      const { name, prompt } = res;
+      setLayer('core', LAYER_ON);   // a new object always shows its Core layer (user 2026-12-08: a remembered 0 hid the keys)
       await refreshList(name);
       setStage(ST.SAM3);
+      syncOverlayStyleUi();
+      if (prompt && V()) {   // a prompt given: „▶ Update frame” runs by itself on the current frame (user 2026-12-08)
+        if ($('st1Prompt') && !$('st1Prompt').value.trim()) $('st1Prompt').value = prompt;
+        status(`Dodano obiekt „${name}” – SAM 3.1 liczy klatkę F${V().currentFrame} z promptu „${prompt}”…`, 'ok');
+        computePoints(V().currentFrame);
+        return;
+      }
       status(`Dodano obiekt „${name}”. Kliknij na obiekt na klatce (punkt +) albo „Wykryj kandydatów”.`, 'ok');
     });
   }
@@ -2802,7 +2820,7 @@
       focus: 'extPath', select: true, tone: 'warn',
       html: `<label class="md-field">Sekwencja maski <span class="muted">(folder, plik jednej klatki albo wzorzec ####, %04d)</span>
           <span style="display:flex;gap:4px"><input id="extPath" class="form-input" style="flex:1" autocomplete="off" value="${esc((imp && imp.path) || last)}" title="Folder z sekwencją albo dowolna klatka sekwencji (EXR / PNG / TIFF)">
-          <button type="button" class="btn btn-ghost btn-sm" id="extPickDir" title="Wybierz folder sekwencji">📁</button><button type="button" class="btn btn-ghost btn-sm" id="extPickFile" title="Wybierz jedną klatkę sekwencji">🎞️</button></span></label>
+          <button type="button" class="btn btn-ghost btn-sm" id="extPickFile" title="Wskaż dowolną klatkę sekwencji maski – sekwencja wykryje się sama">📂</button></span></label>
         <label class="md-field">Próg rdzenia <span class="muted">(alfa powyżej = rdzeń; miękka alfa zostaje jako start pasa)</span>
           <input id="extThr" class="form-input" type="number" min="0.01" max="0.99" step="0.05" value="${imp ? imp.threshold : 0.5}" title="Próg binarnego rdzenia 0,01–0,99"></label>
         <div class="muted md-modal-tip">Kanał: A (gdy niestały), inaczej R. Inna rozdzielczość o tych samych proporcjach jest skalowana do plate'u. Numery klatek: jak w ujęciu albo sekwencja tej samej długości od innego numeru (przesunięta).</div>
@@ -2814,13 +2832,13 @@
       },
       submit: () => ({ path: $('extPath').value.trim(), threshold: +$('extThr').value }),
     });
-    const pick = async (file) => {   // the form is in the DOM synchronously
-      const r = await api('POST', file ? '/api/dialog/pick_file' : '/api/dialog/pick_folder', { title: file ? 'Wybierz klatkę maski' : 'Wybierz folder sekwencji maski' });
-      const v = file ? r.path : r.folder;
+    // one picker for sequences (user 2026-12-08): click any frame of the sequence – the server finds the rest
+    const pick = async () => {   // the form is in the DOM synchronously
+      const r = await api('POST', '/api/dialog/pick_file', { title: 'Wskaż klatkę sekwencji maski' });
+      const v = r.path;
       if (v && $('extPath')) { $('extPath').value = v; $('extPath').dispatchEvent(new Event('input', { bubbles: true })); }
     };
-    if ($('extPickDir')) $('extPickDir').addEventListener('click', () => pick(false));
-    if ($('extPickFile')) $('extPickFile').addEventListener('click', () => pick(true));
+    if ($('extPickFile')) $('extPickFile').addEventListener('click', () => pick());
     pr.then((req) => {
       if (!req) return;
       try { localStorage.setItem(LS, req.path); } catch (e) { /* storage blocked */ }
@@ -3262,7 +3280,10 @@
     const bw = alphaBw() || S.view === 'comp';
     // the stage's own „👁 alfa” switch hides the green tint too (user report 2026-10-22: „zone alpha” off, still green)
     const alphaOff = !stageAlphaOn(st);
-    if (!bw && !alphaOff) {
+    // on Plate the preview IS the Edge layer (matteFor returns it, drawn with the Edge slider's opacity): no extra
+    // fixed-opacity tint over it (user report 2026-12-07: Core / Edge at 0, the green preview still covered the image)
+    const layerTint = plateLayers();
+    if (!bw && !alphaOff && !layerTint) {
       const key = `${S.obj}_spv_${spvKey(st)}_${m.created_at}_${f}`;
       const al = settledOverlay(key, `/api/object/${S.obj}/stage_preview/${st}/${f}?c=${encodeURIComponent(m.created_at)}${spvEngQ(st)}`, f);
       if (al && al !== 'missing') {
@@ -3270,7 +3291,7 @@
         ctx.drawImage(tintCanvas(al, [60, 255, 90], key), 0, 0, img.width, img.height); ctx.restore();
       }
     }
-    return `Podgląd ${spvLabel(st)} F${m.frames[0]}–${m.frames[m.frames.length - 1]}${bw || alphaOff ? '' : ' (zielone)'} – nie jest wynikiem etapu` +
+    return `Podgląd ${spvLabel(st)} F${m.frames[0]}–${m.frames[m.frames.length - 1]}${bw || alphaOff || (layerTint && !(S.layers.edge > 0)) ? '' : (layerTint ? ' (warstwa Edge)' : ' (zielone)')} – nie jest wynikiem etapu` +
       (m.stale ? ' · NIEAKTUALNY: zmieniono ustawienia – „👁 Podgląd klatek” jeszcze raz' : '');
   }
   function drawEdgePreview(ctx, img, f) {

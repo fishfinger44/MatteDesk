@@ -94,12 +94,14 @@ def test_api_chain_qa_waits_then_fix(tmp_path, monkeypatch):
     assert manifests
     before = [m.read_bytes() for m in manifests]
     st = api.get("/api/plate/chain").json()
-    assert st["plates"]["beauty"]["options"] == pc.DEFAULTS["beauty"] and st["plates"]["beauty"]["next"] == "qa"
+    # a new project: QA off on every plate (user decision 2026-12-08), the rest = DEFAULTS
+    assert st["plates"]["beauty"]["options"] == {**pc.DEFAULTS["beauty"], "qa": False}
+    assert st["plates"]["backlit"]["options"]["qa"] is False
     assert st["plates"]["backlit"]["state"] == "absent" and not st["running"]
     # options -> project.json (never the manifest); unknown keys refused; backlit has no align option
     assert api.put("/api/plate/chain/options", json={"plate": "backlit", "options": {"align": True}}).status_code == 400
     assert api.put("/api/plate/chain/options", json={"plate": "nope", "options": {}}).status_code == 400
-    r = api.put("/api/plate/chain/options", json={"plate": "beauty", "options": {"camera": False, "deflicker": False, "proxy": False}})
+    r = api.put("/api/plate/chain/options", json={"plate": "beauty", "options": {"qa": True, "camera": False, "deflicker": False, "proxy": False}})
     assert r.status_code == 200
     proj = json.loads((work / "project.json").read_text(encoding="utf-8"))
     assert proj["plate_repair"]["beauty"] == {"qa": True, "proxy": False, "deflicker": False, "camera": False}
@@ -164,6 +166,8 @@ def test_js_defaults_match_engine_and_view_contract():
         row = re.search(rf"{kind}: \{{([^}}]*)\}}", body).group(1)
         got = {k: v == "true" for k, v in re.findall(r"(\w+): (true|false)", row)}
         assert got == opts, (kind, got, opts)
+    new = js[js.index("const NEW_PROJECT = {"):js.index("};", js.index("const NEW_PROJECT = {"))]
+    assert {k: {"qa": False} for k in re.findall(r"(\w+): \{ qa: false \}", new)} == pc.NEW_PROJECT   # dialog = engine
     for k in pc.KINDS:
         assert "plateRepair-${k}" in js and k in js
     assert "'/api/plate/chain/run'" in js and "confirm_exr" in js and "'/api/plate/chain/options'" in js

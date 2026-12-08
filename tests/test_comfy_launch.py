@@ -288,6 +288,7 @@ def test_comfy_of_this_install_still_starting_is_waited_for(monkeypatch):
     """Desktop started its server a moment before MatteDesk: no second one, its port is taken once it answers."""
     _reset()
     saved = _adopt_spy(monkeypatch)
+    real_sleep, clock = time.sleep, time.monotonic   # cl.time IS time: patching it would make the wait below spin
     monkeypatch.setattr(cl, "comfy_alive", lambda cfg, timeout=1.5: False)
     monkeypatch.setattr(cl.time, "sleep", lambda s: None)
     answers = iter([{"starting": True, "pid": 9, "comfy_dir": "D:/C"},          # at start
@@ -296,10 +297,9 @@ def test_comfy_of_this_install_still_starting_is_waited_for(monkeypatch):
     st = cl.start_comfy({"comfy_port": 8189}, popen=lambda *a, **k: pytest.fail("no start"),
                         finder=lambda cfg: next(answers))
     assert st["state"] == "starting" and "PID 9" in st["how"]
-    for _ in range(200):
-        if cl.STATE["state"] != "starting":
-            break
-        time.sleep(0.01)
+    end = clock() + 5.0   # the full suite loads the machine: a real deadline, not 200 spins
+    while cl.STATE["state"] == "starting" and clock() < end:
+        real_sleep(0.01)
     assert cl.STATE["state"] == "running" and cl.STATE["adopted_port"] == 8000 and saved == [8000]
 
 
