@@ -272,7 +272,7 @@ def plan_segments(bboxes: Sequence[Optional[Sequence[float]]], first_frame: int,
         flags = []
         if e < hi and e - s + 1 <= ov:  # too short to progress past the overlap: extend (fill rule broken)
             flags.append("odcinek wydłużony ponad min_fill (szybka zmiana rozmiaru)")
-            # 2 x overlap + 1: the next segment starts ov + 1 frames later (bug 2026-11-30, SD160_170: with s + ov every
+            # 2 x overlap + 1: the next segment starts ov + 1 frames later (bug 2026-11-30, SH160_170: with s + ov every
             # segment advanced by ONE frame – 9-frame windows sliding frame by frame, each frame computed ~9 times in every
             # stage; VideoMaMa on a 59-frame group took ~75 min)
             e = min(hi, s + 2 * ov)

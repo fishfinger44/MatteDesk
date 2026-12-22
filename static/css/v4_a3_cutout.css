@@ -39,10 +39,6 @@
 .stage-tabs .phase-tabs { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 100%; padding: 0 6px 0 8px;
   border-left: 2px solid var(--accent-primary); background: linear-gradient(to bottom, rgba(232,183,74,.08), transparent); }
 .stage-tabs .phase-tabs::before { content: ''; position: absolute; left: -2px; top: -6px; width: 2px; height: 6px; background: var(--accent-primary); }
-.stage-tabs .phase-tabs-cap { align-self: center; margin-right: 6px; font-size: 10px; font-weight: 600; letter-spacing: .05em;
-  text-transform: uppercase; color: var(--accent-primary); white-space: nowrap; }
-.stage-tab .stage-model { font-size: 10px; color: var(--text-dim, #777); margin-left: 2px; }
-.stage-tab.current .stage-model { color: var(--text-muted); }
 
 /* ---- UI v4 polish (user 2026-12-05: clearer, less information): phase tabs = a segmented control hanging from its phase
    (accent connector), no engine names / numbers in the Zaznacz tabs; „＋ Nowy obiekt” stands out; quieter hint ---- */
@@ -55,7 +51,6 @@
 .stage-tabs .phase-tabs .stage-tab.current { background: var(--accent-primary); color: #1a1a1a; font-weight: 600; box-shadow: none; }
 .stage-tabs .phase-tabs .stage-tab.current .stage-ic { color: #1a1a1a; }
 .stage-tabs .phase-tabs .stage-tab + .stage-tab { margin-left: 2px; }
-.stage-tabs .phase-tabs-cap, .stage-tab .stage-model { display: none; }
 .stage-object .obj-new { white-space: nowrap; font-weight: 600; padding: 3px 10px; }
 .stage-bar > .stage-hint { color: var(--text-dim, #777); font-size: 11px; }
 

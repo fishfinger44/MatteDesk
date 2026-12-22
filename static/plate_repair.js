@@ -23,7 +23,23 @@
   };
   // a project not open yet (the „Nowy…” dialog) starts with QA off – engine/plate_chain.NEW_PROJECT (user 2026-12-08)
   const NEW_PROJECT = { beauty: { qa: false }, cleanplate: { qa: false }, backlit: { qa: false } };
-  const newOpts = (k) => ({ ...DEFAULTS[k], ...(NEW_PROJECT[k] || {}), ...(pending[k] || {}) });
+  // „🔧 Napraw” per plate (user 2026-12-14): repair is OFF by default – first look at the plate on its proxy, then repair
+  // (here or later in the 🔧 Naprawa tab). Off = every repair step off; proxy / colour profile are not repair and stay.
+  // A new project with a plate switched on opens in the 🔧 Naprawa view, otherwise in Cut-out with „＋ Nowy obiekt”.
+  const REPAIR_OPTS = ['qa', 'denoise', 'deflicker', 'align', 'camera'];
+  const want = {};       // kind -> true: „🔧 Napraw” switched on in the dialog (a project that is not open yet)
+  let goRepair = null;   // the plate to open in the 🔧 Naprawa view once the new project is open
+  const repairOff = (o) => { const r = { ...o }; REPAIR_OPTS.forEach((x) => { if (x in r) r[x] = false; }); return r; };
+  const newOpts = (k) => {
+    const o = { ...DEFAULTS[k], ...(NEW_PROJECT[k] || {}), ...(pending[k] || {}) };
+    return k === 'depth' || want[k] ? o : repairOff(o);
+  };
+  const anyRepair = (o) => REPAIR_OPTS.some((x) => o && o[x]);
+  function repairOn(k) {
+    if (k === 'depth') return true;
+    if (isOpenProject()) return !!(chain && chain.plates[k] && anyRepair(chain.plates[k].options));
+    return !!want[k];
+  }
   const OPT = {
     qa: ['Kontrola klatek', 'QA → _fix'],
     proxy: ['Proxy 1920 px', 'podgląd'],
@@ -110,7 +126,11 @@
     let state = c ? c.state : '';
     if (c && c.error) state = 'error';
     let rows = '';
-    if (k === 'depth') {
+    const on = repairOn(k);
+    if (k !== 'depth' && !on) {
+      rows = `<div class="pr-row pr-note">Wyłączona – najpierw obejrzyj plate na proxy po otwarciu projektu. Naprawę włączysz tu albo później w zakładce <b>🔧 Naprawa</b>.</div>`;
+      if (k === 'beauty') rows += optRow(k, 'proxy', opts.proxy, steps) + profileRow(open);
+    } else if (k === 'depth') {
       if (val) rows = `<div class="pr-row"><span class="pr-step pr-step-done">✓ gotowa mapa – używana, nic do liczenia</span></div>`;
       else {
         rows = optRow(k, 'compute', opts.compute, steps);
@@ -134,6 +154,7 @@
     const canReview = open && (k !== 'depth') && !!c && (steps.qa && steps.qa.state === 'done' || steps.align && ['review', 'done'].includes(steps.align.state));
     box.innerHTML = `<div class="pr-box" data-k="${k}">
       <div class="pr-head"><span class="pr-title">${k === 'depth' ? 'Głębia' : "Naprawa plate'u"}</span>${window.UI.infoBtn(`pr.${k}`, 'Co robi naprawa tego plate\'u')}
+        ${k === 'depth' ? '' : `<button type="button" class="btn btn-xs pr-toggle ${on ? 'btn-primary' : 'btn-secondary'}" aria-pressed="${on}" title="${on ? 'Wyłącz naprawę tego plate\'u (kontrola klatek, odszumianie, deflicker, wyrównanie)' : 'Włącz naprawę tego plate\'u – nowy projekt otworzy się wtedy w zakładce 🔧 Naprawa'}">🔧 Napraw${on ? ' ✓' : ''}</button>`}
         ${state ? `<span class="pr-state pr-state-${esc(state)}">${esc(chain && chain.running && state === 'todo' ? 'liczy się…' : STATE_TXT[state] || state)}</span>` : (open ? '' : '<span class="pr-state pr-state-new" title="Wybory zapiszą się w project.json po „Otwórz projekt”; naprawa ruszy w tle">po otwarciu projektu</span>')}</div>
       <div class="pr-rows">${rows}</div>
       ${c && c.error ? `<div class="pr-err">⚠ ${esc(c.error)}</div>` : ''}
@@ -173,6 +194,8 @@
   }
 
   function wireBox(box, k) {
+    const tg = box.querySelector('.pr-toggle');
+    if (tg) tg.addEventListener('click', () => toggleRepair(k));
     box.querySelectorAll('input[data-o]').forEach((cb) => cb.addEventListener('change', () => setOpt(k, cb.dataset.o, cb.checked)));
     const dn = box.querySelector('.pr-denoise');
     if (dn) dn.addEventListener('change', () => setDenoise(dn.value));
@@ -192,6 +215,29 @@
     if (rv) rv.addEventListener('click', () => review(k));
     const doc = box.querySelector('.pr-doctor');
     if (doc) doc.addEventListener('click', () => { const b = $('openDoctorBtn'); if (b) b.click(); });
+  }
+
+  // the switch: a new project keeps it here (QA on, clear plate also aligned – the defaults of a repair); an open project
+  // writes the options at once (off = every repair step off)
+  async function toggleRepair(k) {
+    const on = !repairOn(k);
+    if (!isOpenProject()) {
+      want[k] = on;
+      if (on) pending[k] = { ...(pending[k] || {}), qa: true };
+      render(k); updateOk();
+      return;
+    }
+    const cur = (chain && chain.plates[k] && chain.plates[k].options) || DEFAULTS[k];
+    const opts = on ? { qa: true, ...(k === 'cleanplate' ? { align: true } : {}) } : repairOff(Object.fromEntries(REPAIR_OPTS.filter((x) => x in cur).map((x) => [x, true])));
+    try { chain = await api('PUT', '/api/plate/chain/options', { plate: k, options: opts }); } catch (e) { window.UI.toast(`Naprawa plate'u: ${e.message}`, 6000); }
+    render(k);
+  }
+  // the dialog's button says where a new project lands (🔧 Naprawa when a plate has „🔧 Napraw” on, else Cut-out)
+  function updateOk() {
+    const ok = $('confirmOpenProjectBtn'); const v = V();
+    if (!ok || !v || v.projectDialogMode !== 'new' || isOpenProject()) return;
+    const t = KINDS.some((k) => k !== 'depth' && want[k] && plateValue(k)) ? 'Utwórz projekt → 🔧 Naprawa' : 'Utwórz projekt → ✂ Wycinanie';
+    if (ok.textContent !== t) ok.textContent = t;
   }
 
   async function setOpt(k, o, on) {
@@ -257,6 +303,21 @@
     const opts = {};
     KINDS.forEach((k) => { opts[k] = newOpts(k); });
     commit = { work: norm(($('workDirInput') || {}).value), opts, denoise: pendingDenoise, at: Date.now() };
+    goRepair = KINDS.find((k) => k !== 'depth' && want[k] && plateValue(k)) || null;
+    commit.repair = !!goRepair; held = null; released = false;
+  }
+  // A new project without repair (user request 2026-12-15): the first frame is rendered on demand, then „＋ Nowy obiekt”,
+  // then SAM 3.1 on it – only after that the rest of the proxies, in the background (POST /api/project/proxy_background:
+  // no job, nothing locked), and the depth map if chosen. `held` = waits for releaseProxies() (static/objects.js: the
+  // palette closed / SAM 3.1 done; static/project_menu.js: no palette opened).
+  let held = null, released = false;
+  function releaseProxies() {
+    released = true;
+    if (!held) return;
+    const h = held; held = null;
+    if (norm((V() || {}).currentWorkDir) !== h.work) return;   // another project meanwhile
+    if (h.proxy) api('POST', '/api/project/proxy_background?plate=beauty').catch((e) => window.UI.toast(`Proxy w tle: ${e.message}`, 6000));
+    if (h.rest.length) runChain(h.rest);
   }
   async function applyCommit() {
     const c = commit; if (!c) return;
@@ -272,7 +333,13 @@
     let info = null;
     try { info = await api('GET', '/api/project/stages'); } catch (e) { info = null; }
     // only a fresh project (no objects yet) starts by itself; an existing one waits for „▶ Napraw”
-    if (info && info.objects === 0 && Object.values(chain.plates).some((x) => x.state === 'todo')) runChain(null);
+    if (!info || info.objects !== 0) return;
+    const todo = KINDS.filter((k) => chain.plates[k] && chain.plates[k].state === 'todo');
+    if (!todo.length) return;
+    if (c.repair) { runChain(null); return; }
+    const proxy = todo.includes('beauty') && chain.plates.beauty.next === 'proxy';
+    held = { work: c.work, proxy, rest: todo.filter((k) => !(proxy && k === 'beauty')) };
+    if (released) releaseProxies();
   }
 
   function wire() {
@@ -289,9 +356,12 @@
     let wasOpen = false;
     setInterval(() => {
       const on = dialogOpen();
-      if (on && !wasOpen) { refresh(); loadProfile(); }
+      if (on && !wasOpen) {
+        if (!isOpenProject()) KINDS.forEach((k) => { delete want[k]; });   // every new dialog starts with repair off
+        refresh(); loadProfile();
+      }
       wasOpen = on;
-      if (on) renderAll(false);
+      if (on) { renderAll(false); updateOk(); }
     }, 700);
     setInterval(() => { if (dialogOpen() && chain && chain.running) refresh(); }, 2500);
     window.addEventListener('md-project', () => { applyCommit().finally(() => { refresh(); loadProfile(); }); });
@@ -299,6 +369,8 @@
     window.addEventListener('md-plates-updated', () => { if (dialogOpen()) refresh(); });
   }
 
-  window.MD_PLATE_REPAIR = { refresh, run: runChain, status: () => chain, DEFAULTS };
+  // takeGoRepair(): the plate whose „🔧 Napraw” was on when the new project was created (once; static/project_menu.js)
+  window.MD_PLATE_REPAIR = { refresh, run: runChain, releaseProxies, status: () => chain, DEFAULTS,
+    takeGoRepair: () => { const k = goRepair; goRepair = null; return k; } };
   window.addEventListener('DOMContentLoaded', wire);
 })();

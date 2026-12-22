@@ -123,6 +123,7 @@ def remap_maps(grid: AlignGrid, out_w: Optional[int] = None, out_h: Optional[int
 def write_grid(path: Path, grid: AlignGrid) -> Path:
     import Imath
     import OpenEXR
+    from engine import exr_io
     gw, gh = grid.shape
     sx, sy = grid.step
     path = Path(path)
@@ -137,10 +138,7 @@ def write_grid(path: Path, grid: AlignGrid) -> Path:
     header["md_step_x"] = float(sx)
     header["md_step_y"] = float(sy)
     header["md_pad"] = int(PAD)
-    out = OpenEXR.OutputFile(str(path), header)
-    out.writePixels({"R": np.ascontiguousarray(grid.dx, np.float32).tobytes(),
-                     "G": np.ascontiguousarray(grid.dy, np.float32).tobytes()})
-    out.close()
+    exr_io.save(path, header, {"R": grid.dx, "G": grid.dy})
     return path
 
 

@@ -199,6 +199,28 @@ def object_life(obj: Dict[str, Any]) -> Optional[List[Interval]]:
     return union(life) if life else None
 
 
+def thing_life(store: Any, obj: Dict[str, Any]) -> Optional[List[Interval]]:
+    """Life range of an object OR a group entity – the ONE rule for both (None = the whole shot). A group lives where any
+    of its active members lives (user decision 2026-11-30): the union of their ranges, a member without one = the whole
+    shot. `store` is read only for a group."""
+    if not obj or obj.get("kind") != "group":
+        return object_life(obj)
+    from engine.groups import active_members
+    lives = [object_life(store.get(m)) for m in active_members(store, obj["name"])]
+    if not lives or any(lv is None for lv in lives):
+        return None
+    return union(*lives) or None
+
+
+def thing_frames(store: Any, obj: Dict[str, Any], frames: Iterable[int]) -> List[int]:
+    """`frames` (the work area) cut to where the object / group lives, as ONE clip: from its first to its last visible
+    frame, a gap inside stays in (the video models of Cleanup need a continuous clip; user 2026-12-16: the range of the
+    removed object comes from Cut-out). [] = not visible in `frames` at all."""
+    frames = [int(f) for f in frames]
+    vis = visible_frames(frames, thing_life(store, obj))
+    return [f for f in frames if vis[0] <= f <= vis[-1]] if vis else []
+
+
 def is_visible(f: int, life: Optional[Sequence[Sequence[int]]]) -> bool:
     return life is None or any(int(a) <= int(f) <= int(b) for a, b in life)
 

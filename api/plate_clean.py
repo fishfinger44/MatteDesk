@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 from typing import List, Optional
 
@@ -183,7 +184,7 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
 
         # Frames are read from disk on demand (RGB only, BGR order; alpha / other layers are copied untouched on export):
         # a 4K float32 frame is ~134 MB, so the whole sequence is never held in RAM (the cleaner passes over it a few times)
-        from engine.exr_io import read_rgb
+        from engine.exr_io import read_rgb_threaded
         file_paths = []
         for fn in range(first_f, last_f + 1):
             f_path = ProxyGenerator.resolve_frame_path(pat, fn)
@@ -196,7 +197,7 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
 
         def load_frame(i: int) -> np.ndarray:
             f_path = file_paths[i]
-            img = read_rgb(f_path) if f_path.suffix.lower() == ".exr" else cv2.imread(str(f_path), cv2.IMREAD_COLOR)
+            img = read_rgb_threaded(f_path) if f_path.suffix.lower() == ".exr" else cv2.imread(str(f_path), cv2.IMREAD_COLOR)
             if img is None:
                 raise HTTPException(status_code=400, detail=f"Nie udało się wczytać klatki {f_path}")
             return img.astype(np.float32)
@@ -217,9 +218,12 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
         # EXR export: each cleaned frame is written as soon as it is ready (stage 3 / denoise never hold the sequence)
         sink = None
         dest_exr_dir = None
+        writer, sink_half = None, False
+        count_lock = threading.Lock()
         written = [0]
         if write_exr:
-            from engine.exr_io import write_rgb_like
+            from engine.exr_io import is_half, write_rgb_like
+            sink_half = file_paths[0].suffix.lower() == ".exr" and all(is_half(p) for p in set(file_paths))
             # chosen folder or <plate folder>_deflicker / _deflicker_dn next to the original (SPEC 4c.3)
             source_p = Path(pat)
             dest_exr_dir = _clean_exr_dir(pat, req.export_mode == "exr_deflicker_dn", req.exr_dir)
@@ -228,7 +232,7 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
                                            ("stage4", req.enable_stage4), ("stage3", enable_stage3),
                                            ("denoise", enable_denoise)) if on)
 
-            def sink(idx: int, cl_frame: np.ndarray) -> None:
+            def write_frame(idx: int, cl_frame: np.ndarray) -> None:
                 # Same encoding as the source (channels, half/float, compression, metadata) – SPEC 4c.3
                 src_file = file_paths[idx]
                 dest_file = dest_exr_dir / src_file.name
@@ -236,7 +240,12 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
                     write_rgb_like(dest_file, cl_frame, src_file, extra_attrs={"matteDesk": f"deflicker {tag}".encode()})
                 else:
                     cv2.imwrite(str(dest_file), cl_frame)
-                written[0] += 1
+                with count_lock:
+                    written[0] += 1
+
+            from engine.frame_writer import FrameWriter
+            writer = FrameWriter(write_frame)     # the GPU computes the next frames meanwhile (2026-12-15)
+            sink = writer.put
 
         JOBS.update(unit="pct")   # the cleaner reports stage milestones in % (0 / 10 / 40 / ... / 100), not frames
         knobs = {k: getattr(req, k) for k in ("stage1_window", "stage1_iterations", "stage3_radius", "stage1_sigma", "stage4_luma")
@@ -269,10 +278,17 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
                 frame_sink=sink,
                 denoise_device=req.denoise_device,
                 cancel_check=JOBS.check,
+                sink_half=sink_half,
                 **knobs
             )
-        except MemoryError:
-            raise HTTPException(status_code=507, detail=_clean_oom_message(plate_w, plate_h, len(file_paths)))
+            if writer is not None:
+                writer.close()
+        except BaseException as e:
+            if writer is not None:
+                writer.abort()
+            if isinstance(e, MemoryError):
+                raise HTTPException(status_code=507, detail=_clean_oom_message(plate_w, plate_h, len(file_paths)))
+            raise
 
         logger.info(f"Deflicker {req.plate}: frame cache {frames.stats()}")
         if report.denoise_device:

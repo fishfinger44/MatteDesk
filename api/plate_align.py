@@ -197,7 +197,6 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
         from engine.align import AlignmentReport, NukeAlignGroupGenerator
         report = AlignmentReport.from_dict(data)
 
-        manifest = STATE["manifest"]
         w, h = _plate_size()
 
         script = NukeAlignGroupGenerator.generate_script(
@@ -238,7 +237,9 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
         with open(json_path, "r", encoding="utf-8") as f:
             report_data = json.load(f)
 
-        from engine.align import AlignmentReport, PlateWarper
+        from engine.align import PLATE_REPLACED, AlignmentReport, PlateWarper, aligned_pattern, stale_report_reason
+        if stale_report_reason(report_data, work_dir) == PLATE_REPLACED:
+            raise HTTPException(status_code=409, detail=PLATE_REPLACED)
         report = AlignmentReport.from_dict(report_data)
 
         manifest = STATE["manifest"]
@@ -286,7 +287,9 @@ def make(*, STATE, _plate_size, _refresh_manifest_view, long_job, ws_manager):
             raise HTTPException(status_code=507, detail=_align_oom_message(e, *_plate_size(), len(report.frames)))
 
         # Register the aligned plate in project.json (manifest is read-only)
-        align_pat = str(align_dest_dir / sample_path.name.replace("0001", "####"))
+        align_pat = str(aligned_pattern(aux_pat, align_dest_dir))
+        from engine.align_state import align_signature
+        STATE["shot_project"].data.setdefault("align_applied", {})[req.plate] = align_signature(work_dir, req.plate)
         STATE["shot_project"].set_plate(f"{req.plate}_align", align_pat)
         _refresh_manifest_view()
 

@@ -48,12 +48,16 @@ def resolved(raw: str, work_dir) -> str:
 
 def current_patterns(proj) -> List[str]:
     """Every spelling of the current beauty: the manifest's, the effective one (e.g. the QA `_fix`), the fix source."""
+    return [_norm(p) for p in _current_raw(proj)]
+
+
+def _current_raw(proj) -> List[str]:
     # after a swap (shot_override) the manifest's clip is another clip too – going back to it is a swap again
     raw = None if proj.data.get("shot_override") else (proj.manifest.get("plates") or {}).get("beauty")
     out = [raw, proj.effective_manifest().get("plates", {}).get("beauty")]
     fx = (proj.data.get("plate_fix") or {}).get("beauty") or {}
     out += [fx.get("source"), fx.get("pattern")]
-    return [_norm(p) for p in out if p]
+    return [str(p) for p in out if p]
 
 
 def range_mismatch(proj, pattern: str) -> bool:
@@ -79,8 +83,26 @@ def is_swap(proj, raw: str, work_dir) -> bool:
         return False
     pat = resolved(raw, work_dir)
     if _norm(pat) not in cur and _norm(raw) not in cur:
-        return True
+        return not is_relink(proj, pat)
     return range_mismatch(proj, pat)
+
+
+def _gone(p: str) -> bool:
+    if "#" not in p and "%0" not in p:
+        return not Path(p).exists()
+    return not MediaInspector.resolve_sequence_pattern(p).get("frame_count")
+
+
+def is_relink(proj, pattern: str) -> bool:
+    """The same clip at a new path (project moved from another machine): the current beauty is gone from disk and
+    the new one has the same file name, frame range and size. Not a swap - objects stay."""
+    cur = _current_raw(proj)
+    if not cur or not all(_gone(p) for p in cur):
+        return False
+    if Path(_norm(pattern)).name not in {Path(_norm(p)).name for p in cur}:
+        return False
+    info = MediaInspector.resolve_sequence_pattern(pattern) or {}
+    return bool(info.get("frame_count")) and not range_mismatch(proj, pattern)
 
 
 def _objects_dir(proj) -> Path:

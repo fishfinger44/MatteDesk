@@ -449,7 +449,7 @@ def anchor_key(frame: int, prompt: str, mode: str, mask: np.ndarray, seed: int =
 
 ANCHOR_LATENT_MASK = True   # anchors: Qwen-Image-2.1 inpaints under the mask (2026-11-15); False = the whole crop edited
 # the anchor's soft edge (user 2026-11-23): a hard latent mask made Qwen-Image-2.1 draw a sharp outline along the mask
-# edge (in-focus felt over a defocused plate, SD160). Width = the C1 patch band („Pas łaty”: outer band + outer feather)
+# edge (in-focus felt over a defocused plate, SH160). Width = the C1 patch band („Pas łaty”: outer band + outer feather)
 # x this factor – the band is measured in plate px from the object, the model works at ~1 MP, so the band alone is ~1
 # model px; 0 = the old hard anchor
 ANCHOR_FEATHER_MULT = 8.0

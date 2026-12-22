@@ -7,11 +7,11 @@
   source of truth per object.
 - optional `export/mattes/all/<shot>_mattes_####.exr` – channels `<obj>.alpha`, `union.alpha` (+ `depth.disparity`);
   only when the format is EXR.
-- several objects: ML mattes -> MatteSubtractFront in depth_order (front first): back = clamp(back - max(front)).
-  Never `max` on contacts.
+- several objects: every matte is written whole, exactly as the preview shows it – objects in front are NOT subtracted
+  (user decision 2026-12-21; the subtraction left holes in an object behind the others). Nuke layers them by depth_order.
 - a group (engine/groups.py, PLAN_GROUP_COMPOSE 2026-10-29) is one layer at its front-most member: its whole result,
   its Final Touch or the composition of its members (`seamless_union` of their „Do grupy z:” alphas, contact seams
-  filled); it never cuts / is cut by its own members, which are exported with their own choice. (Physical mattes split
+  filled); its members are exported with their own choice. (Physical mattes split
   by regions = backlit objects, MatteSplitByRegions in Comfy.)
 - optional core / confidence (`<obj>_core/`, `<obj>_conf/`) for the 3D tool (visual hull).
 - outputs.json updated (objects: name, depth_order, paths, run version, QA status, date, params hash).
@@ -163,7 +163,9 @@ def seamless_union(alphas: Sequence[np.ndarray], cores: Sequence[Optional[np.nda
     2026-10-29): each member's seam reach – hair small, so the light gaps by the face stay open, a dress large, so the
     slit at the contact closes; the pair i, j bridges where d_i + d_j <= g_i + g_j + 1, closed with max(g). None = every
     member `gap_px` (bit for bit the single seam)."""
-    u = np.max(np.stack([a.astype(np.float32) for a in alphas]), axis=0)
+    u = alphas[0].astype(np.float32)          # astype copies: the inputs stay
+    for a in alphas[1:]:
+        np.maximum(u, a.astype(np.float32, copy=False), out=u)
     gl = list(gaps) if gaps is not None else [gap_px] * len(cores)
     pairs = [(c.astype(bool), max(0, int(g))) for c, g in zip(cores, gl) if c is not None]
     cs = [c for c, _ in pairs]
@@ -176,24 +178,27 @@ def seamless_union(alphas: Sequence[np.ndarray], cores: Sequence[Optional[np.nda
     # ~g_i + g_j wide (was: only pixels within gap_px of both = a thin strip in the middle, holes along both edges)
     dist = [cv2.distanceTransform((~c).astype(np.uint8), cv2.DIST_L2, 5) for c in cs]
     contact = np.zeros_like(cs[0])
+    h, w = contact.shape
+    box = [cv2.boundingRect(c.astype(np.uint8)) for c in cs]
     for i in range(len(cs)):
         for j in range(i + 1, len(cs)):
-            if gs[i] + gs[j] > 0:
-                contact |= (dist[i] + dist[j]) <= gs[i] + gs[j] + 1
-    closed = cv2.morphologyEx(np.logical_or.reduce(cs).astype(np.uint8), cv2.MORPH_CLOSE, k).astype(bool)
-    u[closed & contact] = 1.0
+            if gs[i] + gs[j] > 0 and box[i][2] and box[j][2]:
+                # only where both can be within reach (the distance is never below the offset along an axis)
+                r = gs[i] + gs[j] + 2
+                xa, ya = max(0, max(box[i][0], box[j][0]) - r), max(0, max(box[i][1], box[j][1]) - r)
+                xb = min(w, min(box[i][0] + box[i][2], box[j][0] + box[j][2]) + r)
+                yb = min(h, min(box[i][1] + box[i][3], box[j][1] + box[j][3]) + r)
+                if xb > xa and yb > ya:
+                    s = np.s_[ya:yb, xa:xb]
+                    contact[s] |= (dist[i][s] + dist[j][s]) <= gs[i] + gs[j] + 1
+    x, y, bw, bh = cv2.boundingRect(contact.astype(np.uint8))
+    if not bw:
+        return u
+    p = 2 * gmax + 2        # a closing reads 2 x its radius around: cropped there = the same pixels
+    s = np.s_[max(0, y - p):min(h, y + bh + p), max(0, x - p):min(w, x + bw + p)]
+    closed = cv2.morphologyEx(np.logical_or.reduce([c[s] for c in cs]).astype(np.uint8), cv2.MORPH_CLOSE, k).astype(bool)
+    u[s][closed & contact[s]] = 1.0
     return u
-
-
-def subtract_front(alpha: np.ndarray, fronts: Sequence[np.ndarray]) -> np.ndarray:
-    """Visible part of a layer behind `fronts`: clamp(alpha − max(fronts)) – as MatteSubtractFront (spec 5.2). Not the
-    running difference: the export context holds a group AND its members, so a soft edge was subtracted twice
-    (audit 2026-11-02 #2)."""
-    out = alpha.astype(np.float32, copy=True)
-    if not fronts:
-        return out
-    top = np.maximum.reduce([np.asarray(fr, np.float32) for fr in fronts])
-    return np.clip(out - top, 0.0, 1.0)
 
 
 def params_hash(obj: Dict[str, Any], run_json: Dict[str, Any]) -> str:
@@ -208,9 +213,8 @@ def params_hash(obj: Dict[str, Any], run_json: Dict[str, Any]) -> str:
 
 
 class FrameAlphas:
-    """Per-frame mattes exactly as `export_objects` writes them (plan step 7, faithful preview): front-to-back
-    subtraction by depth_order; a group entity is one layer at its front-most member that never cuts / is cut by its
-    own members. `objects` = the context (every object / group with a result). The export and the stage-4/5 preview
+    """Per-frame mattes exactly as `export_objects` writes them (plan step 7, faithful preview): the whole matte of each
+    object, nothing subtracted; a group entity is one layer at its front-most member. `objects` = the context (every object / group with a result). The export and the stage-4/5 preview
     (`frame?view=alpha&export=1`, full-res tiles) share this code, so what the viewer shows is the exported alpha."""
 
     def __init__(self, work_dir: Path, objects: Sequence[Dict[str, Any]], w: int, h: int):
@@ -218,18 +222,12 @@ class FrameAlphas:
         self.objs = sorted((self._group_layer(o) for o in objects), key=lambda o: o.get("depth_order", 0))
         self.loaders = {o["name"]: run_alpha_loader(self.work_dir / "objects" / o["name"], o["tool"]["active_run"], w, h)
                         for o in self.objs}
-        # object life range (engine/workarea.py): outside it the object's matte is empty (black frames, nothing
-        # subtracted from the objects behind)
-        from engine.workarea import object_life
-        if any(o.get("kind") == "group" for o in self.objs):   # a group layer: the union of its members' ranges (2026-11-30)
-            from engine.groups import life_of
-            from engine.objects import ObjectStore
-            st = ObjectStore(self.work_dir)
-            self.life = {o["name"]: life_of(st, o["name"]) if o.get("kind") == "group" else object_life(o) for o in self.objs}
-        else:
-            self.life = {o["name"]: object_life(o) for o in self.objs}
+        # object life range (engine/workarea.py): outside it the object's matte is empty (black frames)
+        from engine.objects import ObjectStore
+        from engine.workarea import thing_life
+        st = ObjectStore(self.work_dir)
+        self.life = {o["name"]: thing_life(st, o) for o in self.objs}
         self.w, self.h = w, h
-        self.fronts: Dict[str, Optional[np.ndarray]] = {}   # of the last frame(): max of the raw layers each one is cut by
 
     def _group_layer(self, o: Dict[str, Any]) -> Dict[str, Any]:
         """A group entity (engine/groups.py) in the context: its depth = its front-most member (copy of the dict)."""
@@ -239,12 +237,6 @@ class FrameAlphas:
         from engine.objects import ObjectStore
         d = group_depth(ObjectStore(self.work_dir), o["name"])
         return {**o, "depth_order": d if d is not None else o.get("depth_order", 0)}
-
-    def _excluded(self, o: Dict[str, Any]) -> set:
-        """Layers `o` is never subtracted by: a group's own members, a member's own group."""
-        if o.get("kind") == "group":
-            return set(o.get("members") or [])
-        return {o["group"]} if o.get("group") else set()
 
     def visible(self, name: str, f: int) -> bool:
         from engine.workarea import is_visible
@@ -274,27 +266,14 @@ class FrameAlphas:
                     out[m] = intervals_from_frames(miss)
         return out
 
-    def has_front(self, name: str) -> bool:
-        """Whether any layer of the context is in front of `name` and cuts it (export.subtract_front)."""
-        o = next(x for x in self.objs if x["name"] == name)
-        skip = self._excluded(o)
-        return any(x["name"] not in skip for x in self.objs[:self.objs.index(o)])
-
     def run_of(self, name: str) -> str:
         return next(x for x in self.objs if x["name"] == name)["tool"]["active_run"]
 
-    def frame(self, f: int) -> Dict[str, np.ndarray]:
-        """{name: alpha} for every object / group of the context – the exported mattes of f."""
-        alphas: Dict[str, np.ndarray] = {}
-        front_layers: List[tuple] = []         # (name, raw alpha) of every layer in front so far
-        for o in self.objs:
-            raw = self.loaders[o["name"]](f) if self.visible(o["name"], f) else np.zeros((self.h, self.w), np.float32)
-            skip = self._excluded(o)
-            fr = [a_ for n_, a_ in front_layers if n_ not in skip]
-            alphas[o["name"]] = subtract_front(raw, fr)
-            self.fronts[o["name"]] = np.maximum.reduce([np.asarray(a_, np.float32) for a_ in fr]) if fr else None
-            front_layers.append((o["name"], raw))
-        return alphas
+    def frame(self, f: int, names: Optional[Sequence[str]] = None) -> Dict[str, np.ndarray]:
+        """{name: alpha} for every object / group of the context (or only `names`) – the exported mattes of f."""
+        return {o["name"]: self.loaders[o["name"]](f).astype(np.float32, copy=True) if self.visible(o["name"], f)
+                else np.zeros((self.h, self.w), np.float32)
+                for o in self.objs if names is None or o["name"] in names}
 
 
 def frame_alphas(work_dir: Path, objects: Sequence[Dict[str, Any]], f: int, w: int, h: int) -> Dict[str, np.ndarray]:
@@ -319,7 +298,7 @@ def export_workers() -> int:
 
 def _export_frame(job: Dict[str, Any]) -> Dict[str, Any]:
     """One frame of export_objects (a process-pool job; plain values in, written paths out): the mattes of every
-    written object, the Final Touch base / front sequences, the core PNGs and the multi-EXR of frame job["f"]."""
+    written object, the Final Touch base sequences, the core PNGs and the multi-EXR of frame job["f"]."""
     f, w, h = job["f"], job["w"], job["h"]
     work_dir, out_root, png = Path(job["work_dir"]), Path(job["out_root"]), job["png"]
     want = None if job["want"] is None else set(job["want"])
@@ -336,7 +315,7 @@ def _export_frame(job: Dict[str, Any]) -> Dict[str, Any]:
         return str(d / (f"{name}_####." + ("png" if png else "exr"))).replace("\\", "/")
 
     out: Dict[str, Any] = {"written": {}, "ft": {}, "multi": None, "depth": False}
-    alphas = fa.frame(f)
+    alphas = fa.frame(f, want)
     if job["ftn"]:
         from engine import final_touch as _ft
         for n_, sp in job["ftn"].items():
@@ -345,9 +324,6 @@ def _export_frame(job: Dict[str, Any]) -> Dict[str, Any]:
             load = _ft.partial_loader(od, run_alpha_loader(od, _ft.base_run(run), w, h), sp["mode"] == "grade")
             raw = load(f) if fa.visible(n_, f) else np.zeros((h, w), np.float32)
             paths = {"base_matte": write_matte(f"{n_}_ftbase", raw, "ft-base")}
-            if sp["front"]:
-                fr = fa.fronts.get(n_)
-                paths["front_matte"] = write_matte(f"{n_}_front", fr if fr is not None else np.zeros((h, w), np.float32), "front")
             out["ft"][n_] = paths
     for o in fa.objs:
         if want is not None and o["name"] not in want:
@@ -362,9 +338,8 @@ def _export_frame(job: Dict[str, Any]) -> Dict[str, Any]:
     if job["multichannel"] and not png:
         import Imath
         import OpenEXR
-        if want is not None:   # the palette's selection: its mattes only (the context objects cut, not written)
-            alphas = {n: a for n, a in alphas.items() if n in want}
-        union = np.clip(sum(alphas.values()), 0.0, 1.0) if alphas else np.zeros((h, w), np.float32)
+        # whole mattes overlap (nothing is cut): their union is the max – the sum would harden the soft edges
+        union = np.clip(np.maximum.reduce(list(alphas.values())), 0.0, 1.0) if alphas else np.zeros((h, w), np.float32)
         hdr = OpenEXR.Header(w, h)
         half = Imath.Channel(Imath.PixelType(Imath.PixelType.HALF))
         chans = {f"{n}.alpha": a for n, a in alphas.items()}
@@ -381,10 +356,8 @@ def _export_frame(job: Dict[str, Any]) -> Dict[str, Any]:
         hdr["compression"] = Imath.Compression(Imath.Compression.ZIP_COMPRESSION)
         md = out_root / "all"
         md.mkdir(parents=True, exist_ok=True)
-        o_ = OpenEXR.OutputFile(str(md / f"{job['shot']}_mattes_{f:04d}.exr"), hdr)
-        o_.writePixels({k: np.ascontiguousarray(v, np.float32 if k.startswith("depth.") else np.float16).tobytes()
-                        for k, v in chans.items()})
-        o_.close()
+        from engine import exr_io
+        exr_io.save(md / f"{job['shot']}_mattes_{f:04d}.exr", hdr, chans)
     return out
 
 
@@ -394,9 +367,8 @@ def export_objects(work_dir: Path, shot: str, objects: Sequence[Dict[str, Any]],
                    write: Optional[Sequence[str]] = None, export_dir: Optional[Path] = None,
                    export_format: str = "auto", selection: bool = False,
                    merge_plate: Optional[Tuple[str, str]] = None) -> Dict[str, Any]:
-    """Export objects (each must have an active run). Front-to-back subtraction by depth_order.
-    `objects` = the context (all objects / groups with a result) – mattes are always computed with every front layer,
-    so a single-object export equals the same object in a full export. `write` = names to write (objects / groups);
+    """Export objects (each must have an active run), every matte whole: nothing is subtracted (2026-12-21).
+    `objects` = the objects / groups with a result; a single-object export equals the same object in a full export. `write` = names to write (objects / groups);
     None = everything + the multi-EXR.
     `export_format` auto / png / exr (resolve_export_format with `bit_depth`); the multi-EXR only for exr.
     `merge_plate` = (beauty pattern, colorspace) of the manifest: objects with MergeMatte on get the backdrop MERGEMATTE
@@ -415,7 +387,7 @@ def export_objects(work_dir: Path, shot: str, objects: Sequence[Dict[str, Any]],
     written: Dict[str, str] = {}
 
     # Final Touch as Nuke nodes (engine/ft_nuke, user decision 2026-11-16): the objects written from Final Touch whose
-    # nuke_mode is grade / paint get their base sequence (raw, not cut) + the max of their front layers; their matte
+    # nuke_mode is grade / paint get their base sequence (raw); their matte
     # stays the baked one (the multi-EXR / union unchanged), the .nk rebuilds it from the base with live nodes
     from engine import final_touch as _ft
     from engine.ft_nuke import available as ft_available
@@ -432,14 +404,14 @@ def export_objects(work_dir: Path, shot: str, objects: Sequence[Dict[str, Any]],
         if not ok:
             ftn[o["name"]] = {"mode": "bake", "requested": d["nuke_mode"], "why": why}
             continue
-        ftn[o["name"]] = {"mode": d["nuke_mode"], "front": fa.has_front(o["name"])}
+        ftn[o["name"]] = {"mode": d["nuke_mode"]}
     # frames are independent: written in a process pool (engine/procpool; 2026-11-20 – one by one it was ~2.2 s a
     # frame on a 6K plate, the EXR decode / ZIP encode hold the GIL so threads gave only 1.6x). Each job rebuilds its
     # own FrameAlphas from these plain values, so a frame is written bit for bit as in this process (workers=1).
     ctx = {"work_dir": str(work_dir), "objects": list(objects), "w": int(w), "h": int(h), "out_root": str(out_root),
            "png": png, "want": None if want is None else sorted(want), "with_core": bool(with_core),
            "multichannel": bool(multichannel), "shot": shot, "depth_pattern": depth_pattern,
-           "ftn": {n: {"mode": sp["mode"], "front": sp["front"]} for n, sp in ftn.items() if sp["mode"] != "bake"}}
+           "ftn": {n: {"mode": sp["mode"]} for n, sp in ftn.items() if sp["mode"] != "bake"}}
     from engine.procpool import run_frames
     n_layers = len(objs) + 2 * len(ctx["ftn"])
     per_worker = int(w) * int(h) * 4 * (3 * n_layers + 6)      # the float32 layers of one frame + copies / union
@@ -481,7 +453,7 @@ def export_objects(work_dir: Path, shot: str, objects: Sequence[Dict[str, Any]],
                         **({"final_touch": {"base": base_run(ver), "corrections_sig":
                                             corrections_sig(ft_load(work_dir / "objects" / o["name"])),
                                             **({"nuke": {k: v for k, v in ftn[o["name"]].items() if k in
-                                                         ("mode", "requested", "why", "base_matte", "front_matte")}}
+                                                         ("mode", "requested", "why", "base_matte")}}
                                                if o["name"] in ftn else {})}} if is_ft(ver) else {})})
     data = load_outputs(work_dir)
     keep = [e for e in data.get("objects", []) if e["name"] not in written]

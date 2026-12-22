@@ -1,6 +1,6 @@
 # MatteDesk – Copyright (C) 2026 Lech Gruszewski
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Crops and stage segments follow the object's life range (bug 2026-11-30, SD160_170 pajak_noga): the crops were computed
+"""Crops and stage segments follow the object's life range (bug 2026-11-30, SH160_170 pajak_noga): the crops were computed
 on the whole shot before the life range was set (34 sliding 9-frame segments chasing other objects from F3), the group
 `pajak_grupa` took that member as its base (sum of overlapping segment lengths) and VideoMaMa ran in all 34 segments –
 ~75 min instead of a few. Now: segments outside the crop owner's life are never selected, the group base counts unique
@@ -24,7 +24,7 @@ def _seg(i, first, last):
 def _pipe(store):
     """The pipeline methods under test on a bare object (no plates / Comfy needed)."""
     p = SimpleNamespace(store=store)
-    for m in ("_is_group", "group_members", "_group_base", "segments", "_segments_in", "_life", "_visible"):
+    for m in ("_is_group", "group_members", "_group_base", "segments", "_edge_segments", "_segments_in", "_life", "_visible"):
         setattr(p, m, getattr(ObjectPipeline, m).__get__(p))
     return p
 

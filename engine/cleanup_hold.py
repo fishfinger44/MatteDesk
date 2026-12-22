@@ -250,15 +250,9 @@ def stamp(store: Any, obj: Dict[str, Any], run: Optional[str]) -> Optional[tuple
 
 def life_fn(store: Any, obj: Dict[str, Any]) -> Optional[Callable[[int], bool]]:
     """alive(f) of a removed object (a group: any active member alive); None = the whole shot."""
-    from engine.workarea import is_visible, object_life
-    if obj.get("kind") == "group":
-        from engine import groups
-        lives = [object_life(store.get(m)) for m in groups.active_members(store, obj["name"])]
-    else:
-        lives = [object_life(obj)]
-    if not lives or any(lv is None for lv in lives):
-        return None
-    return lambda f: any(is_visible(f, lv) for lv in lives)
+    from engine.workarea import is_visible, thing_life
+    life = thing_life(store, obj)
+    return None if life is None else (lambda f: is_visible(f, life))
 
 
 def _pieces(held: Dict[int, int]) -> List[Dict[str, Any]]:

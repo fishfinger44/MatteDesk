@@ -17,36 +17,48 @@ def _fn(src: str, name: str) -> str:
     return src[a:b]
 
 
-def test_inpaint_palette_holds_the_tools_right_panel_the_rest():
+def test_inpaint_one_palette_like_the_cutout_stages_2026_12_22():
+    """User 2026-12-22 („w cleanup uporządkuj interfejs podobnie jak w cut-out”): ONE palette with everything that shapes
+    the patch – what to do, source / model, the band, „Zaawansowane”, the run pair last; the right panel = versions,
+    the cleaned thing, the protection."""
     js = (STATIC / "cleanup.js").read_text(encoding="utf-8")
     pal, panel = _fn(js, "paletteHtml"), _fn(js, "panelHtml")
-    # the model run on the left palette; the band, the protection and the grain on the right one („Złożenie”, 2026-11-15)
-    order = ["cuFill", "cuModel", "cuModelInfo", "cuPromptMode", "cuPrompt", "cuH3Prompt", "cuSeed", "cuGen",
-             "cuPreview", "cuRun"]
+    order = ["cuEmpty", "cuPromptMode", "cuPrompt", "cuH3Prompt", "cuFill", "cuModel", "cuModelInfo", "cuAnchor",
+             "cuBandPv", "cuGrow", "cuSoft", "cuBandAdd", "cuLive", "cuRecompose", "cuAdv", "cuInput", "cuVaceRes",
+             "cuStrength", "cuSeed", "cuGen", "cuGrain", "cuGrainStrength", "cuMaskCv", "cuPreview", "cuRun"]
     pos = [pal.index(f'id="{i}"') for i in order]
     assert pos == sorted(pos), "Inpaint palette order"
-    assert 'class="pts-palette cu-pal" id="cuPal"' in pal
-    for i in ("cuObjects", "cuVersions", "cuWarn", "cuAnchors"):
-        assert f'id="{i}"' in panel and f'id="{i}"' not in pal
-    for i in order:
-        assert f'id="{i}"' not in panel, i
+    assert 'class="pts-palette cu-pal empty" id="cuPal"' in pal and "compPaletteHtml" not in js and "cuCompPal" not in js
+    porder = ["cuWarn", "cuVersions", "cuObjects", "cuHoldout", "cuKept", "cuSkipLost"]
+    ppos = [panel.index(f'id="{i}"') for i in porder]
+    assert ppos == sorted(ppos), "right panel order"
+    assert '<details class="zp-adv md-adv" id="cuAdv">' in pal and "window.MD.wireAdv(pal)" in js
+    # the run pair of every stage, no gold fill in the palette, the next step lit
+    foot = pal[pal.index('class="pp-btns md-run-pair cu-foot"'):]
+    assert 'id="cuPreview"' in foot and 'id="cuRun"' in foot and "btn-primary" not in pal
+    assert "classList.toggle('md-next', next === 'go'" in _fn(js, "runNext")
     # UI v4 (2026-12-04): „Co robi / Najlepsze do” behind the (i) of the panel title, text unchanged
     assert "${tip('cu.intro')}" in panel and "Co robi:" not in panel
     assert "<b>Co robi:</b> <span>usuwa obiekt z ujęcia albo zastępuje go czymś z opisu.</span>" in js
-    comp = _fn(js, "compPaletteHtml")
-    # band preview + point tools above the band sliders (544eca7); the grain went to phase 3 (right panel, UI v4)
-    corder = ["cuBandPv", "cuBandAdd", "cuGrow", "cuSoft", "cuLive", "cuRecompose", "cuHoldout", "cuSkipLost", "cuKept"]
-    cpos = [comp.index(f'id="{i}"') for i in corder]
-    assert cpos == sorted(cpos), "„Pas łaty i ochrona” palette order"
-    assert 'id="cuGrain"' not in comp and 'id="cuGrain"' in panel and 'id="cuGrainStrength"' in panel
     # no inset slider in the C1 band, the old wording is gone
-    assert "Wcięcie" not in comp and "Powiększ (px)" not in js and "Miękkość (px)" not in js
-    assert "Pas na zewnątrz" in comp and "Wtopienie zewn" in comp
+    assert "Wcięcie" not in pal and "Powiększ (px)" not in js and "Miękkość (px)" not in js
+    assert "Pas na zewnątrz" in pal and "Wtopienie zewn" in pal
     # the engine list stays server-driven (another session adds engines): no hard-coded <option> in the model select
     assert '<select id="cuModel" class="form-input"></select>' in pal
     css = (STATIC / "index.css").read_text(encoding="utf-8")
-    assert ':not(#cuAnchorPal):not(#cuPal):not(#cuCompPal) { display: none !important; }' in css
+    assert ':not(#cuAnchorPal):not(#cuPal) { display: none !important; }' in css
     assert "body:not(.mode-clean) #cuPal" in css and ".md-folded > :not(.md-fold-head)" in css
+    v5 = (STATIC / "css" / "v5_lamps.css").read_text(encoding="utf-8")
+    assert "#cuPal > .cu-foot { position: sticky; bottom: 0;" in v5 and "body.mode-clean #hudMask" in v5
+
+
+def test_only_clear_plate_hides_the_model_rows_2026_12_22():
+    js = (STATIC / "cleanup.js").read_text(encoding="utf-8")
+    assert "const modelRuns = (s) => !(s.fill === 'cleanplate' && s.prompt_mode !== 'replace');" in js
+    r = _fn(js, "render")
+    for i in ("cuModelRow", "cuModelInfo", "cuGenRow", "cuPromptBox", "cuAnchorRow"):
+        assert f"show('{i}'" in r, i
+    assert "const cut = !clearFirst(d) && reach" in js   # no „the band leaves the model's area” over a clear plate
 
 
 def test_band_editor_owner_c1():
@@ -73,7 +85,8 @@ def test_palettes_collapse_and_remember():
 def test_anchor_palette_head_edit_field_and_popup():
     anc = (STATIC / "cleanup_anchors.js").read_text(encoding="utf-8")
     head = anc[anc.index('<div class="cu-anc-head">'):anc.index('<div id="cuAncBody">')]
-    assert 'id="cuAnchor"' in head and 'id="cuAnchorInfo"' in head
+    assert 'id="cuAnchorInfo"' in head and 'id="cuAnchor"' not in anc   # on / off = the Inpaint palette (2026-12-22)
+    assert "A.ctx.h3 && A.ctx.anchor !== 'none' && c1()" in anc           # its own palette opens only when on
     edit = _fn(anc, "editHtml")
     assert "Opis: z palety Inpaint" in edit                       # main: no second field
     assert re.search(r"kind === 'linked'.*disabled", edit, re.S)  # linked: disabled until ⛓ Odłącz
@@ -121,35 +134,15 @@ def test_hud_names_the_cleaned_version():
     assert "if (changed && this.activePlate === 'cleaned') this.updateHudMode();" in app
 
 
-def test_composite_palette_right_side_moved_blocks_no_duplicates():
-    """User decision 2026-11-15: a RIGHT floating palette „Złożenie” (C1 only) with the band, „Ochrona” (+ the kept
-    objects: swatch, name, mask, 👁 overlay, „chroń”, „→ Wycinanie”) and the grain – MOVED from „🧹 Inpaint” (each id
-    exactly once in the file), „Zapas generowania” stays left; every handler kept."""
+def test_every_id_once_and_wired():
+    """Each control of step C1 exists exactly once and its handler finds it."""
     js = (STATIC / "cleanup.js").read_text(encoding="utf-8")
-    pal, comp = _fn(js, "paletteHtml"), _fn(js, "compPaletteHtml")
-    # UI v4 (2026-12-04): renamed „🎯 Pas łaty i ochrona” (phase 1); the grain moved on to phase 3 (right panel)
-    # UI v5 (2026-12-05): docked in the right panel (phase „Inpaint”), no longer floating
-    assert 'class="cu-pal cu-comp-pal cu-docked" id="cuCompPal"' in comp and "🎯 Pas łaty i ochrona" in comp
-    moved = ["cuBandPv", "cuBandAdd", "cuBandRemove", "cuBandClear", "cuGrowR", "cuGrow", "cuSoftR", "cuSoft",
-             "cuBandInfo", "cuBandLimit", "cuRecompRow", "cuRecompInfo", "cuLive", "cuRecompose", "cuHoldout",
-             "cuSkipLost", "cuKept"]
-    for i in moved:
-        assert f'id="{i}"' in comp and f'id="{i}"' not in pal, i
-    panel = _fn(js, "panelHtml")
-    for i in ("cuGrain", "cuGrainStrength", "cuGrainStrengthV", "cuGrainInfo"):
-        assert js.count(f'id="{i}"') == 1 and f'id="{i}"' in panel, i
-    assert 'id="cuGen"' in pal and 'id="cuGen"' not in comp                    # the model run's margin stays left
     ids = re.findall(r'\bid="([A-Za-z][\w-]*)"', js)
     dup = sorted({i for i in ids if ids.count(i) > 1})
     assert not dup, dup
-    for i in moved:   # the handlers still find them
-        if i not in ("cuBandInfo", "cuBandLimit", "cuRecompRow", "cuRecompInfo", "cuGrainInfo", "cuGrainStrengthV", "cuGrowR", "cuSoftR", "cuKept"):
-            assert f"$('{i}')" in js, i
-    assert "makeFloating($('cuCompPal')" not in js and "ph1.insertAdjacentHTML('beforeend', compPaletteHtml())" in js
-    assert "[[pal, palPos, 2], [$('cuCompPal'), null, 1]]" in js            # phase 1 (= inside Inpaint), the Inpaint palette phase 2
-    css = (STATIC / "index.css").read_text(encoding="utf-8")
-    assert ":not(#cuPal):not(#cuCompPal) { display: none !important; }" in css and "body:not(.mode-clean) #cuCompPal" in css
-    assert "#cuCompPal.cu-docked { position: static;" in (STATIC / "css" / "v5_lamps.css").read_text(encoding="utf-8")
+    for i in ("cuBandPv", "cuBandAdd", "cuBandRemove", "cuBandClear", "cuGrow", "cuSoft", "cuLive", "cuModelPv",
+              "cuRecompose", "cuHoldout", "cuSkipLost", "cuKept", "cuGrain", "cuGrainStrength", "cuGen", "cuAnchor"):
+        assert f"$('{i}')" in js, i
 
 
 def test_kept_objects_list_overlay_and_jump_to_cutting():
@@ -230,9 +223,13 @@ def test_anchor_popup_link_and_own_prompt_2026_11_15():
 
 
 def test_c1_palette_rows_one_layout_2026_11_15():
-    css = (STATIC / "index.css").read_text(encoding="utf-8")
-    assert ".cu-pal > label.zone-slider, .cu-pal > label.cu-gen, #cuAnchorPal .cu-anc-head label.cu-anc-dn {" in css
-    assert "grid-template-columns: 112px minmax(0, 1fr) 62px" in css and "#cuAnchorPal .cu-anc-proj .pp-hint { flex-basis: 100%;" in css
+    css = (STATIC / "css" / "v5_lamps.css").read_text(encoding="utf-8")
+    assert "#cuPal label.cu-row, #cuAnchorPal .cu-anc-head label.cu-anc-dn {" in css
+    pal = _fn((STATIC / "cleanup.js").read_text(encoding="utf-8"), "paletteHtml")
+    for i in ("cuFill", "cuModel", "cuAnchor", "cuGrowR", "cuSoftR", "cuInput", "cuVaceRes", "cuStrength", "cuSeed",
+              "cuGenR", "cuGrain", "cuGrainStrength"):
+        lab = pal[:pal.index(f'id="{i}"')]
+        assert "cu-row" in lab[lab.rindex("<label"):], i
 
 
 def test_card_key_anchors_hidden_for_now_2026_11_15():
@@ -260,15 +257,6 @@ def test_cleanup_draws_nothing_of_the_cutout_stages_2026_11_15():
     assert "body.mode-clean .zone-palette { display: none !important; }" in css
 
 
-def _phase_sections(panel: str) -> dict:
-    out = {}
-    for n in ("1", "2", "3"):
-        a = panel.index(f'data-cu-ph="{n}"')
-        b = panel.index('data-cu-ph="', a + 5) if n != "3" else len(panel)
-        out[n] = panel[a:b]
-    return out
-
-
 def test_c1_phases_ui_v4_2026_12_04():
     """UI v4 (docs/PLAN_UI_PROSTY.md p. 5): step C1 in three phases of its own bar – 1 · Co usunąć (the cleaned thing,
     the patch band, the protection) · 2 · Wypełnienie (model, description, anchors, seed, strength, the run) · 3 · Wersje
@@ -277,14 +265,6 @@ def test_c1_phases_ui_v4_2026_12_04():
     labels = re.findall(r"\{ n: (\d), label: '([^']+)'", js)
     assert labels == [("2", "Inpaint")]   # UI v5 (2026-12-05): „Co usunąć” and „Wersje” merged into Inpaint
     assert "const phOn = (n) => C.phase === n || (n !== 2 && C.phase === 2);" in js
-    sec = _phase_sections(_fn(js, "panelHtml"))
-    assert 'id="cuObjects"' in sec["1"]
-    assert 'id="cuAnchors"' in sec["2"]
-    assert 'id="cuVersions"' in sec["1"] and 'id="cuGrain"' in sec["3"]   # versions on top (UI v5)
-    # the palettes follow the phases: „🎯 Pas łaty i ochrona” = 1, „🧹 Inpaint” = 2 (none in 3)
-    pv = _fn(js, "palVis")
-    assert "[[pal, palPos, 2], [$('cuCompPal'), null, 1]]" in pv and "phShown(n)" in pv
-    assert "🎯 Pas łaty i ochrona" in _fn(js, "compPaletteHtml") and "🧩 Złożenie</div>" not in js
     # the band editor and the holdout overlays only in phase 1, the anchors only in phase 2
     assert "const bandOwner = () => (phShown(1) && C.info" in js and "if (!vw || !phShown(1) || !C.info" in js
     anc = (STATIC / "cleanup_anchors.js").read_text(encoding="utf-8")
@@ -297,7 +277,7 @@ def test_c1_phases_ui_v4_2026_12_04():
 def test_no_duplicate_controls_between_palettes_and_panel_ui_v4():
     """Every control id of the C1 palettes appears in exactly one template (palette OR panel) – no duplicates."""
     js = (STATIC / "cleanup.js").read_text(encoding="utf-8")
-    parts = {n: _fn(js, n) for n in ("paletteHtml", "compPaletteHtml", "panelHtml")}
+    parts = {n: _fn(js, n) for n in ("paletteHtml", "panelHtml")}
     ids = {n: set(re.findall(r'id="(cu[A-Za-z0-9]+)"', t)) for n, t in parts.items()}
     names = list(ids)
     for i, a in enumerate(names):

@@ -177,3 +177,120 @@ def test_no_texture_in_the_static_area_is_not_a_zero_residual(tmp_path):
     # the whole-frame phase correlation at scale 0.5 lands within ~0.5 px (its own residual says 0.2 px: the
     # evaluator's weakness, measured 2026-11-03 - see NEXT_STEPS step 6)
     assert all(abs(f.dx + 2.0) < 0.5 and abs(f.dy - 1.0) < 0.5 for f in rep0.frames)
+
+
+def _dark_stage():
+    """SH180_030 (user 2026-12-15): black studio, a lit textured ground in the lower third; the beauty's ground is 8-20 %
+    darker than the clear plate's and an object stands on it."""
+    h, w = 400, 640
+    rng = np.random.default_rng(3)
+    tex = cv2.GaussianBlur(rng.random((h, w)).astype(np.float32), (0, 0), 2)
+    tex = (tex - tex.min()) / (tex.max() - tex.min())
+    aux = 0.006 + 0.0003 * rng.random((h, w)).astype(np.float32)
+    aux[260:] = 3.0 + 6.0 * tex[260:]
+    beauty = aux.copy()
+    beauty[260:] *= np.linspace(0.8, 0.92, w, dtype=np.float32)[None, :]
+    beauty[150:330, 250:350] = 0.5
+    return tuple(np.repeat(x[..., None], 3, axis=2) for x in (beauty, aux))
+
+
+def test_lit_set_in_a_black_frame_is_not_the_object():
+    beauty, aux = _dark_stage()
+    m = compute_static_mask(beauty, aux, mode="cleanplate", scale=0.5)
+    assert m[140:190, 20:110].mean() > 0.95 and m[140:190, 200:300].mean() > 0.95      # the ground stays measurable
+    assert m[80:160, 128:172].max() == 0.0                                             # the object goes, over black and ground
+
+
+def test_lit_rule_has_the_same_numbers_on_the_gpu():
+    from engine import align
+    src = (Path(align.__file__).with_name("align_gpu_worker.py")).read_text(encoding="utf-8")
+    nums = ", ".join(str(v) for v in (align.LIT_FRAC, align.LIT_KEPT_MIN, align.LIT_REL_MIN, align.LIT_REL_MAX))
+    assert f"LIT_FRAC, LIT_KEPT_MIN, LIT_REL_MIN, LIT_REL_MAX = {nums} " in src
+
+
+# ------------------------------------------------------------------ the measurement itself (SH180_030, user 2026-12-15)
+
+def _stage(h=600, w=900, shift=(0.0, 0.0)):
+    """A lit, textured ground in a mostly black frame, moved by `shift`."""
+    rng = np.random.default_rng(4)
+    t = cv2.GaussianBlur(rng.random((h + 40, w + 40)).astype(np.float32), (0, 0), 2.0)
+    t = 1.0 + 6.0 * (t - t.mean())
+    t[:int(h * 0.45) + 20] = 0.001
+    t = cv2.warpAffine(t, np.float32([[1, 0, shift[0]], [0, 1, shift[1]]]), (w + 40, h + 40), flags=cv2.INTER_CUBIC,
+                       borderMode=cv2.BORDER_REFLECT)
+    return np.repeat(np.maximum(t, 0.001)[20:-20, 20:-20, None], 3, axis=2)
+
+
+def test_shift_of_a_lit_ground_is_found_and_a_wrong_one_is_not_called_good():
+    """A hard mask edge pulled the correlation to "shift 0" and the bare 21 px patches rated every shift 0.12 px."""
+    from engine.align import AlignmentFeatureExtractor, GlobalAligner
+    b, a = _stage(), _stage(shift=(2.0, -1.8))
+    fb, fa = (AlignmentFeatureExtractor.extract(i, "cleanplate", 0.5) for i in (b, a))
+    m = compute_static_mask(b, a, mode="cleanplate", scale=0.5)
+    g = GlobalAligner(scale=0.5)
+    method, p, med, mx = g.select_best_model(fa, fb, m)
+    assert method == "translation" and abs(p["dx"] + 2.0) < 0.15 and abs(p["dy"] - 1.8) < 0.15 and med < 0.3
+    for off in (2.0, 4.0, 8.0):
+        r, _ = g.evaluate_model_residual(fa, fb, m, "translation", {"dx": p["dx"] + off, "dy": p["dy"]})
+        assert abs(r - off) < 0.25 * off, (off, r)
+
+
+def test_a_shifted_plate_is_reported_as_shifted(tmp_path):
+    from engine.align import AlignmentPipeline
+    for i in (1, 2):
+        cv2.imwrite(str(tmp_path / f"b_{i:04d}.exr"), _stage())
+        cv2.imwrite(str(tmp_path / f"a_{i:04d}.exr"), _stage(shift=(2.0, -1.8)))
+        cv2.imwrite(str(tmp_path / f"s_{i:04d}.exr"), _stage())
+    kw = dict(beauty_pattern=str(tmp_path / "b_####.exr"), first_frame=1, last_frame=2, plate_name="cp",
+              aux_plate_type="cleanplate", plate_w=900, plate_h=600, device="cpu", workers=1)
+    r = AlignmentPipeline.measure_sequence(aux_pattern=str(tmp_path / "a_####.exr"), **kw)
+    assert r.needs_correction and "przesunięty: max 2." in r.recommendation and abs(r.checks["offset"]["max"] - 2.69) < 0.15
+    r = AlignmentPipeline.measure_sequence(aux_pattern=str(tmp_path / "s_####.exr"), **kw)
+    assert not r.needs_correction and "nic nie rób" in r.recommendation
+
+
+def test_a_local_field_that_makes_it_worse_is_refused(tmp_path):
+    from engine import align_grid
+    from engine.align import AlignmentFrameResult, AlignmentPipeline
+    cv2.imwrite(str(tmp_path / "b_0001.exr"), _stage())
+    cv2.imwrite(str(tmp_path / "a_0001.exr"), _stage(shift=(2.0, 0.0)))
+    from engine.align import LocalPatchAligner
+    ys, xs = np.mgrid[40:600:60, 40:900:60]
+    pts = np.column_stack([xs.ravel(), ys.ravel()]).astype(np.float32)
+    for dx, kept in ((-2.0, True), (2.0, False)):
+        gr, _, _ = LocalPatchAligner(900, 600).fit_rbf_grid(pts, np.tile(np.float32([dx, 0]), (len(pts), 1)), reject=False)
+        align_grid.write_grid(tmp_path / "g.exr", gr)
+        fr = AlignmentFrameResult(frame=1, method="local_stmap", residual_px=0.1, residual_max_px=0.1, grid_rel_path="g.exr",
+                                  global_method="translation")
+        g = AlignmentPipeline.local_gain(str(tmp_path / "b_####.exr"), str(tmp_path / "a_####.exr"), [fr], "cleanplate", 900,
+                                         600, tmp_path, None, None)
+        assert g["kept"] is kept, g
+
+
+def test_aligned_still_gets_one_file_per_frame_and_the_original_stays(tmp_path):
+    """SH180_030: the clear plate is ONE file, all frames were written over one another; and a file hard-linked to the
+    original by an earlier "no shift" save must not be written into."""
+    from engine.align import AlignmentFrameResult, AlignmentReport, PlateWarper, aligned_pattern
+    from engine.exr_io import read_exr, write_gray_exr
+    (tmp_path / "pt").mkdir()
+    src, dest = tmp_path / "pt" / "PT1.exr", tmp_path / "pt_align"
+    write_gray_exr(src, np.tile(np.arange(64, dtype=np.float32), (48, 1)), half=True)
+    raw = src.read_bytes()
+
+    def rep(dxs):
+        fr = [AlignmentFrameResult(frame=i + 1, method="translation", residual_px=0.1, residual_max_px=0.1, dx=d)
+              for i, d in enumerate(dxs)]
+        return AlignmentReport("cp", "cleanplate", "beauty", (1, len(fr)), "translation", 0.1, 0.1, True, "", fr)
+    pat = str(aligned_pattern(str(src), dest))
+    assert pat.endswith("PT1_####.exr")
+    assert aligned_pattern("x/PT_%04d.exr", dest).name == "PT_####.exr"
+    PlateWarper.warp_sequence(str(src), rep([0.0, 0.0, 0.0]), dest, workers=1)           # hard links to the original
+    PlateWarper.warp_sequence(str(src), rep([0.0, 0.0, 0.0]), dest, workers=1)           # again over itself
+    seen = []
+    w = PlateWarper.warp_sequence(str(src), rep([1.0, 2.0, 3.0]), dest, workers=2, progress_cb=lambda n, t, f: seen.append((n, t)))
+    assert [p.name for p in w] == ["PT1_0001.exr", "PT1_0002.exr", "PT1_0003.exr"] and seen == [(1, 3), (2, 3), (3, 3)]
+    for i, p in enumerate(w):
+        ch, hdr = read_exr(p)
+        assert abs(float(ch["R"][20, 30]) - (30 - (i + 1))) < 1e-3 and "HALF" in str(hdr["channels"]["R"])
+    assert src.read_bytes() == raw
+    assert not list(dest.glob(".tmp_*"))

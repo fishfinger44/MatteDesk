@@ -25,10 +25,12 @@ def _field(h, w):
     return ux, uy
 
 
-def _sequence(T=9, h=320, w=480, pan=1.0):
+def _sequence(T=9, h=320, w=480, pan=1.0, bend=0.0):
+    """`bend`: an extra full sine wave across the width - a field no homography can follow (the local model must run)."""
     big = _texture(h + 40, w + 40 + int(pan * T) + 2)
     ux, uy = _field(h, w)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    ux = ux + bend * np.sin(2 * np.pi * xx / w).astype(np.float32)
     beauty, aux = [], []
     for t in range(T):
         ox = 20 + pan * t
@@ -79,7 +81,7 @@ def test_local_temporal_aligner_recovers_field_through_camera_move():
 
 def test_measure_sequence_runs_local_model_and_records_engine(tmp_path):
     T, h, w = 5, 256, 384
-    beauty, aux, _, _ = _sequence(T, h, w, pan=0.5)
+    beauty, aux, _, _ = _sequence(T, h, w, pan=0.5, bend=1.5)
     for i in range(T):
         cv2.imwrite(str(tmp_path / f"b_{i + 1:04d}.exr"), beauty[i].astype(np.float32))
         cv2.imwrite(str(tmp_path / f"a_{i + 1:04d}.exr"), aux[i].astype(np.float32))
@@ -130,7 +132,7 @@ def test_failed_local_fit_keeps_the_global_residual_2026_11_07(tmp_path, monkeyp
     A frame without a fitted field stays on its global model with the global residual, marked uncertain."""
     import engine.align as A
     T, h, w = 5, 256, 384
-    beauty, aux, _, _ = _sequence(T, h, w, pan=0.5)
+    beauty, aux, _, _ = _sequence(T, h, w, pan=0.5, bend=1.5)
     for i in range(T):
         cv2.imwrite(str(tmp_path / f"b_{i + 1:04d}.exr"), beauty[i].astype(np.float32))
         cv2.imwrite(str(tmp_path / f"a_{i + 1:04d}.exr"), aux[i].astype(np.float32))

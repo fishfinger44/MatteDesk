@@ -48,6 +48,13 @@ _EDGE_CORE_MEMO: "OrderedDict[str, Any]" = OrderedDict()   # mask12_key -> (mask
 _APPROX_MEMO: "OrderedDict[str, Any]" = OrderedDict()      # mask12_key -> (mask 1+2, source) – one-frame stand-in
 _MASK12_WARM: Dict[str, threading.Thread] = {}             # "<object dir>|<sig>" -> the background batch (one per sig)
 _MASK12_WARM_LOCK = threading.Lock()
+_MASK12_WANT: Dict[str, Any] = {}        # "<object dir>" -> (sig, pipeline) asked for last; an older batch is superseded
+_MASK12_RUN_LOCK = threading.Lock()      # one batch at a time (2026-12-21: three of one object = 18 cores, 30 GB, UI 1-7 s)
+_WARM_TLS = threading.local()            # .check(object, corestab sig): set in the thread of a batch only
+
+
+class _Mask12Superseded(Exception):
+    """The background batch computes an input nobody asks for any more."""
 
 
 def _read_core_png(fp: Path) -> Optional[np.ndarray]:
@@ -246,7 +253,7 @@ class PlateCropLoader:
         img = img[:, x0:x1]
         lut_white = getattr(self.display, "lut_white", None)
         if lut_white is not None and img.dtype == np.float16:
-            return display_half(img, lut_white)
+            return display_half(img, lut_white, getattr(self.display, "lut_gamma", 1.0))
         return self.display(img.astype(np.float32))
 
     def read(self, f: int) -> np.ndarray:
@@ -354,7 +361,8 @@ class ObjectPipeline:
                  backlit_pattern: Optional[str] = None, backlit_params: Optional[Dict[str, Any]] = None,
                  ltx_workflow: Optional[Dict[str, Any]] = None, use_mplate: bool = True,
                  gain_pattern: Optional[str] = None, frames: Optional[Sequence[int]] = None,
-                 shutter_deg: float = 180.0, cleanplate_pattern: Optional[str] = None, io_mode: str = "exr"):
+                 shutter_deg: float = 180.0, cleanplate_pattern: Optional[str] = None, io_mode: str = "exr",
+                 backlit_display: Optional[Callable[[np.ndarray], np.ndarray]] = None):
         """io_mode: how images go to Comfy (engine/comfy_io.py) – "exr" (default, unchanged) or "png8" (8-bit sources)."""
         self.work = Path(work_dir)
         self.io_mode = io_mode
@@ -371,11 +379,9 @@ class ObjectPipeline:
         # backlit / clear plate of another resolution than the beauty = a wrong plate: not used anywhere (QA of every
         # stage, auto edge mode, backlit edge, matte zones' clean plate), the reason in `plates_skipped` -> run.json / UI
         self.plates_skipped: Dict[str, str] = {}
-        # ... and one the content check found to be another shot (engine/plate_match.py – the stored result only,
-        # computed in stage 0; 2026-11-06)
-        from engine.plate_match import content_mismatch
+        # (a plate that only LOOKS like another shot is used – a warning in the plates view, engine/plate_match.py)
         for kind, pat in (("cleanplate", cleanplate_pattern), ("backlit", backlit_pattern)):
-            why = aux_plate_mismatch(pat, plate_w, plate_h) or content_mismatch(self.work, plate_pattern, pat)
+            why = aux_plate_mismatch(pat, plate_w, plate_h)
             if why:
                 self.plates_skipped[kind] = why
                 logger.warning("%s %s not used: %s", kind, pat, why)
@@ -386,10 +392,23 @@ class ObjectPipeline:
         self.clean = PlateCropLoader(cleanplate_pattern, display) if cleanplate_pattern else None
         self.point_tracker = None   # injectable (tests); default make_point_tracker() = CoTracker3 or LK fallback
         self.zone_tracker = None    # injectable (tests); default: CoTracker3 when installed, else core bbox shift
+        # EV + gamma of the models' picture (engine/exposure.py): "" = neutral, else part of every cache key below
+        self.exposure = str(getattr(display, "exposure_tag", ""))
         self.loader = PlateCropLoader(plate_pattern, display, gain_pattern,
-                                      self.work / "mplate" if use_mplate else None, frames)
+                                      self.work / "mplate" / self.exposure if use_mplate else None, frames)
         self.runner = Sam3Runner(client, self.work / "comfy_io", sam3_ckpt, io_mode=io_mode)
         self.backlit = PlateCropLoader(backlit_pattern, identity_display) if backlit_pattern else None
+        # the backlit as the models' PICTURE (engine/picture.py: „Rdzeń z” / „Krawędź z”) – display-referred with its own
+        # EV + gamma, own plate-to-mask cache; `self.backlit` above stays scene-linear for the backlit edge mode
+        from engine.picture import tag_of
+        bd = backlit_display or default_display
+        self.loader.tag = self.exposure
+        self.backlit_picture: Optional[PlateCropLoader] = None
+        if backlit_pattern:
+            bt = tag_of("backlit", str(getattr(bd, "exposure_tag", "")))
+            self.backlit_picture = PlateCropLoader(backlit_pattern, bd, None,
+                                                   self.work / "mplate" / bt if use_mplate else None, frames)
+            self.backlit_picture.tag = bt
         self.backlit_params = backlit_params or {}
         self.ltx_workflow = ltx_workflow
         # align_v2 step 4: which aux plates (aligned or raw, alignment signature) this pipeline reads -> run.json
@@ -423,7 +442,9 @@ class ObjectPipeline:
         frames = list(range(int(m.get("first", 1)), int(m.get("last", 1)) + 1))
         from engine.shutter import resolve as resolve_shutter
         shutter, shutter_src = resolve_shutter(m, proj.data)   # plate measurement > manifest > 180 (2026-11-08)
-        pipe = cls(work, plate, w, h, client, display=display, sam3_ckpt=sam3_ckpt,
+        from engine.exposure import display_for, get as get_exposure
+        pipe = cls(work, plate, w, h, client, display=display_for(get_exposure(m), display), sam3_ckpt=sam3_ckpt,
+                   backlit_display=display_for(get_exposure(m, "backlit"), display),
                    backlit_pattern=plates.get("backlit_align") or plates.get("backlit") or None,
                    backlit_params=d.get("backlit", {}), ltx_workflow=ltx_workflow, use_mplate=use_mplate,
                    gain_pattern=gain, frames=frames, shutter_deg=float(shutter),
@@ -435,9 +456,24 @@ class ObjectPipeline:
         pipe.aux_plates = aux_plate_state(work, plates)
         return pipe
 
-    def _finalizer(self) -> Finalizer:
+    def picture(self, name: str, phase: str) -> PlateCropLoader:
+        """The plate the models of the object look at in this phase ("core" | "edge", engine/picture.py); `.tag` = what
+        core.json / run.json `exposure` gets. Everything that tracks or measures keeps `self.loader` (the beauty)."""
+        from engine.picture import BacklitMissing, source_of
+        if source_of(self.store.get(name), phase) != "backlit":
+            return self.loader
+        if self.backlit_picture is None:
+            why = self.plates_skipped.get("backlit")
+            raise BacklitMissing(f"„{name}” ma ustawiony Backlit, ale " + (f"nie pasuje on do beauty ({why})" if why else
+                                 "nie ma go w projekcie") + " – wczytaj backlit albo przełącz na Beauty")
+        if self.backlit_picture.frames is None:
+            self.backlit_picture.frames = self.loader.frames
+        return self.backlit_picture
+
+    def _finalizer(self, name: str) -> Finalizer:
+        pic = self.picture(name, "edge")
         return Finalizer(self.client, self.work / "comfy_io", self.w, self.h,
-                         lambda f, s, sc: self.loader.crop(f, s, sc),
+                         lambda f, s, sc: pic.crop(f, s, sc),
                          load_backlit_crop=(lambda f, s: self.backlit.crop(f, s)) if self.backlit else None,
                          backlit_params=self.backlit_params, ltx_workflow=self.ltx_workflow,
                          io_mode=self.io_mode,
@@ -449,7 +485,7 @@ class ObjectPipeline:
         obj = self.store.get(name)
         core = self.load_core(name, frames)
         sample = list(frames)[:: max(1, len(frames) // 10)]
-        segs = self.segments(name)
+        segs = self._edge_segments(name)
         imgs, cores, bl = [], [], []
         for f in sample:
             cov = [s for s in segs if s.first <= f <= s.last]
@@ -470,7 +506,7 @@ class ObjectPipeline:
             fl = {}
             for mode in (choice["mode"], choice["alternative"]):
                 tmp = next_run_dir(self.store.dir(name) / "auto_test")
-                full, _ = self._finalizer().finalize(obj, [seg], test, core, self.keys(name), test[0], tmp, mode)
+                full, _ = self._finalizer(name).finalize(obj, [seg], test, core, self.keys(name), test[0], tmp, mode)
                 fl[mode] = edge_flicker([full[f] for f in test], [core[f] for f in test])
             best = min(fl, key=fl.get)
             choice["reason"] += f" (graniczny: test migotania {', '.join(f'{k} {v:.4f}' for k, v in fl.items())} → {best})"
@@ -522,7 +558,7 @@ class ObjectPipeline:
         fs = sorted(int(f) for f in frames)
         import bisect
         # a segment with at least one of the frames (frames may have gaps: the object's life range)
-        segs = [s for s in self.segments(name)
+        segs = [s for s in self._edge_segments(name)
                 if not (s.last < lo or s.first > hi) and bisect.bisect_left(fs, s.first) < bisect.bisect_right(fs, s.last)]
         if not segs:
             raise ValueError(f"brak odcinka kadru w zakresie F{lo}–{hi}")
@@ -538,8 +574,31 @@ class ObjectPipeline:
                 for f, k in self.keys(m).items():
                     out[f] = (out[f] | k) if f in out else k
             return out
-        life = object_life(self.store.get(name))
-        return {f: self.store.key_mask(name, f) for f in self.store.keys(name) if is_visible(f, life)}
+        obj = self.store.get(name)
+        life = object_life(obj)
+        from engine.invert import to_object      # the stages after the core get the object, not the selection
+        return {f: to_object(obj, self.store.key_mask(name, f)) for f in self.store.keys(name) if is_visible(f, life)}
+
+    def _selection_keys(self, name: str) -> Dict[int, np.ndarray]:
+        """The keys as SAM 3.1 gets them (engine/invert.py: before „Odwróć”)."""
+        from engine.invert import to_object
+        obj = self.store.get(name)
+        return {f: to_object(obj, m) for f, m in self.keys(name).items()}
+
+    def _edge_segments(self, name: str) -> List[CropSegment]:
+        """Crops of the stages after the core. An inverted object is the rest of the frame: its crops (made for the
+        selection) grow to the whole plate."""
+        from engine.invert import inverted
+        segs = self.segments(name)
+        owner = self._group_base(name) if self._is_group(name) else name
+        if not segs or not inverted(self.store.get(owner)):
+            return segs
+        from engine.crop import group_segments, square_crop
+        side = max(self.w, self.h)
+        crop, pad = square_crop(self.w / 2, self.h / 2, side, self.w, self.h, 1.0, 0.0)
+        whole = CropSegment("whole", min(s.first for s in segs), max(s.last for s in segs), 0, 0, crop, pad,
+                            round(1008 / crop[2], 4))
+        return group_segments(segs, [[whole]], self.w, self.h)
 
     def _life(self, name: str) -> Optional[List[List[int]]]:
         """Life range of an object or a group (union of its active members, user decision 2026-11-30)."""
@@ -556,17 +615,21 @@ class ObjectPipeline:
             raise ValueError(f"obiekt niewidoczny w klatkach F{frames[0]}–{frames[-1]} (zakres życia)")
         return vis
 
-    def _core_params(self) -> Dict[str, Any]:
+    def _core_params(self, pic: Optional[PlateCropLoader] = None) -> Dict[str, Any]:
         """Interval cache-hash params. The denoise flag is added only when OFF, so the hash of an ON run (= every core
         computed before the switch existed) is unchanged and existing caches stay valid; ON and OFF never collide."""
-        p: Dict[str, Any] = {"engine": "sam3", "plate": self.loader.pattern}
+        pic = pic or self.loader            # the core's picture: beauty or backlit (engine/picture.py)
+        p: Dict[str, Any] = {"engine": "sam3", "plate": pic.pattern}
         if not self.use_mplate:
             p["mplate"] = False
+        if getattr(pic, "tag", ""):
+            p["exposure"] = pic.tag
         return p
 
     def run_core(self, name: str, frames: Sequence[int], progress_cb=None) -> CoreResult:
         from engine.gpu_manager import before_stage
         from engine.stages import keys_signature
+        pic = self.picture(name, "core")    # what SAM 3.1 sees; tracking below stays on the beauty
         before_stage("comfy", self.client, "SAM 3.1")
         keys_sig = keys_signature(self.store, name)   # inputs of this run (stage "core" goes stale when keys change)
         segs = self.segments(name)
@@ -580,7 +643,10 @@ class ObjectPipeline:
         # Z21: previous core + delta masks of the correction keys + region tracker (CoTracker3, fallback LK) -> a
         # recomputed interval changes the core only in the tracked correction region (object option, default on)
         obj0 = self.store.get(name)
-        region_only = bool(obj0.get("correction_region_only", True))
+        from engine.invert import inverted, to_object
+        inv = inverted(obj0)       # SAM 3.1 tracks the background, the core written below is the rest of the frame
+        # the previous core on disk is the object, not the selection: no region mixing for an inverted one
+        region_only = bool(obj0.get("correction_region_only", True)) and not inv
         # object life range (engine/workarea.py): only visible frames are computed, every visible piece on its own
         from engine.workarea import intervals_from_frames, is_visible, mask_stats, object_life, life_hints
         frames = list(frames)
@@ -604,18 +670,18 @@ class ObjectPipeline:
                     old_core[f] = m > 127
                 if old_core:
                     region_fn = self._region_tracker_fn()
-        prop = CorePropagator(self.runner, segs, self.w, self.h, lambda f, s: self.loader.crop(f, s),
+        prop = CorePropagator(self.runner, segs, self.w, self.h, lambda f, s: pic.crop(f, s),
                               cache_dir=self.store.dir(name) / "cache",
-                              params=self._core_params(),
+                              params=self._core_params(pic),
                               point_propagator=pp, interval_engines=engines, soft=soft_ok,
                               old_core=old_core, deltas=deltas, region_fn=region_fn, region_only=region_only)
         if life is None:
-            res = prop.propagate(frames, self.keys(name), progress_cb)
+            res = prop.propagate(frames, self._selection_keys(name), progress_cb)
             pieces = [[int(frames[0]), int(frames[-1])]]
         else:
             # no propagation across invisible frames (the tracker would jump onto another object); keys outside the
             # life are ignored
-            keys_v = {k: m for k, m in self.keys(name).items() if is_visible(k, life)}
+            keys_v = {k: m for k, m in self._selection_keys(name).items() if is_visible(k, life)}
             pieces = intervals_from_frames(vis)
             res = CoreResult(core={})
             for a, b in pieces:
@@ -643,12 +709,15 @@ class ObjectPipeline:
             merged, lsegs = {}, []
             for a, b in pieces:            # one piece = the whole run without a life range
                 m_, l_ = run_lupa(self.runner, res.core, list(range(a, b + 1)), self.w, self.h,
-                                  lambda f, s: self.loader.crop(f, s), manual_box=box)
+                                  lambda f, s: pic.crop(f, s), manual_box=box)
                 merged.update(m_)
                 lsegs += l_
             user = {f for f, k in self.store.keys(name).items() if k.get("author") == "user"}
             res.core.update({f: m for f, m in merged.items() if f not in user})  # auto keys may be refined
             write_json(self.store.dir(name) / "lupa.json", [s.to_dict() for s in lsegs], indent=1)
+        if inv:
+            res.core = {f: to_object(obj0, np.asarray(m) > 0.5) for f, m in res.core.items()}
+            res.soft = {f: to_object(obj0, p) for f, p in res.soft.items()}
         # objects in front (smaller depth_order): their cores are subtracted (MatteSubtractFront on the core,
         # 5.2 pkt 6); a jump of the tracker onto a front object (IoU > 0.3) is flagged
         res.front_flags = {}
@@ -656,7 +725,7 @@ class ObjectPipeline:
         res.front_missing = []
         me = self.store.get(name)
         for o in self.store.list():
-            if o["name"] == name or o.get("depth_order", 0) >= me.get("depth_order", 0):
+            if inv or o["name"] == name or o.get("depth_order", 0) >= me.get("depth_order", 0):   # inverted: engine/invert.py
                 continue
             fdir = self.store.dir(o["name"]) / "core"
             missing = []
@@ -685,7 +754,7 @@ class ObjectPipeline:
                                f"maska może go objąć. Policz najpierw „{o['name']}”, potem przelicz ten obiekt."})
         # hint: the core gets empty right after touching the frame border (object leaves / enters) -> life range
         st = {f: mask_stats(m) for f, m in res.core.items()}
-        res.life_hints = life_hints({f: v[0] for f, v in st.items()}, {f: v[1] for f, v in st.items()}, life)
+        res.life_hints = [] if inv else life_hints({f: v[0] for f, v in st.items()}, {f: v[1] for f, v in st.items()}, life)
         cdir = self.store.dir(name) / "core"
         # work area (engine/workarea.py): the core covers the frames of this run, plus the frames of the previous core
         # when it was computed from the same inputs (keys, crops, denoise) – otherwise only this run's frames
@@ -700,7 +769,8 @@ class ObjectPipeline:
             crops_p = self.store.dir(name) / "crops.json"
             same = (old.get("keys_sig") == keys_sig and bool(old.get("mask_plate_denoise", True)) == bool(self.use_mplate)
                     and (not crops_p.exists() or crops_p.stat().st_mtime <= cj0.stat().st_mtime)
-                    and old.get("life") == life)
+                    and old.get("life") == life and (old.get("exposure") or "") == pic.tag
+                    and bool(old.get("invert")) == inv)
             if same:
                 coverage = union(coverage, core_coverage(self.store.dir(name), legacy_whole=False))
         cdir.mkdir(parents=True, exist_ok=True)
@@ -730,10 +800,10 @@ class ObjectPipeline:
             "fwd_bwd_iou": {str(k): round(v, 4) for k, v in res.fwd_bwd_iou.items()},
             "uncertain": res.uncertain, "suggested_keys": res.suggested_keys,
             "recomputed": res.recomputed_intervals, "cached": res.cached_intervals, "keys_sig": keys_sig,
-            "mask_plate_denoise": self.use_mplate, "soft_frames": len(res.soft),
+            "mask_plate_denoise": self.use_mplate, "exposure": pic.tag, "soft_frames": len(res.soft),
             "correction_regions": getattr(res, "region_stats", {}), "coverage": coverage,
             "frames": [int(frames[0]), int(frames[-1])], "life": life, "life_hints": res.life_hints,
-            "front_missing": res.front_missing}, indent=1)
+            "front_missing": res.front_missing, **({"invert": True} if inv else {})}, indent=1)
         self.store.update(name, tool={"status": "rdzeń gotowy", "final_valid": False})
         return res
 
@@ -819,11 +889,20 @@ class ObjectPipeline:
                     probs_out.update(po)
                 return stab, stats
         po: Dict[int, np.ndarray] = {}
+        check = getattr(_WARM_TLS, "check", None)     # the background batch: stops when superseded, leaves the job window alone
+
+        def tick(d, t):
+            if check is not None:
+                check(name, sig)
+            else:
+                job_progress("Stabilizacja rdzenia", d, t)
         # SAM3 soft probabilities (run_core with the PlateMatte soft node) -> probability mode; missing frames = binary
         probs = self.load_core_soft(name, frames, core)
         stab, stats = stabilize_core(core, gray, radius=radius, band_px=band_px, keys=user_keys, probs=probs or None,
-                                     progress=lambda d, t: job_progress("Stabilizacja rdzenia", d, t), probs_out=po,
-                                     only=only, emit=job_thumb if only is None else None)
+                                     progress=tick, probs_out=po, only=only,
+                                     emit=job_thumb if only is None and check is None else None,
+                                     # in the background: fewer threads (same bits), the UI stays responsive
+                                     workers=min(4, max(1, (os.cpu_count() or 2) // 4)) if check is not None else None)
         # the edge against an object in front is the run_core front subtraction, not SAM jitter: it must follow the
         # front object in every frame – the temporal vote dragged it after the moving front object and opened seams
         # in the export union (E6 synthetic: 5 -> 14 px). Within band_px of a front core the frame keeps its own value
@@ -941,7 +1020,7 @@ class ObjectPipeline:
                                             "stats": stats}, default=float)
             os.utime(d)
             # the longest run (stage 1's whole frame list) is pinned: short zone previews (5 / 13 frames) used to push
-            # it out and every "Apply zone" recomputed ~150 frames (SD160_020, 2026-11-20). Ties -> the newest.
+            # it out and every "Apply zone" recomputed ~150 frames (SH160_020, 2026-11-20). Ties -> the newest.
             def n_frames(p: Path) -> int:
                 try:
                     return len(json.loads((p / "corestab.json").read_text(encoding="utf-8")).get("frames") or [])
@@ -1126,7 +1205,7 @@ class ObjectPipeline:
         others = []
         for n in [m for m in members if m != base]:
             try:
-                others.append(self.segments(n))
+                others.append(self._edge_segments(n))
             except FileNotFoundError:
                 pass
         return group_segments(segs, others, self.w, self.h)
@@ -1325,7 +1404,7 @@ class ObjectPipeline:
               "frames": [int(frames[0]), int(frames[-1])], "segments_def": [sg.to_dict() for sg in segs],
               "core_stabilize": core_stabilize_on(obj), "core_fix_sig": mask_sig(self.store, name),
               **({"plates_skipped": self.plates_skipped} if self.plates_skipped else {}),
-              "settings_sig": settings_sig(obj), "ltx": s, "ltx_sig": ltx_sig(s), "ltx_batches": gen.log,
+              "settings_sig": settings_sig(obj), "ltx": s, "ltx_sig": ltx_sig(s), "ltx_batches": gen.log, "exposure": self.exposure,
               "seconds": round(time.time() - t0, 1), "created_at": datetime.now().isoformat(timespec="seconds")}
         if members:
             rj.update(group=members, group_seam_px=seam_px(obj),
@@ -1337,7 +1416,8 @@ class ObjectPipeline:
                                                      "ltx": run_dir.name}})
         if progress_cb:
             progress_cb("LTX-2.5 Alpha-Gen", len(frames), len(frames))
-        return run_dir.name
+        from engine.clearfix import after_stage   # „Popraw clear plate'em” (2026-12-14)
+        return after_stage(self, name, "ltx", run_dir.name)
 
     def run_referenced(self, name: str, run: str) -> bool:
         """Something builds on this version: the active run, another version (applied_from / base_run / refinished_from /
@@ -1390,6 +1470,8 @@ class ObjectPipeline:
         s = settings or object_settings(obj)
         src = (obj.get("tool") or {}).get("stage_runs", {}).get("ltx")
         od = self.store.dir(name)
+        from engine.clearfix import source_run
+        src = source_run(od, src)          # the model's version, never its clear plate correction
         if not src or not (od / "runs" / src / "ltx_raw").exists():
             raise ValueError("brak wyniku LTX-2.5 z surową alfą – najpierw „▶ Policz LTX-2.5”")
         srj = json.loads((od / "runs" / src / "run.json").read_text(encoding="utf-8"))
@@ -1425,6 +1507,7 @@ class ObjectPipeline:
               "core_stabilize": core_stabilize_on(obj), "core_fix_sig": mask_sig(self.store, name),
               **({"plates_skipped": self.plates_skipped} if self.plates_skipped else {}),
               "settings_sig": settings_sig(obj), "ltx": s, "ltx_sig": ltx_sig(s), "ltx_batches": srj.get("ltx_batches"),
+              "exposure": srj.get("exposure") or "",      # the raw alpha was computed from that picture
               "refinished_from": from_run, "auto_refinish": bool(auto), "seconds": round(time.time() - t0, 1),
               "created_at": datetime.now().isoformat(timespec="seconds")}
         for k in ("group", "group_seam_px", "group_outside_crop_px", "coverage"):
@@ -1437,7 +1520,8 @@ class ObjectPipeline:
                                                      "ltx": run_dir.name}})
         if progress_cb:
             progress_cb("LTX-2.5: suwaki na wynik", len(frames), len(frames))
-        return run_dir.name
+        from engine.clearfix import after_stage   # „Popraw clear plate'em” (2026-12-14)
+        return after_stage(self, name, "ltx", run_dir.name)
 
     def ltx_frame_preview(self, name: str, f: int, s: Dict[str, Any],
                           span: Optional[Sequence[int]] = None) -> Tuple[np.ndarray, Optional[np.ndarray]]:
@@ -1532,7 +1616,7 @@ class ObjectPipeline:
               **({"plates_skipped": self.plates_skipped} if self.plates_skipped else {}),
               "settings_sig": settings_sig(obj), "videomama": {k: v for k, v in s.items()},
               "vmm_sig": vmm_sig(s), "vmm_model_sig": model_sig(s), "base": s["base"], "applied_from": base_run,
-              "vmm_batches": log, "seconds": round(time.time() - t0, 1),
+              "vmm_batches": log, "exposure": self.picture(name, "edge").tag, "seconds": round(time.time() - t0, 1),
               "created_at": datetime.now().isoformat(timespec="seconds"), **(extra or {})}
         if members:
             rj.update(group=members, group_seam_px=seam_px(obj))
@@ -1563,6 +1647,7 @@ class ObjectPipeline:
         keys = self.keys(name)
         if self.loader.frames is None:
             self.loader.frames = list(frames)
+        pic = self.picture(name, "edge")
         core, soft, members = self._stage_core(name, frames, obj, keys)
         tq = _tick(tm, "prep_core", tq)
         zres = self.apply_zones(name, frames, core, keys, probs=soft, kinds=("brush",))
@@ -1589,7 +1674,7 @@ class ObjectPipeline:
         def prepare(it):        # helper thread, one segment ahead: plate crops + guides at the model's size
             seg, chunk = it
             t = time.perf_counter()
-            p = gen.prepare([lambda f=f: self.loader.crop(f, seg, 1.0) for f in chunk],
+            p = gen.prepare([lambda f=f: pic.crop(f, seg, 1.0) for f in chunk],
                             [lambda f=f: guide(f, seg) for f in chunk], size=(seg.side, seg.side))
             _tick(tm, "model_inputs_threads", t)
             return p
@@ -1612,7 +1697,7 @@ class ObjectPipeline:
                 _merge_times(steps, st)
             _tick(tm, "write_frames_threads", t)
         # at most 8 frames composed at once: a 6832 px crop holds ~1.3 GB of arrays per frame, and one segment can have
-        # 59 frames (SD160_170 stworek, 2026-12-01: ComfyUI ran out of RAM next to MatteDesk, Nuke)
+        # 59 frames (SH160_170 stworek, 2026-12-01: ComfyUI ran out of RAM next to MatteDesk, Nuke)
         with ThreadPoolExecutor(max_workers=max(1, min(8, default_workers()))) as pool:
             pipelined(items, prepare, run, finish, timings=tm)
         tq = time.perf_counter()
@@ -1621,7 +1706,8 @@ class ObjectPipeline:
         self._write_timings(run_dir, tm, t_all, len(frames), frame_steps=steps)
         if progress_cb:
             progress_cb("VideoMaMa", len(frames), len(frames))
-        return run_dir.name
+        from engine.clearfix import after_stage   # „Popraw clear plate'em” (2026-12-14)
+        return after_stage(self, name, "videomama", run_dir.name)
 
     def vmm_refinish(self, name: str, frames: Sequence[int], settings: Optional[Dict[str, Any]] = None,
                      progress_cb=None, auto: bool = False) -> str:
@@ -1631,7 +1717,7 @@ class ObjectPipeline:
         from concurrent.futures import ThreadPoolExecutor
         from engine.export import run_alpha_loader
         from engine.qa import default_workers
-        from engine.videomama import model_sig, object_settings
+        from engine.videomama import model_sig, object_settings, sig_matches
         t0 = time.time()
         tm: Dict[str, float] = {}             # plan A6b (2026-10-29): run.json "timings"
         t_all = time.perf_counter()
@@ -1639,10 +1725,12 @@ class ObjectPipeline:
         s = settings or object_settings(obj)
         src = (obj.get("tool") or {}).get("stage_runs", {}).get("videomama")
         od = self.store.dir(name)
+        from engine.clearfix import source_run
+        src = source_run(od, src)          # the model's version, never its clear plate correction
         if not src or not (od / "runs" / src / "vmm_raw").exists():
             raise ValueError("brak wyniku VideoMaMa z surową alfą – najpierw „▶ Policz VideoMaMa”")
         srj = json.loads((od / "runs" / src / "run.json").read_text(encoding="utf-8"))
-        if srj.get("vmm_model_sig") != model_sig(s):
+        if not sig_matches(model_sig, s, srj.get("vmm_model_sig")):
             raise ValueError("zmienione ustawienia modelu (rozdzielczość / paczki / zakładka) – trzeba „▶ Policz VideoMaMa”")
         segs = [CropSegment.from_dict(d) for d in srj["segments_def"]]
         lo, hi = srj["frames"]
@@ -1682,12 +1770,13 @@ class ObjectPipeline:
         extra["auto_refinish"] = bool(auto)
         tq = time.perf_counter()
         self._vmm_run_json(run_dir, name, obj, frames, segs, s, base_run, srj.get("vmm_batches"), t0,
-                           srj.get("group"), None, extra)
+                           srj.get("group"), None, {"exposure": srj.get("exposure") or "", **(extra or {})})   # the raw alpha's picture
         _tick(tm, "run_json_state", tq)
         self._write_timings(run_dir, tm, t_all, len(frames), frame_steps=steps)
         if progress_cb:
             progress_cb("VideoMaMa: suwaki na wynik", len(frames), len(frames))
-        return run_dir.name
+        from engine.clearfix import after_stage   # „Popraw clear plate'em” (2026-12-14)
+        return after_stage(self, name, "videomama", run_dir.name)
 
     def vmm_frame_preview(self, name: str, f: int, s: Dict[str, Any],
                           span: Optional[Sequence[int]] = None) -> Tuple[np.ndarray, Optional[np.ndarray]]:
@@ -1760,6 +1849,7 @@ class ObjectPipeline:
         # plan docs/PLAN_EDGE_SPEED.md A6b for stage 3 (2026-10-29): wall seconds per phase -> run.json "timings"
         tm: Dict[str, float] = {}
         t_all = tq = time.perf_counter()
+        pic = self.picture(name, "edge")
         before_stage("comfy", self.client, "MatAnyone2")
         tq = _tick(tm, "gpu_free", tq)
         obj = self.store.get(name)
@@ -1813,7 +1903,7 @@ class ObjectPipeline:
             rj = run_dir / "run.json"
             d = json.loads(rj.read_text(encoding="utf-8"))
             d.update(stage="matanyone", core_fix_sig=mask_sig(self.store, name), settings_sig=settings_sig(obj),
-                     aux_plates=self.aux_plates)
+                     aux_plates=self.aux_plates, exposure=pic.tag)
             if members:
                 d.update(group=members, group_seam_px=seam_px(obj),
                          group_outside_crop_px=self._crop_outside(segs, frames, core2))
@@ -1840,6 +1930,9 @@ class ObjectPipeline:
                                                              "auto_attempts": attempts, "stale_from": None, **extra})
         _tick(tm, "write_state", tq)
         self._write_timings(run_dir, tm, t_all, len(frames), qa_steps=tm.pop("_qa_steps", None), edge_steps=edge_t)
+        if stage == "matanyone":
+            from engine.clearfix import after_stage   # „Popraw clear plate'em” (2026-12-14)
+            run_dir = run_dir.parent / after_stage(self, name, stage, run_dir.name)
         return full, rep, run_dir
 
     # parts of another phase ("model") and thread sums: not summed into "other"
@@ -1969,7 +2062,7 @@ class ObjectPipeline:
         tm = timings if timings is not None else {}
         tq = time.perf_counter()
         run_dir = run_dir if run_dir is not None else next_run_dir(self.store.dir(name))
-        fin = self._finalizer()
+        fin = self._finalizer(name)
         fin.extra_anchors = self._brush_anchors(name, frames, core) if mode == "matanyone" else {}
         keep = None
         if zres:
@@ -2404,7 +2497,7 @@ class ObjectPipeline:
 
     def _tracker_frames_for(self):
         """Tracker frames of the zone / brush propagation (CoTracker3 at 1024 px): the beauty proxies like the band
-        points (2026-11-20, SD160_020: the 6K EXR + display conversion cost 0.70 s a frame, ~100 s for 148 frames
+        points (2026-11-20, SH160_020: the 6K EXR + display conversion cost 0.70 s a frame, ~100 s for 148 frames
         before the GPU started; a proxy JPEG 0.012 s), the plate where a proxy is missing."""
         return self._band_tracker_frames(None)
 
@@ -2462,14 +2555,15 @@ class ObjectPipeline:
         load.variant = f"objcrop{self.BAND_TRACK_SIDE}" if name else ""
         return load
 
-    def plate_sig(self, f: int) -> Any:
-        """Signature of a plate frame for the zone cache: path + size + mtime (the display transform is fixed)."""
+    def plate_sig(self, f: int, pic: Optional[PlateCropLoader] = None) -> Any:
+        """Signature of a plate frame for the zone cache: path + size + mtime (+ the exposure when one is set)."""
+        pic = pic or self.loader
         try:
-            p = frame_path(self.loader.pattern, f)
+            p = frame_path(pic.pattern, f)
             st = p.stat()
-            return [str(p), st.st_size, int(st.st_mtime)]
+            return [str(p), st.st_size, int(st.st_mtime)] + ([pic.tag] if pic.tag else [])
         except OSError:
-            return [str(self.loader.pattern), f]
+            return [str(pic.pattern), f]
 
     def _lazy_core(self, name: str, core: Dict[int, np.ndarray]) -> "_LazyCore":
         """`core` + the core of any other shot frame loaded on first use (zone drawing frames outside the asked frames:
@@ -2723,7 +2817,7 @@ class ObjectPipeline:
 
     def group_sure_default(self, name: str) -> Optional[List[str]]:
         """Default sure foreground of a group's zone: none (user decision 2026-12-06) – the ViTMatte band runs around the
-        WHOLE group composition, as the band of every other edge stage (SD160 TIger: animal in front of its tail was cut
+        WHOLE group composition, as the band of every other edge stage (SH160 TIger: animal in front of its tail was cut
         out of the zone, the band showed only around the tail). A member that must stay solid (CLIP2_A: hands in front of
         the hair) is ticked in „Grupa – pewny pierwszy plan” (params.sure_fg). Until then: the members in front."""
         return [] if self.group_members(name) else None
@@ -2755,7 +2849,8 @@ class ObjectPipeline:
         cores = sorted((p.parent.parent.name, p.stat().st_mtime_ns) for p in root.glob("*/core/core.json"))
         objs = [(x["name"], x.get("depth_order"), x.get("group"), x.get("life")) for x in self.store.list()]
         return json.dumps([str(root), name, f, bool(core_stabilize_on(o)), objs, mask_sig(self.store, name), cores,
-                           str(self.loader.pattern), str(getattr(self.loader, "gain_pattern", None)), self.use_mplate],
+                           str(self.loader.pattern), str(getattr(self.loader, "gain_pattern", None)), self.use_mplate]
+                          + ([self.exposure] if self.exposure else []),
                           default=str)
 
     # ---- the mask 1+2 of the work area, as the runs compute it (one batch), on disk for the previews (2026-10-24)
@@ -2812,27 +2907,71 @@ class ObjectPipeline:
             return zres.core if zres else gcore
         return self._final_core(name, frames, obj, keys, kinds=("brush",))[0]
 
+    def _corestab_sig_now(self, name: str) -> Optional[str]:
+        """The stabilisation signature a work-area batch started now would have (defaults of stabilized_core)."""
+        me = self.store.get(name)
+        fronts = [o["name"] for o in self.store.list()
+                  if o["name"] != name and o.get("depth_order", 0) < me.get("depth_order", 0)]
+        return self._corestab_sig(name, self._visible(name, self.work_frames or []), self.keys(name), fronts, 2, 8)
+
     def mask12_warm(self, name: str) -> bool:
-        """Start the work-area batch in the background (once per signature; waits while a heavy job runs). True =
-        started or running."""
+        """Start the work-area batch in the background (once per signature). True = started or running. One batch runs
+        at a time; a newer signature of the object drops the queued ones and stops the running one – unless it
+        stabilises the very same input (a change of depth order / life / group of any object changes the signature,
+        rarely the input): then it finishes and the next batch reads its result from disk (cache/corestab)."""
         frames = self.work_frames
         if not frames:
             return False
         sig = self._mask12_area_sig(name, frames)
-        tkey = f"{self.store.dir(name)}|{sig}"
+        okey = str(self.store.dir(name))
+        tkey = f"{okey}|{sig}"
         with _MASK12_WARM_LOCK:
+            _MASK12_WANT[okey] = (sig, self)
             t = _MASK12_WARM.get(tkey)
             if t is not None and t.is_alive():
                 return True
             if t is not None:   # finished (ok or failed): never restarted for the same signature
                 return False
 
+            seen: Dict[Any, bool] = {}       # (wanted sig, object) -> does it need the stabilisation running now
+
+            def wanted() -> bool:
+                return _MASK12_WANT.get(okey, (sig,))[0] == sig
+
+            def check(obj_name: str, stab_sig: Optional[str]) -> None:
+                want, pipe = _MASK12_WANT.get(okey, (sig, self))
+                if want == sig:
+                    return
+                k = (want, obj_name)
+                if k not in seen:
+                    try:
+                        seen[k] = stab_sig is not None and pipe._corestab_sig_now(obj_name) == stab_sig
+                    except (OSError, ValueError, KeyError):
+                        seen[k] = False
+                if not seen[k]:
+                    raise _Mask12Superseded()
+
             def run():
+                with _MASK12_RUN_LOCK:
+                    _WARM_TLS.check = check
+                    try:
+                        if not wanted():
+                            raise _Mask12Superseded()
+                        batch()
+                    except _Mask12Superseded:
+                        with _MASK12_WARM_LOCK:      # asked for again later = computed again
+                            _MASK12_WARM.pop(tkey, None)
+                    finally:
+                        _WARM_TLS.check = None
+
+            def batch():
                 try:
                     # CPU-only, read-only work (plate reads + stabilisation): it does not wait for the job list – the
                     # previews' own quiet jobs (a zone region every few seconds) kept it waiting for ever (2026-10-24)
                     vis = self._visible(name, frames)
                     masks = self._mask12_batch(name, vis)
+                    if not wanted():
+                        raise _Mask12Superseded()
                     d = self._mask12_dir(name)
                     d.mkdir(parents=True, exist_ok=True)
                     try:
@@ -2842,6 +2981,12 @@ class ObjectPipeline:
                     for f, m in masks.items():
                         cv2.imwrite(str(d / f"m_{f:04d}.png"), np.asarray(m).astype(np.uint8) * 255)
                     write_json(d / "mask12.json", {"sig": sig, "frames": sorted(int(f) for f in masks)})
+                    with _MASK12_WARM_LOCK:   # the files of the object's other signatures are overwritten now
+                        for k in [k for k, th in _MASK12_WARM.items()
+                                  if k.startswith(okey + "|") and k != tkey and not th.is_alive()]:
+                            _MASK12_WARM.pop(k)
+                except _Mask12Superseded:
+                    raise
                 except Exception as e:     # a preview helper: the one-frame stand-in stays
                     logging.getLogger("matte_desk").warning("mask 1+2 of the work area (%s): %s", name, e)
             t = threading.Thread(target=run, name=f"mask12-{name}", daemon=True)
@@ -3020,6 +3165,8 @@ class ObjectPipeline:
         zones = [z for z in load_zones(self.store.dir(name)) if z.enabled and (kinds is None or zone_kind(z) in kinds)]
         if not zones:
             return None
+        # ViTMatte / BiRefNet zones look at the edge picture (engine/picture.py); brush and threshold zones at the beauty
+        pic = self.picture(name, "edge") if any(z.criterion == "matte" for z in zones) else self.loader
         # CoTracker3 (zone propagation) and ViTMatte run on the GPU in THIS process: Comfy keeps ~10 GB after a
         # MatAnyone pass and they crash (cuDNN) or thrash – release Comfy's models first (user decision 2026-10-14)
         self.release_comfy_gpu("strefy: śledzenie CoTracker3 / ViTMatte")
@@ -3070,7 +3217,7 @@ class ObjectPipeline:
         # MatAnyone engine, or the ViTMatte hybrid with a MatAnyone base (experiment 2026-10-15)
         if any(z.criterion == "matte" and (z.matting == "matanyone" or (z.matting == "vitmatte" and
                str((z.params or {}).get("hybrid", "") or "") == "matanyone")) for z in zones):
-            fin = self._finalizer()
+            fin = self._finalizer(name)
             ma_run = lambda seg, sf, core_, keys_, start, scale, tag: fin._matanyone_segment(seg, sf, core_, keys_, start, scale, tag)
         fg_by_zone = {}
         tq = time.perf_counter()
@@ -3081,10 +3228,11 @@ class ObjectPipeline:
                     fg_by_zone[z.zone_id] = fg_fn
         prep["prep_parts"] = time.perf_counter() - tq
         tq = time.perf_counter()
-        res = apply_zones(frames, core, self.loader.frame, zones, tr, user_keys=user, holdout=holdout,
+        res = apply_zones(frames, core, pic.frame, zones, tr, user_keys=user, holdout=holdout,
                           progress=job_progress, clean=clean_fn, ma_run=ma_run,
                           regions_by_zone=regions_by_zone, bg_by_zone=bg_by_zone,
-                          cache_for=lambda zid: ZoneCache(self.store.dir(name), zid), plate_sig=self.plate_sig,
+                          cache_for=lambda zid: ZoneCache(self.store.dir(name), zid),
+                          plate_sig=lambda f: self.plate_sig(f, pic),
                           probs=probs, base_alpha=base_alpha, fg_by_zone=fg_by_zone or None)
         prep["apply_zones_call"] = time.perf_counter() - tq     # all zones + composing (each zone's own phases inside)
         prep.update(getattr(res, "timings", None) or {})
@@ -3262,10 +3410,11 @@ class ObjectPipeline:
         tq = tick("assemble_full", tq)
         rj2 = {**rj, "run": new_dir.name, "applied_from": run, "applied_zone": zone_id,
                "zones": zres.stats if zres else {}, "created_at": datetime.now().isoformat(timespec="seconds")}
-        for k in ("stage", "core_fix_sig", "settings_sig", "gpu_spill_gb"):   # the spill: this job's own
+        for k in ("stage", "core_fix_sig", "settings_sig", "gpu_spill_gb", "clearfix"):   # the spill / clear plate: this job's own
             rj2.pop(k, None)
         if stage == "vitmatte":
-            rj2.update(stage="vitmatte", base=vbase, matte_sig=matte_sig(self.store.dir(name)), aux_plates=self.aux_plates)
+            rj2.update(stage="vitmatte", base=vbase, matte_sig=matte_sig(self.store.dir(name)), aux_plates=self.aux_plates,
+                       exposure=self.picture(name, "edge").tag)
         write_run_json(new_dir, rj2)
         tq = time.perf_counter()
         qa_t: Dict[str, float] = {}
@@ -3303,6 +3452,9 @@ class ObjectPipeline:
                           "overlay_steps": {k: round(v, 2) for k, v in ov_steps.items()}}
         write_run_json(new_dir, rj2)
         stats = zres.stats if zres else {}
+        if stage == "vitmatte":
+            from engine.clearfix import after_stage   # „Popraw clear plate'em” (2026-12-14)
+            new_dir = new_dir.parent / after_stage(self, name, stage, new_dir.name)
         return full, new_dir, {"computed": sum(int(v.get("computed", 0)) for v in stats.values()),
                                "cached": sum(int(v.get("cached", 0)) for v in stats.values()), "zones": stats}
 

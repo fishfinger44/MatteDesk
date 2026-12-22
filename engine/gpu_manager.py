@@ -158,6 +158,10 @@ class GpuManager:
             if self._holder is None:
                 self._holder, self._holder_desc, self._holder_model = owner, desc, model
             self._depth += 1
+        if jid:   # engine/gpu_users watches the other programs on the card while this job computes
+            mark = getattr(self._jobs_api(), "mark_gpu", None)
+            if mark:
+                mark(jid)
 
     def _release(self) -> None:
         with self._cond:

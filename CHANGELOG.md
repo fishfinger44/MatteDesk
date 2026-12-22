@@ -1,5 +1,32 @@
 # MatteDesk – changelog
 
+## 0.72 – 2026-12-22
+- **Repair is its own mode** next to Cut-out and Cleanup: pick a plate on the bar, then frame check → denoise / deflicker →
+  alignment to the beauty in one palette, the next step lit. "Repair" in the project dialog is off by default.
+- **New project starts faster.** The first frame opens at once with the "New object" palette; the other proxies are
+  computed in the background and lock nothing.
+- **Exposure and gamma for the models.** Sliders by the plate selector: moving them changes the view only, Apply gives the
+  same picture to SAM 3.1 and the edge engines – for edges lost in bright areas. Earlier masks are marked for recompute.
+- **Core from / Edge from: beauty or backlit**, per object (with a backlit plate loaded).
+- **Invert mask** in Select: SAM 3.1 picks the background, the object is the rest of the frame.
+- **Correct with clear plate** – one switch (Advanced) for MatAnyone2, VideoMaMa, ViTMatte and LTX-2.5; the result is a
+  version of its own.
+- **SAM 3.1 points:** every + point ends up in the mask (a missed one is retried on a tight crop), points work in frames
+  with ⊕ / ⊖ corrections, Ctrl+Z removes one point at a time.
+- **Export = preview (changed):** every matte is written whole, exactly as shown; objects in front are no longer
+  subtracted from the ones behind. Layer order is set in the comp.
+- **Cleanup (beta)** laid out like Cut-out: one Inpaint palette, Advanced folded away, the run buttons always in view.
+  With a clear plate the patch comes from it and the model fills only its holes; only the object's own frames are computed.
+- **Clear plate alignment** measures the real shift (some shifted plates were reported as aligned); saving aligned frames
+  and plate denoise are several times faster.
+- **VideoMaMa:** resolution, batch and overlap on auto, following the free GPU memory.
+- **MergeMatte node:** a "match edge to BG" button that works inside Nuke.
+- **GPU and ComfyUI:** other programs using the card are listed; a busy ComfyUI is no longer reported as closed; Start
+  ComfyUI button next to the offline indicator.
+- A project folder copied from another computer opens.
+- Fixes: ⊕ / ⊖ correction in a frame without a key ended with an error; the Cleanup panel took about 12 s to open with
+  ComfyUI off; Doctor showed ViTMatte as not installed while the stage worked.
+
 ## 0.71 – 2026-12-08
 - **One plates window.** The gear by the plate selector, "Manage plates" in the Plates view and Project ▾ › Plates… open
   the same window as the new-project wizard: plate repair under every plate, a status line (frames, proxy, preview,

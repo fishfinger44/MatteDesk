@@ -11,6 +11,9 @@ Group {
  xpos 0
  ypos 0
  addUserKnob {20 mergematte l MergeMatte}
+ addUserKnob {26 t_auto l "" +STARTLINE T "<b><u>Auto</u></b>  (edge matched to the BG of the current frame)"}
+ addUserKnob {22 auto_bg l "match edge to BG" t "Sets Decontaminate, Darken edge and Match edge so that the soft edge of this frame sits best in the connected BG (the same search as the button in MatteDesk). Choke, light wrap, bleed, edge blur and log stay as they are. Ctrl+Z = back" T "def match_edge(node):\n    import math\n    import os\n    import shutil\n    import tempfile\n    import nuke\n    SEARCH = ((\"decon\", (0.0, 0.25, 0.5, 0.75, 1.0)), (\"decon_spread\", (10.0, 20.0, 30.0, 50.0, 80.0)),\n              (\"darken\", (0.0, 0.25, 0.5, 0.75, 1.0)), (\"darken_width\", (2.0, 4.0, 8.0, 14.0, 22.0)),\n              (\"match\", (0.0, 0.25, 0.5, 0.75, 1.0)), (\"match_exposure\", (-1.5, -1.0, -0.5, 0.0, 0.5, 1.0)))\n    NEEDS = dict(decon_spread=\"decon\", darken_width=\"darken\", match_exposure=\"match\")\n    DEFAULTS = dict(decon=0.0, decon_spread=30.0, darken=0.0, darken_width=8.0, match=0.0, match_exposure=0.0)\n    OTHER = (\"choke\", \"soften\", \"match_saturation\", \"match_width\", \"wrap\", \"wrap_size\", \"flare\", \"flare_threshold\",\n             \"flare_softness\", \"bleed\", \"bleed_size\", \"edge_blur\")\n    PX = (\"choke\", \"soften\", \"decon_spread\", \"darken_width\", \"match_width\", \"wrap_size\", \"bleed_size\", \"edge_blur\")\n    MIN_GAIN, MAX_PX, SPREAD, PAD = 0.02, 150000.0, 30.0, 110\n    if node.input(0) is None or node.input(1) is None:\n        return nuke.message(\"MergeMatte: connect both inputs, BG and FG.\")\n    frame = nuke.frame()\n    W, H = node.input(1).width(), node.input(1).height()\n    parent = nuke.toNode(node.fullName().rpartition(\".\")\[0\]) or nuke.root()\n    base = dict((k, float(node\[k\].value())) for k in tuple(DEFAULTS) + OTHER)\n    tmp = tempfile.mkdtemp(prefix=\"mergematte_\").replace(\"\\\\\", \"/\")\n    made, count = \[\], \[0\]\n    task = nuke.ProgressTask(\"MergeMatte: match edge to BG\")\n\n    def make(cls, src, **knobs):\n        n = getattr(nuke.nodes, cls)()\n        made.append(n)\n        for i, s in enumerate(src):\n            n.setInput(i, s)\n        for k, v in knobs.items():\n            n\[k\].setValue(v)\n        return n\n\n    def bake(src, name):            # render once, so the graph above the node is not computed for every try\n        w = make(\"Write\", \[src\], file=tmp + \"/\" + name + \".exr\", file_type=\"exr\", raw=True, channels=\"rgba\")\n        w\[\"datatype\"\].setValue(\"32 bit float\")\n        nuke.execute(w, int(frame), int(frame))\n        return make(\"Read\", \[\], file=tmp + \"/\" + name + \".exr\", raw=True)\n\n    def expr(src, r, g, b, a, two=False):\n        return make(\"MergeExpression\" if two else \"Expression\", src, expr0=r, expr1=g, expr2=b, expr3=a)\n\n    def size(src, w, h):\n        return make(\"Reformat\", \[src\], type=\"to box\", box_fixed=True, box_width=w, box_height=h, resize=\"distort\")\n\n    def average(src, w, h):         # mean of r, g, b, a over the picture\n        c = make(\"CurveTool\", \[src\], operation=\"Avg Intensities\", channels=\"rgba\")\n        c\[\"ROI\"\].setValue((0, 0, w, h))\n        nuke.execute(c, int(frame), int(frame))\n        out = \[c\[\"intensitydata\"\].getValueAt(int(frame), i) for i in range(4)\]\n        made.remove(c)\n        nuke.delete(c)\n        return out\n\n    def view(src, gain):            # ACEScg -> display sRGB, one exposure for everything\n        m = ((1.70505, -0.62179, -0.08326), (-0.13026, 1.14080, -0.01055), (-0.02400, -0.12897, 1.15297))\n        lin = \[\"clamp((%f*r%+f*g%+f*b)*%.8g)\" % (x\[0\], x\[1\], x\[2\], gain) for x in m\]\n        return expr(\[src\], *(\[\"%s<=0.0031308?12.92*%s:1.055*pow(%s,1/2.4)-0.055\" % (x, x, x) for x in lin\] + \[\"a\"\]))\n\n    def run():\n        # 1. both inputs of this frame, FG format\n        fg, bg = \[bake(make(\"Crop\", \[nuke.toNode(i)\], box=(0, 0, W, H), reformat=True), n) for i, n in ((\"FG\", \"fg\"), (\"BG\", \"bg\"))\]\n        # 2. the box around the soft edge (on a small picture)\n        s = min(1.0, 1024.0 / max(W, H))\n        w, h = max(1, int(round(W * s))), max(1, int(round(H * s)))\n        band = expr(\[size(fg, w, h)\], \"a>0.05&&a<0.95\", \"a>=0.95\", \"0\", \"1\")\n        got = average(band, w, h)\n        if got\[0\] * w * h < 0.5:\n            raise ValueError(\"the FG alpha has no soft edge, there is nothing to match\")\n        if got\[1\] * w * h < 0.5:\n            raise ValueError(\"the FG alpha has no solid inside, there is no object colour to compare with\")\n        side = \[\]\n        for value, full in ((\"x+1\", w), (\"%d-x\" % w, w), (\"y+1\", h), (\"%d-y\" % h, h)):\n            m = make(\"CurveTool\", \[expr(\[band\], *(\[\"r*(%s)\" % value\] * 3 + \[\"1\"\]))\], operation=\"Max Luma Pixel\")\n            m\[\"ROI\"\].setValue((0, 0, w, h))\n            nuke.execute(m, int(frame), int(frame))\n            side.append(max(m\[\"maxlumapixvalue\"\].getValueAt(int(frame), i) for i in range(3)))\n        x1, x0, y1, y0 = side\[0\] / s + PAD, W - side\[1\] / s - PAD, side\[2\] / s + PAD, H - side\[3\] / s - PAD\n        x0, y0, x1, y1 = max(0, int(x0)), max(0, int(y0)), min(W, int(math.ceil(x1))), min(H, int(math.ceil(y1)))\n        # 3. that box scaled to MAX_PX\n        s = min(1.0, math.sqrt(MAX_PX / float((x1 - x0) * (y1 - y0))))\n        w, h = max(1, int(round((x1 - x0) * s))), max(1, int(round((y1 - y0) * s)))\n        fg, bg = \[bake(size(make(\"Crop\", \[n\], box=(x0, y0, x1, y1), reformat=True), w, h), nm) for n, nm in ((fg, \"fgs\"), (bg, \"bgs\"))\]\n        # 4. exposure of the measure: 95 % of the picture below 0.8\n        lum = \"(0.2126*%sr+0.7152*%sg+0.0722*%sb)\"\n        la, lb = lum % ((\"A\",) * 3), lum % ((\"B\",) * 3)\n        lo, hi = -14.0, 10.0\n        for _ in range(12):\n            t = 2.0 ** ((lo + hi) / 2)\n            v = average(expr(\[bg, fg\], \"Aa>=0.95&&%s>%.8g\" % (la, t), \"%s>%.8g\" % (lb, t), \"Aa>=0.95\", \"1\", True), w, h)\n            if (v\[0\] + v\[1\]) / (v\[2\] + 1.0) > 0.05:\n                lo = (lo + hi) / 2\n            else:\n                hi = (lo + hi) / 2\n        gain = 0.8 / 2.0 ** ((lo + hi) / 2)\n        # 5. the clean edge: the inside colour spread outwards, over the BG; alpha = the edge band\n        plate = view(make(\"Unpremult\", \[fg\]), gain)\n        solid = expr(\[plate\], *(\[\"a>=0.95?%s:0\" % c for c in \"rgb\"\] + \[\"a>=0.95\"\]))\n        spread = make(\"Blur\", \[solid\], channels=\"rgba\", size=SPREAD * s, filter=\"gaussian\")\n        inside = expr(\[spread, plate\], *(\[\"Ba>0.001?B%s/Ba:A%s\" % (c, c) for c in \"rgb\"\] + \[\"Aa\"\]), two=True)\n\n        def clean(k):\n            f = inside\n            if k\[\"choke\"\] or k\[\"soften\"\]:\n                f = make(\"FilterErode\", \[f\], channels=\"alpha\", filter=\"gaussian\", size=k\[\"choke\"\] * s)\n                f = make(\"Blur\", \[f\], channels=\"alpha\", filter=\"gaussian\", size=k\[\"soften\"\] * s)\n            c = expr(\[view(bg, gain), f\], *(\[\"A%s*Aa+B%s*(1-Aa)\" % (c, c) for c in \"rgb\"\] + \[\"0\"\]), two=True)\n            return expr(\[c, plate\], \"Br\", \"Bg\", \"Bb\", \"Aa>0.05&&Aa<0.95\", two=True)\n\n        # 6. the copy of this group on the small inputs\n        old = set(n.fullName() for n in nuke.allNodes())\n        nuke.nodePaste(tmp + \"/group.nk\")\n        copy = \[n for n in nuke.allNodes() if n.fullName() not in old\]\[0\]\n        made.append(copy)\n        copy.setSelected(False)\n        copy.setInput(0, bg)\n        copy.setInput(1, fg)\n        for k in tuple(base) + (\"mix\", \"bypass\"):\n            copy\[k\].clearAnimated()\n            copy\[k\].setExpression(\"0\")\n            copy\[k\].clearAnimated()\n        copy\[\"mix\"\].setValue(1)\n        copy\[\"bypass\"\].setValue(False)\n        shown = view(copy, gain)\n        neutral = dict(DEFAULTS, **dict((k, 0.0) for k in OTHER))\n        ideals = \[bake(clean(k), nm) for k, nm in ((neutral, \"ideal0\"), (base, \"ideal\"))\]\n        diff = \[expr(\[i, shown\], *(\[\"fabs(A%s-B%s)*Ba\" % (c, c) for c in \"rgb\"\] + \[\"Ba\"\]), two=True) for i in ideals\]\n\n        def measure(k, which=1):\n            for n, v in k.items():\n                copy\[n\].setValue(v * s if n in PX else v)\n            v = average(diff\[which\], w, h)\n            count\[0\] += 1\n            task.setProgress(min(99, int(count\[0\] * 100 / 46.0)))\n            if task.isCancelled():\n                raise KeyboardInterrupt\n            return round(100.0 * (v\[0\] + v\[1\] + v\[2\]) / 3 / max(v\[3\], 1e-9), 2)\n\n        log = \"log_curve\" if \"log_curve\" in copy.knobs() else \"log\"      # groups made before 2026-11-03 have the bool `log`\n        curve = copy\[log\].getValue()\n        copy\[log\].setValue(0)\n        before = measure(dict(neutral, match_saturation=1.0), 0)\n        copy\[log\].setValue(int(curve))\n        # 7. one knob after another, two passes at most (as engine/merge_matte_auto.py)\n        cur = dict(base, decon=0.0, darken=0.0, match=0.0, match_exposure=0.0)\n        best = measure(cur)\n        for _ in range(2):\n            changed = False\n            for k, values in SEARCH:\n                if k in NEEDS and cur\[NEEDS\[k\]\] == 0:\n                    continue\n                r, v = min((measure(dict(cur, **dict(\[(k, v)\]))), v) for v in values if v != cur\[k\])\n                if r < best - (0.0 if v == DEFAULTS\[k\] else MIN_GAIN) or (v == DEFAULTS\[k\] and r <= best):\n                    cur\[k\], best, changed = v, r, True\n            if not changed:\n                break\n        return before, best, cur\n\n    undo, result, error = nuke.Undo(), None, None\n    undo.disable()                  # the helper nodes do not belong to the undo history\n    inside_group = False\n    try:\n        parent.begin()              # the copy is taken before any helper node exists in the group\n        try:\n            selected = nuke.selectedNodes()\n            for n in selected:\n                n.setSelected(False)\n            node.setSelected(True)\n            nuke.nodeCopy(tmp + \"/group.nk\")\n            node.setSelected(False)\n            for n in selected:\n                n.setSelected(True)\n        finally:\n            parent.end()\n        node.begin()\n        inside_group = True\n        for n in nuke.selectedNodes():\n            n.setSelected(False)\n        result = run()\n    except KeyboardInterrupt:\n        pass\n    except Exception as e:\n        error = str(e)\n    finally:\n        for n in reversed(made):\n            nuke.delete(n)\n        if inside_group:\n            node.end()\n        undo.enable()\n        shutil.rmtree(tmp, ignore_errors=True)\n        del task\n    if error:\n        return nuke.message(\"MergeMatte: \" + error)\n    if result is None:              # cancelled\n        return\n    before, after, best = result\n    undo.begin(\"MergeMatte: match edge to BG\")\n    try:\n        kept = \[k for k, _ in SEARCH if node\[k\].hasExpression()\]     # a knob driven by an expression is left alone\n        for k, _ in SEARCH:\n            if k not in kept:\n                node\[k\].setValue(best\[k\])\n        node\[\"auto_info\"\].setValue(\"F%d: background left in the edge %.1f %% -> %.1f %%\" % (frame, before, after)\n                                   + (\" (expression kept: %s)\" % \", \".join(kept) if kept else \"\"))\n    finally:\n        undo.end()\nmatch_edge(nuke.thisNode())" +STARTLINE}
+ addUserKnob {26 auto_info l "" -STARTLINE T " "}
  addUserKnob {26 t_alpha l "" +STARTLINE T "<b><u>Alpha</u></b>  (FG matte, before anything else)"}
  addUserKnob {7 choke l "choke (+) / expand (-) \[px\]" t "FilterErode (gaussian) of the FG alpha" R -20 20}
  choke 0
@@ -18,12 +21,12 @@ Group {
  soften 0
  addUserKnob {26 t_decon l "" +STARTLINE T "<b><u>Decontaminate</u></b>  (interior colour replaces old-background colour in the edge)"}
  addUserKnob {7 decon l "amount" R 0 1}
- decon 1
+ decon 0
  addUserKnob {7 decon_spread l "spread \[px\]" t "how far the interior colour is spread into the edge" R 1 100}
  decon_spread 30
  addUserKnob {26 t_darken l "" +STARTLINE T "<b><u>Darken edge</u></b>  (bright FG edges go down to the BG level, only over a darker BG)"}
  addUserKnob {7 darken l "amount" t "min(comp, BG) inside the edge band" R 0 1}
- darken 1
+ darken 0
  addUserKnob {7 darken_width l "width \[px\]" R 0 30}
  darken_width 8
  addUserKnob {26 t_match l "" +STARTLINE T "<b><u>Match edge</u></b>  (grade the edge band to sit in the BG)"}
@@ -37,7 +40,7 @@ Group {
  match_width 4
  addUserKnob {26 t_wrap l "" +STARTLINE T "<b><u>Light wrap</u></b>  (BG light wraps over the FG edge)"}
  addUserKnob {7 wrap l "wrap amount" t "all BG values wrap over the FG" R 0 1}
- wrap 0.2
+ wrap 0
  addUserKnob {7 wrap_size l "size \[px\]" t "wrap and flare share this size (x1, x2, x4, x8 blur stack)" R 0 20}
  wrap_size 5
  addUserKnob {7 flare l "flare amount" t "only the bright parts of the BG (luminance key) wrap over the FG" R 0 1}
@@ -53,10 +56,10 @@ Group {
  bleed_size 5
  addUserKnob {26 t_edge l "" +STARTLINE T "<b><u>Edge blur</u></b>  (blurs the semi-transparent edge of the composite)"}
  addUserKnob {7 edge_blur l "amount" R 0 10}
- edge_blur 1
+ edge_blur 0
  addUserKnob {26 div l "" +STARTLINE T ""}
- addUserKnob {6 log l "Apply operations in Log (ACEScct)" +STARTLINE}
- log true
+ addUserKnob {4 log_curve l "Apply operations in Log" t "lin ↔ log curve of the edge operations (explicit formulas, no OCIO): none = linear" M {none ACEScct Cineon "ARRI LogC3" "ARRI LogC4" "Sony S-Log3" "video (sRGB)"}}
+ log_curve none
  addUserKnob {7 mix l "mix" R 0 1}
  mix 1
  addUserKnob {6 bypass l "Regular Over" t "bypass: plain Merge over (after Alpha / Log)" +STARTLINE}
@@ -117,17 +120,19 @@ Premult {
 set Nchoke_premult [stack 0]
 push $Nchoke_premult
 Unpremult {
- disable {{1-parent.log}}
+ disable {{parent.log_curve==0}}
  name fg_unpremult_log
  xpos 0
  ypos 260
 }
 set Nfg_unpremult_log [stack 0]
 push $Nfg_unpremult_log
-OCIOColorSpace {
- in_colorspace "ACES - ACEScg"
- out_colorspace "ACES - ACEScct"
- disable {{1-parent.log}}
+Expression {
+ disable {{parent.log_curve==0}}
+ label "lin to log"
+ expr0 "parent.log_curve==1 ? (r <= 0.0078125 ? 10.5402377416545*r + 0.0729055341958355 : (log(max(r, 1e-10))/0.6931471805599453 + 9.72)/17.52) : parent.log_curve==2 ? ((log10(max(r/1.0109156157307528 + 0.0107977516232771, 1e-10))/0.0033333333333333335 + 685.0)/1023) : parent.log_curve==3 ? (r > 0.010591 ? 0.24719*log10(max(5.555556*r + 0.052272, 1e-10)) + 0.385537 : 5.367655*r + 0.092809) : parent.log_curve==4 ? (r < -0.01805699611991131 ? (r - -0.01805699611991131)/0.1135972086105891 : (log(max(2231.8263090676883*r + 64, 1e-10))/0.6931471805599453 - 6)/14*0.9071358748778103 + 0.09286412512218964) : parent.log_curve==5 ? (r >= 0.01125 ? (420 + log10(max((r + 0.01)/0.19, 1e-10))*261.5)/1023 : (r*76.21029469289999/0.01125 + 95)/1023) : parent.log_curve==6 ? (r <= 0.0031308 ? 12.92*r : 1.055*pow(max(r, 0), 1/2.4) - 0.055) : r"
+ expr1 "parent.log_curve==1 ? (g <= 0.0078125 ? 10.5402377416545*g + 0.0729055341958355 : (log(max(g, 1e-10))/0.6931471805599453 + 9.72)/17.52) : parent.log_curve==2 ? ((log10(max(g/1.0109156157307528 + 0.0107977516232771, 1e-10))/0.0033333333333333335 + 685.0)/1023) : parent.log_curve==3 ? (g > 0.010591 ? 0.24719*log10(max(5.555556*g + 0.052272, 1e-10)) + 0.385537 : 5.367655*g + 0.092809) : parent.log_curve==4 ? (g < -0.01805699611991131 ? (g - -0.01805699611991131)/0.1135972086105891 : (log(max(2231.8263090676883*g + 64, 1e-10))/0.6931471805599453 - 6)/14*0.9071358748778103 + 0.09286412512218964) : parent.log_curve==5 ? (g >= 0.01125 ? (420 + log10(max((g + 0.01)/0.19, 1e-10))*261.5)/1023 : (g*76.21029469289999/0.01125 + 95)/1023) : parent.log_curve==6 ? (g <= 0.0031308 ? 12.92*g : 1.055*pow(max(g, 0), 1/2.4) - 0.055) : g"
+ expr2 "parent.log_curve==1 ? (b <= 0.0078125 ? 10.5402377416545*b + 0.0729055341958355 : (log(max(b, 1e-10))/0.6931471805599453 + 9.72)/17.52) : parent.log_curve==2 ? ((log10(max(b/1.0109156157307528 + 0.0107977516232771, 1e-10))/0.0033333333333333335 + 685.0)/1023) : parent.log_curve==3 ? (b > 0.010591 ? 0.24719*log10(max(5.555556*b + 0.052272, 1e-10)) + 0.385537 : 5.367655*b + 0.092809) : parent.log_curve==4 ? (b < -0.01805699611991131 ? (b - -0.01805699611991131)/0.1135972086105891 : (log(max(2231.8263090676883*b + 64, 1e-10))/0.6931471805599453 - 6)/14*0.9071358748778103 + 0.09286412512218964) : parent.log_curve==5 ? (b >= 0.01125 ? (420 + log10(max((b + 0.01)/0.19, 1e-10))*261.5)/1023 : (b*76.21029469289999/0.01125 + 95)/1023) : parent.log_curve==6 ? (b <= 0.0031308 ? 12.92*b : 1.055*pow(max(b, 0), 1/2.4) - 0.055) : b"
  name fg_to_log
  xpos 0
  ypos 300
@@ -135,7 +140,7 @@ OCIOColorSpace {
 set Nfg_to_log [stack 0]
 push $Nfg_to_log
 Premult {
- disable {{1-parent.log}}
+ disable {{parent.log_curve==0}}
  name fg_premult_log
  xpos 0
  ypos 340
@@ -149,16 +154,27 @@ Dot {
 }
 set NDot_fg [stack 0]
 push $NBG
-OCIOColorSpace {
- in_colorspace "ACES - ACEScg"
- out_colorspace "ACES - ACEScct"
- disable {{1-parent.log}}
+Expression {
+ disable {{parent.log_curve==0}}
+ label "lin to log"
+ expr0 "parent.log_curve==1 ? (r <= 0.0078125 ? 10.5402377416545*r + 0.0729055341958355 : (log(max(r, 1e-10))/0.6931471805599453 + 9.72)/17.52) : parent.log_curve==2 ? ((log10(max(r/1.0109156157307528 + 0.0107977516232771, 1e-10))/0.0033333333333333335 + 685.0)/1023) : parent.log_curve==3 ? (r > 0.010591 ? 0.24719*log10(max(5.555556*r + 0.052272, 1e-10)) + 0.385537 : 5.367655*r + 0.092809) : parent.log_curve==4 ? (r < -0.01805699611991131 ? (r - -0.01805699611991131)/0.1135972086105891 : (log(max(2231.8263090676883*r + 64, 1e-10))/0.6931471805599453 - 6)/14*0.9071358748778103 + 0.09286412512218964) : parent.log_curve==5 ? (r >= 0.01125 ? (420 + log10(max((r + 0.01)/0.19, 1e-10))*261.5)/1023 : (r*76.21029469289999/0.01125 + 95)/1023) : parent.log_curve==6 ? (r <= 0.0031308 ? 12.92*r : 1.055*pow(max(r, 0), 1/2.4) - 0.055) : r"
+ expr1 "parent.log_curve==1 ? (g <= 0.0078125 ? 10.5402377416545*g + 0.0729055341958355 : (log(max(g, 1e-10))/0.6931471805599453 + 9.72)/17.52) : parent.log_curve==2 ? ((log10(max(g/1.0109156157307528 + 0.0107977516232771, 1e-10))/0.0033333333333333335 + 685.0)/1023) : parent.log_curve==3 ? (g > 0.010591 ? 0.24719*log10(max(5.555556*g + 0.052272, 1e-10)) + 0.385537 : 5.367655*g + 0.092809) : parent.log_curve==4 ? (g < -0.01805699611991131 ? (g - -0.01805699611991131)/0.1135972086105891 : (log(max(2231.8263090676883*g + 64, 1e-10))/0.6931471805599453 - 6)/14*0.9071358748778103 + 0.09286412512218964) : parent.log_curve==5 ? (g >= 0.01125 ? (420 + log10(max((g + 0.01)/0.19, 1e-10))*261.5)/1023 : (g*76.21029469289999/0.01125 + 95)/1023) : parent.log_curve==6 ? (g <= 0.0031308 ? 12.92*g : 1.055*pow(max(g, 0), 1/2.4) - 0.055) : g"
+ expr2 "parent.log_curve==1 ? (b <= 0.0078125 ? 10.5402377416545*b + 0.0729055341958355 : (log(max(b, 1e-10))/0.6931471805599453 + 9.72)/17.52) : parent.log_curve==2 ? ((log10(max(b/1.0109156157307528 + 0.0107977516232771, 1e-10))/0.0033333333333333335 + 685.0)/1023) : parent.log_curve==3 ? (b > 0.010591 ? 0.24719*log10(max(5.555556*b + 0.052272, 1e-10)) + 0.385537 : 5.367655*b + 0.092809) : parent.log_curve==4 ? (b < -0.01805699611991131 ? (b - -0.01805699611991131)/0.1135972086105891 : (log(max(2231.8263090676883*b + 64, 1e-10))/0.6931471805599453 - 6)/14*0.9071358748778103 + 0.09286412512218964) : parent.log_curve==5 ? (b >= 0.01125 ? (420 + log10(max((b + 0.01)/0.19, 1e-10))*261.5)/1023 : (b*76.21029469289999/0.01125 + 95)/1023) : parent.log_curve==6 ? (b <= 0.0031308 ? 12.92*b : 1.055*pow(max(b, 0), 1/2.4) - 0.055) : b"
  name bg_to_log
  xpos 900
  ypos 300
 }
 set Nbg_to_log [stack 0]
 push $Nbg_to_log
+Multiply {
+ channels alpha
+ value 0
+ name bg_no_alpha
+ xpos 900
+ ypos 350
+}
+set Nbg_no_alpha [stack 0]
+push $Nbg_no_alpha
 Dot {
  name Dot_bg
  xpos 934
@@ -901,20 +917,57 @@ Dissolve {
 }
 set Noverall_mix [stack 0]
 push $Noverall_mix
-OCIOColorSpace {
- in_colorspace "ACES - ACEScct"
- out_colorspace "ACES - ACEScg"
- disable {{1-parent.log}}
+Expression {
+ disable {{parent.log_curve==0}}
+ label "log to lin"
+ expr0 "parent.log_curve==1 ? (r <= 0.155251141552511 ? (r - 0.0729055341958355)/10.5402377416545 : pow(2, min(r, 10)*17.52 - 9.72)) : parent.log_curve==2 ? (1.0109156157307528*(pow(10, (1023*r - 685.0)*0.0033333333333333335) - 0.0107977516232771)) : parent.log_curve==3 ? (r > 0.149657834105 ? (pow(10, (r - 0.385537)/0.24719) - 0.052272)/5.555556 : (r - 0.092809)/5.367655) : parent.log_curve==4 ? (r < 0 ? r*0.1135972086105891 + -0.01805699611991131 : (pow(2, 14*(r - 0.09286412512218964)/0.9071358748778103 + 6) - 64)/2231.8263090676883) : parent.log_curve==5 ? (r >= 0.16736099187966763 ? pow(10, (r*1023 - 420)/261.5)*0.19 - 0.01 : (r*1023 - 95)*0.01125/76.21029469289999) : parent.log_curve==6 ? (r <= 0.04045 ? r/12.92 : pow((max(r, 0) + 0.055)/1.055, 2.4)) : r"
+ expr1 "parent.log_curve==1 ? (g <= 0.155251141552511 ? (g - 0.0729055341958355)/10.5402377416545 : pow(2, min(g, 10)*17.52 - 9.72)) : parent.log_curve==2 ? (1.0109156157307528*(pow(10, (1023*g - 685.0)*0.0033333333333333335) - 0.0107977516232771)) : parent.log_curve==3 ? (g > 0.149657834105 ? (pow(10, (g - 0.385537)/0.24719) - 0.052272)/5.555556 : (g - 0.092809)/5.367655) : parent.log_curve==4 ? (g < 0 ? g*0.1135972086105891 + -0.01805699611991131 : (pow(2, 14*(g - 0.09286412512218964)/0.9071358748778103 + 6) - 64)/2231.8263090676883) : parent.log_curve==5 ? (g >= 0.16736099187966763 ? pow(10, (g*1023 - 420)/261.5)*0.19 - 0.01 : (g*1023 - 95)*0.01125/76.21029469289999) : parent.log_curve==6 ? (g <= 0.04045 ? g/12.92 : pow((max(g, 0) + 0.055)/1.055, 2.4)) : g"
+ expr2 "parent.log_curve==1 ? (b <= 0.155251141552511 ? (b - 0.0729055341958355)/10.5402377416545 : pow(2, min(b, 10)*17.52 - 9.72)) : parent.log_curve==2 ? (1.0109156157307528*(pow(10, (1023*b - 685.0)*0.0033333333333333335) - 0.0107977516232771)) : parent.log_curve==3 ? (b > 0.149657834105 ? (pow(10, (b - 0.385537)/0.24719) - 0.052272)/5.555556 : (b - 0.092809)/5.367655) : parent.log_curve==4 ? (b < 0 ? b*0.1135972086105891 + -0.01805699611991131 : (pow(2, 14*(b - 0.09286412512218964)/0.9071358748778103 + 6) - 64)/2231.8263090676883) : parent.log_curve==5 ? (b >= 0.16736099187966763 ? pow(10, (b*1023 - 420)/261.5)*0.19 - 0.01 : (b*1023 - 95)*0.01125/76.21029469289999) : parent.log_curve==6 ? (b <= 0.04045 ? b/12.92 : pow((max(b, 0) + 0.055)/1.055, 2.4)) : b"
  name from_log
  xpos 0
  ypos 2380
 }
 set Nfrom_log [stack 0]
+push $NBG
+Dot {
+ name Dot_bg_alpha
+ xpos 1434
+ ypos 20
+}
+set NDot_bg_alpha [stack 0]
+push $NDot_bg_alpha
+Dot {
+ name Dot_bg_alpha2
+ xpos 1434
+ ypos 2424
+}
+set NDot_bg_alpha2 [stack 0]
+push $NDot_bg_alpha2
 push $Nfrom_log
+Merge2 {
+ inputs 2
+ operation under
+ name bg_alpha_under
+ xpos 200
+ ypos 2420
+}
+set Nbg_alpha_under [stack 0]
+push $Nbg_alpha_under
+push $Nfrom_log
+Copy {
+ inputs 2
+ from0 rgba.alpha
+ to0 rgba.alpha
+ name bg_alpha_back
+ xpos 0
+ ypos 2440
+}
+set Nbg_alpha_back [stack 0]
+push $Nbg_alpha_back
 Output {
  name Output1
  xpos 0
- ypos 2440
+ ypos 2500
 }
 set NOutput1 [stack 0]
 end_group

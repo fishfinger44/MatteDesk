@@ -17,6 +17,7 @@
     visible(f) { return !L.life || L.life.some(([a, b]) => a <= f && f <= b); },
     label() { return L.life ? L.life.map(([a, b]) => `F${a}–${b}`).join(', ') : 'całe ujęcie'; },
     set: (life) => save(life),
+    sync: () => sync(),   // the mode or the cleaned thing changed (static/cleanup.js)
   };
   const fmt = (ivs) => ivs.map(([a, b]) => (a === b ? `F${a}` : `F${a}–${b}`)).join(', ');
 
@@ -69,7 +70,9 @@
       window.addEventListener('mouseup', () => {
         if (!L.drag) return;
         const d = L.drag; L.drag = null;
-        if (d.moved) save(norm(d.iv)); else render();
+        if (d.moved) { save(norm(d.iv)); return; }
+        render();
+        V().goToFrame(d.iv[d.i][d.side]);   // a plain click = jump there: a key on the range's edge lies under the bracket (2026-12-16)
       });
     }
     return L.layer;
@@ -170,7 +173,7 @@
       L.life = d.life; L.shot = d.shot; L.hints = d.hints || []; L.hidden = d.hidden_keys || []; L.group = !!d.group;
     } catch (e) { return; }
     render();
-    ask();
+    if (!inClean()) ask();
   }
   // one dialog per hint of the core (object + kind + frame; remembered in this browser), afterwards only in the panel
   const ASKED = 'md_life_asked';
@@ -202,11 +205,23 @@
       L.life = d.life; L.hints = d.hints || []; L.hidden = d.hidden_keys || [];
     } catch (e) { render(); return; }
     render();
+    window.dispatchEvent(new CustomEvent('md-life', { detail: { name, life: L.life } }));   // cleanup.js: the computed frames
     V() && V().showToast(L.life ? `„${name}” widoczny: ${fmt(L.life)} (poza – alpha 0, bez liczenia)` : `„${name}”: całe ujęcie`, 3500);
     if (window.MD_OBJ && window.MD_OBJ.name === name) window.MD_OBJ.reload();
   }
 
-  window.addEventListener('md-object-stages', (e) => load(e.detail && e.detail.name));
+  // whose range the timeline shows: in Cleanup the cleaned thing, else the object selected in Cut-out (user 2026-12-16:
+  // „gdy przełączam się na sky, zostaje zakres z riga” – a pick in Cleanup does not change the Cut-out selection)
+  const inClean = () => !!(window.MD_CLEANUP && window.MD_CLEANUP.mode === 'clean');
+  const shownObj = (sel) => (inClean() ? window.MD_CLEANUP.target : sel) || null;
+  // the SAM 3.1 keys and crop segments on the timeline are the Cut-out selection's: hidden while another thing is cleaned
+  // (index.css body.cu-other-obj; a double click there would delete a key of the other object)
+  function sync(reload) {
+    const sel = (window.MD && window.MD.S && window.MD.S.obj) || null; const n = shownObj(sel);
+    document.body.classList.toggle('cu-other-obj', inClean() && n !== sel);
+    if (reload || n !== L.obj) load(n);
+  }
+  window.addEventListener('md-object-stages', () => sync(true));
   window.addEventListener('md-frame', () => renderRows());
   window.addEventListener('md-project', () => { L.obj = null; L.shot = null; L.asked = {}; render(); });
   window.addEventListener('resize', () => render());

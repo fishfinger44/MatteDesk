@@ -1,6 +1,6 @@
 # MatteDesk – Copyright (C) 2026 Lech Gruszewski
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The model's mask covers the C1 composite band, band points included (user 2026-11-23, SD160_150 v004 F27: a band
+"""The model's mask covers the C1 composite band, band points included (user 2026-11-23, SH160_150 v004 F27: a band
 point's whisker reached the frame corner, the model's mask = object + 24 px did not; the band was cut at what the model
 drew and a prop of the plate stayed in the corner). New runs: `gen_band` True. A version saved before has no key – its
 recomposite keeps the old rule; a recomposite with another band keeps the SOURCE's drawn area (`gen_band_src`).
@@ -15,7 +15,7 @@ W, H = 240, 180
 
 
 def _obj():
-    """An object touching the bottom edge, ending 50 px short of the bottom-right corner (as rig_01 on SD160_150)."""
+    """An object touching the bottom edge, ending 50 px short of the bottom-right corner (as rig_01 on SH160_150)."""
     m = np.zeros((H, W), np.float32)
     m[140:, 60:190] = 1.0
     return m

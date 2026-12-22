@@ -178,12 +178,12 @@ def test_model_gate_checks_comfy_nodes(tmp_path):
 def test_ui_model_picker_card_and_prompt():
     js = (ROOT / "static" / "cleanup.js").read_text(encoding="utf-8")
     for s in ('id="cuModel"', 'id="cuPrompt"', "data-cu-install=", "v.installWithProgress(m.install)", "m && m.prompt",
-              'id="cuAnchors"', "MD_CU_ANCHORS", "installModel: (m) => installModel(m)",
+              'id="cuAnchor"', "MD_CU_ANCHORS", "installModel: (m) => installModel(m)",
               'id="cuSeedRnd"', "v.bumpPlate('cleaned')"):
         assert s in js
-    # the anchors on / off and the Qwen-Image-2.1 card live in the head of the anchor palette (2026-11-11)
+    # the anchors on / off = the Inpaint palette (2026-12-22), the Qwen-Image-2.1 card = the head of the anchor palette
     anc = (ROOT / "static" / "cleanup_anchors.js").read_text(encoding="utf-8")
-    assert 'id="cuAnchor"' in anc and "window.MD_CLEANUP.installModel(info.anchor_model)" in anc
+    assert "window.MD_CLEANUP.installModel(info.anchor_model)" in anc
     api = (ROOT / "api" / "cleanup.py").read_text(encoding="utf-8")
     assert '"anchor_model"' in api and "cu.VoidKeyFill(" in api and "anchors=anchors" in api
 

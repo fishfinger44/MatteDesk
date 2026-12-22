@@ -209,9 +209,9 @@
     const acts = [];
     const todo = a.kind === 'main' ? anchors().filter((x) => x.kind === 'linked' && !x.valid) : [];
     const nl = anchors().filter((x) => x.kind === 'linked').length;
-    if (a.kind === 'main' && todo.length) acts.push(`<button type="button" class="btn btn-primary btn-xs" data-anc-linked="1" title="Wygeneruj podłączone (${todo.map((x) => `F${x.frame}`).join(', ')}) z wybranej generacji tej kotwicy i jej opisu – główna NIE generuje się od nowa"${g && A.ctx.qwenOk ? '' : ' disabled'}>🔗 Generuj podłączone (${todo.length})</button>`);
+    if (a.kind === 'main' && todo.length) acts.push(`<button type="button" class="btn btn-secondary btn-xs" data-anc-linked="1" title="Wygeneruj podłączone (${todo.map((x) => `F${x.frame}`).join(', ')}) z wybranej generacji tej kotwicy i jej opisu – główna NIE generuje się od nowa"${g && A.ctx.qwenOk ? '' : ' disabled'}>🔗 Generuj podłączone (${todo.length})</button>`);
     else if (a.kind === 'main' && nl) acts.push(`<button type="button" class="btn btn-ghost btn-xs" data-anc-linked="all" title="Wszystkie podłączone od nowa z wybranej generacji tej kotwicy (np. po zmianie metody „Podłączone”) – poprzednie generacje zostają w historii"${g && A.ctx.qwenOk ? '' : ' disabled'}>🔗 ↻ Wszystkie podłączone (${nl})</button>`);
-    if (a.kind !== 'original' && !PROJ(a)) acts.push(`<button type="button" class="btn btn-primary btn-xs" data-anc-gen="${esc(a.id)}" title="${a.kind === 'linked' ? 'Nowa generacja tej kotwicy z wybranej generacji głównej (Picture 2) i jej opisu, nowy seed – główna się nie zmienia' : 'Nowa generacja Qwen-Image-2.1 (nowy losowy seed, opis jak w polu) – poprzednie zostają w historii'}"${A.ctx.qwenOk ? '' : ' disabled'}>↻ Generuj</button>`);
+    if (a.kind !== 'original' && !PROJ(a)) acts.push(`<button type="button" class="btn btn-secondary btn-xs" data-anc-gen="${esc(a.id)}" title="${a.kind === 'linked' ? 'Nowa generacja tej kotwicy z wybranej generacji głównej (Picture 2) i jej opisu, nowy seed – główna się nie zmienia' : 'Nowa generacja Qwen-Image-2.1 (nowy losowy seed, opis jak w polu) – poprzednie zostają w historii'}"${A.ctx.qwenOk ? '' : ' disabled'}>↻ Generuj</button>`);
     if (a.kind === 'linked') acts.push(`<button type="button" class="btn btn-ghost btn-xs" data-anc-kind="own" title="Odłącz od głównej: obraz zostaje ten sam, od teraz własny opis – krok przejścia (morfing)">⛓ Odłącz</button>`);
     if (a.kind === 'own') acts.push(`<button type="button" class="btn btn-ghost btn-xs" data-anc-kind="linked" title="Podłącz z powrotem do głównej: przy przebiegu przejmie jej wzór (nowa generacja)">🔗 Podłącz</button>`);
     if (a.kind !== 'main' && a.kind !== 'original' && !PROJ(a)) acts.push(`<button type="button" class="btn btn-ghost btn-xs" data-anc-kind="main" title="Ustaw jako główną (dotychczasowa główna zostanie podłączona)">★ Główna</button>`);
@@ -240,8 +240,6 @@
     cw.insertAdjacentHTML('beforeend', `<div class="pts-palette cu-anc-pal" id="cuAnchorPal" style="display:none">
       <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> ⚓ Kotwice <span id="cuAncEng"></span></div>
       <div class="cu-anc-head">
-        <label>Kotwice ${tip('ca.t2')}<select id="cuAnchor" class="form-input">
-          <option value="none">brak</option><option value="frame">kotwice (Qwen-Image-2.1)</option></select></label>
         <div id="cuAnchorInfo"></div>
         <label class="cu-anc-raw"><input type="checkbox" id="cuAnchorRaw"> do wideo: cały obraz Qwen (bez wklejenia) ${tip('ca.t3')}</label>
         <label class="cu-anc-dn" id="cuAnchorDnRow">Siła kotwicy ${tip('ca.t4')}<input type="range" id="cuAnchorDn" min="0.3" max="1" step="0.05"><b id="cuAnchorDnV"></b></label>
@@ -249,7 +247,6 @@
       <div id="cuAncBody"></div></div>`);
     pal = $('cuAnchorPal');
     if (window.MD && window.MD.makeFloating) window.MD.makeFloating(pal, cw, '.pp-head', palPos);
-    $('cuAnchor').addEventListener('change', (e) => window.MD_CLEANUP.setAnchor(e.target.value));
     $('cuAnchorRaw').addEventListener('change', async (e) => {   // the previews switch raw <-> pasted with it
       window.MD_CLEANUP.setLink({ anchor_raw: !!e.target.checked });
       try { if (window.MD_CLEANUP.flush) await window.MD_CLEANUP.flush(); } catch (_) { /* save() toasts */ }
@@ -267,16 +264,14 @@
   const c1 = () => fillOn();
   function draw() {
     const pal = palEl(); const box = $('cuAncBody');
-    const palShow = !!(A.ctx && A.ctx.h3 && c1());
+    // open only with the anchors on („Kotwice” of the Inpaint palette, user 2026-12-22)
+    const palShow = !!(A.ctx && A.ctx.h3 && A.ctx.anchor !== 'none' && c1());
     const show = on() && c1() && A.data;
-    const side = $('cuAnchors');
-    if (side) side.innerHTML = '';   // UI v5 (2026-12-05): no „the palette is on the preview” note
     if (pal) {
       pal.style.display = palShow ? '' : 'none';
       const en = $('cuAncEng'); if (en) en.textContent = ENG();
       if (palShow && window.MD && window.MD.placeFloating) window.MD.placeFloating(pal, $('canvasWrapper'), palPos.get());
       if (palShow) {
-        const sel = $('cuAnchor'); if (sel && document.activeElement !== sel) sel.value = A.ctx.anchor || 'none';
         const rw = $('cuAnchorRaw'); if (rw) { rw.checked = !!(A.ctx.settings && A.ctx.settings.anchor_raw); rw.parentElement.style.display = A.ctx.anchor === 'none' ? 'none' : ''; }
         const dn = $('cuAnchorDn');   // „Siła kotwicy” (2026-11-15)
         if (dn) {

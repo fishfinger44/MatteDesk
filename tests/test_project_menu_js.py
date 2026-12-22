@@ -57,8 +57,9 @@ def test_project_dialog_folds_aux_plates_and_has_no_recent_list():
 
 def test_new_object_only_after_new():
     assert "md-project-dialog-done" in APP and "md-project-dialog-done" in PM
-    block = PM.split("md-project-dialog-done", 1)[1][:600]
-    assert "d.mode !== 'new'" in block and "openNewObject" in block and "/api/objects" in block
+    # the whole handler, up to its closing line (a fixed 600 characters cut it off once the 🔧 Naprawa branch came in)
+    block = PM.split("addEventListener('md-project-dialog-done'", 1)[1].split("\n  });", 1)[0]
+    assert "d.mode !== 'new'" in block and "openNewObject()" in block and "/api/objects" in block and "if (!list.length)" in block
 
 
 def test_syntax_in_node():

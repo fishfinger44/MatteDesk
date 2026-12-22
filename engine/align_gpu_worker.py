@@ -10,7 +10,7 @@ CUDA has no phaseCorrelate / findTransformECC, kornia's registrator optimises a 
   median + MAD, ellipse dilation);
 - cv2.phaseCorrelate (Hanning window = sqrt(wr * wc), zero pad to the optimal DFT size, 5x5 weighted centroid);
 - cv2.warpAffine / warpPerspective sampling (coordinates quantised to 1/32 px, cubic A = -0.75, zero border);
-- GlobalAligner.evaluate_model_residual (21 px patches every 12 px, batched), select_best_model hierarchy;
+- GlobalAligner.evaluate_model_residual (32 px Hanning patches + Gauss-Newton every 12 px, batched), select_best_model hierarchy;
 - cv2.findTransformECC iteration (ECC criterion maximised by Gauss-Newton steps, input mask, 5x5 pre-blur);
 - LocalPatchAligner._refine_translation (Gauss-Newton on patches, batched, cv2.getRectSubPix sampling);
 - engine.align.reject_outliers (identical numpy copy: correlation response, +-8 px clamp, 8-neighbour median);
@@ -178,6 +178,9 @@ def features(luma, mode):
     return (c / mx if mx > 1e-6 else c).float()
 
 
+LIT_FRAC, LIT_KEPT_MIN, LIT_REL_MIN, LIT_REL_MAX = 0.1, 0.1, 0.15, 0.5   # = engine/align.py
+
+
 def static_mask(lm_b, lm_a, mode, border_xy, box, kernel, exclude=None):
     """compute_static_mask at scale 0.5 from the INTER_AREA-resized lumas (the caller computed the integers);
     `exclude` (h, w) tensor > 0.5 = excluded (objects / user mask, align_v2 step 1), applied before the difference."""
@@ -198,7 +201,8 @@ def static_mask(lm_b, lm_a, mode, border_xy, box, kernel, exclude=None):
         mb = percentile(lm_b[sel], 50)
         ma = percentile(lm_a[sel], 50)
         scale_exp = np.float32(mb / max(1e-4, ma))
-        diff = torch.abs(gaussian_blur(lm_b, 4.0) - gaussian_blur(lm_a * scale_exp, 4.0))
+        b_blur, a_blur = gaussian_blur(lm_b, 4.0), gaussian_blur(lm_a * scale_exp, 4.0)
+        diff = torch.abs(b_blur - a_blur)
         vals = diff[sel] if bool(sel.any()) else diff.reshape(-1)
         med = percentile(vals, 50)
         mad = 1.4826 * percentile(torch.abs(vals.double() - med), 50)
@@ -207,8 +211,21 @@ def static_mask(lm_b, lm_a, mode, border_xy, box, kernel, exclude=None):
         k = torch.as_tensor(np.asarray(kernel, np.float32), device=DEV)
         kh, kw = k.shape
         ay, ax = kh // 2, kw // 2
-        d = F.conv2d(F.pad(fg[None, None], (ax, kw - 1 - ax, ay, kh - 1 - ay)), k[None, None])[0, 0]
-        mask[d > 0.5] = 0
+
+        def dilate(m):
+            return F.conv2d(F.pad(m[None, None], (ax, kw - 1 - ax, ay, kh - 1 - ay)), k[None, None])[0, 0] > 0.5
+        grown = dilate(fg)
+        if bool(sel.any()):   # a mostly black frame with a lit set: see compute_static_mask
+            bright = a_blur > LIT_FRAC * percentile(a_blur[sel], 95)
+            lit = sel & bright
+            if bool(lit.any()) and float((~grown[lit]).double().mean()) < LIT_KEPT_MIN:
+                ratio = b_blur / torch.clamp(a_blur, min=1e-6)
+                ratio = torch.abs(ratio / max(1e-6, percentile(ratio[lit], 50)) - 1.0)
+                r_med = percentile(ratio[lit], 50)
+                r_mad = 1.4826 * percentile(torch.abs(ratio[lit].double() - r_med), 50)
+                r_thr = min(max(r_med + 6.0 * r_mad, LIT_REL_MIN), LIT_REL_MAX)
+                grown = dilate(torch.where(bright, ratio > r_thr, fg > 0.5).float())
+        mask[grown] = 0
     return mask
 
 
@@ -418,9 +435,10 @@ def gn_refine(f_a, p_b, xy, d, win, iters=10):
     return d
 
 
-def match_patches(f_b, f_a, xy, d0, ps, chunk=None):
+def match_patches(f_b, f_a, xy, d0, ps, chunk=None, demean=False):
     """Per point: beauty patch (integer slice centred at xy), aux patch getRectSubPix at xy - 0.5 - d0, windowed
     phase correlation, then Gauss-Newton from d0 + r. Returns numpy (N, 5): rx, ry, resp, gn_dx, gn_dy.
+    `demean`: zero-mean patches in the phase correlation (GlobalAligner.patch_shifts).
     `chunk` points per batch: 4096 at 64 px, scaled with the patch area (128 px patches at 4096 filled the 24 GB
     card next to CoTracker3 on SH010, 2026-10-15)."""
     if chunk is None:
@@ -437,7 +455,8 @@ def match_patches(f_b, f_a, xy, d0, ps, chunk=None):
         cols = x[:, 0, None] - half + r[None, :]
         pb = f_b.reshape(-1)[(rows[:, :, None] * W + cols[:, None, :]).reshape(-1)].reshape(len(x), ps, ps)
         pa = rect_subpix(f_a, x[:, 0].double() - 0.5 - dd[:, 0], x[:, 1].double() - 0.5 - dd[:, 1], ps)
-        rx, ry, resp = phase_correlate(pa, pb, win)
+        rx, ry, resp = phase_correlate(pa - pa.mean(dim=(1, 2), keepdim=True), pb - pb.mean(dim=(1, 2), keepdim=True),
+                                       win) if demean else phase_correlate(pa, pb, win)
         start = torch.stack([dd[:, 0] + rx, dd[:, 1] + ry], dim=1)
         start = torch.where(torch.isfinite(start).all(dim=1)[:, None], start, dd)
         g = gn_refine(f_a, pb, x, start, win)
@@ -447,6 +466,30 @@ def match_patches(f_b, f_a, xy, d0, ps, chunk=None):
 
 # ------------------------------------------------------------------------------------------------ global model
 
+SOFT_ERODE, SOFT_SIGMA, EVAL_PATCH, REFINE_NEAR_PX, BETTER_MODEL = 25, 6.0, 32, 1.0, 0.75  # = engine/align.py
+
+
+def dominant_shift(d):
+    """= engine.align.dominant_shift."""
+    c = np.median(d, axis=0)
+    for _ in range(3):
+        near = np.hypot(d[:, 0] - c[0], d[:, 1] - c[1]) < REFINE_NEAR_PX
+        if int(near.sum()) < MIN_EVAL_POINTS:
+            break
+        c = np.median(d[near], axis=0)
+    return c
+
+
+def soft_window(mask):
+    """engine.align.soft_window: the static mask eroded and blurred (no hard edge for the correlation to lock onto)."""
+    m = mask.float()
+    r = SOFT_ERODE // 2
+    core = 1.0 - F.max_pool2d((1.0 - m)[None, None], SOFT_ERODE, stride=1, padding=r)[0, 0]
+    if float(core.double().sum()) < 0.25 * float(m.double().sum()):
+        core = m
+    return gaussian_blur(core, SOFT_SIGMA) * m
+
+
 class GlobalGPU:
     """GlobalAligner on the GPU (same hierarchy and thresholds)."""
 
@@ -455,7 +498,7 @@ class GlobalGPU:
 
     def measure_translation(self, fa, fb, mask):
         h, w = fb.shape
-        dx, dy, resp = phase_correlate(fa[None], fb[None], hann(h, w) * mask)
+        dx, dy, resp = phase_correlate(fa[None], fb[None], hann(h, w) * soft_window(mask))
         return float(dx[0]) / self.scale, float(dy[0]) / self.scale, float(resp[0])
 
     def evaluate(self, fa, fb, mask, model_type, params):
@@ -475,32 +518,46 @@ class GlobalGPU:
             wa = warp(fa, "homography", Hs.astype(np.float32))
         else:
             return 0.0, 0.0
-        edge = (mask > 0.5) & (fb > 0.05)
-        step = max(12, int(round(24 * s)))
-        pr = 10
+        d = self.patch_shifts(wa, fb, mask)
+        if len(d) < MIN_EVAL_POINTS:
+            return float("nan"), float("nan")     # = engine.align: no texture -> no measurement
+        r = np.hypot(d[:, 0], d[:, 1]) / s
+        return float(np.median(r)), float(np.percentile(r, 95))
+
+    def patch_shifts(self, fa, fb, mask, d0=(0.0, 0.0)):
+        """GlobalAligner.patch_shifts: (N, 2) numpy, work px."""
+        h, w = fb.shape
+        half = EVAL_PATCH // 2
+        step = max(12, int(round(24 * self.scale)))
         gy, gx = torch.meshgrid(torch.arange(step // 2, h, step, device=DEV),
                                 torch.arange(step // 2, w, step, device=DEV), indexing="ij")
-        valid = edge[gy, gx]
-        if int(valid.sum()) < MIN_EVAL_POINTS:
-            return float("nan"), float("nan")     # = engine.align: no texture -> no measurement
-        px, py = gx[valid], gy[valid]
-        inside = (px >= pr) & (px < w - pr) & (py >= pr) & (py < h - pr)
-        px, py = px[inside], py[inside]
-        res = torch.zeros(0, device=DEV)
-        if len(px):
-            r = torch.arange(-pr, pr + 1, device=DEV)
-            idx = ((py[:, None] + r[None, :])[:, :, None] * w + (px[:, None] + r[None, :])[:, None, :]).reshape(-1)
-            n = len(px)
-            p_b = fb.reshape(-1)[idx].reshape(n, 21, 21)
-            p_w = wa.reshape(-1)[idx].reshape(n, 21, 21)
-            keep = p_b.double().std(dim=(1, 2), unbiased=False) > 0.02
-            if bool(keep.any()):
-                dx, dy, resp = phase_correlate(p_w[keep], p_b[keep])
-                ok = (resp > 0.1) & torch.isfinite(dx) & torch.isfinite(dy)
-                res = (torch.hypot(dx[ok], dy[ok]) / s).float()
-        if res.numel() < MIN_EVAL_POINTS:
-            return float("nan"), float("nan")
-        return percentile(res, 50), percentile(res, 95)
+        ok = (mask > 0.5)[gy, gx] & (fb > 0.05)[gy, gx] & (gx >= half) & (gx < w - half) & (gy >= half) & (gy < h - half)
+        xy = torch.stack([gx[ok], gy[ok]], dim=1)
+        if not len(xy):
+            return np.zeros((0, 2))
+        r = torch.arange(EVAL_PATCH, device=DEV) - half
+        idx = ((xy[:, 1, None] + r[None, :])[:, :, None] * w + (xy[:, 0, None] + r[None, :])[:, None, :]).reshape(-1)
+        p = fb.reshape(-1)[idx].reshape(len(xy), EVAL_PATCH, EVAL_PATCH)
+        xy = xy[p.double().std(dim=(1, 2), unbiased=False) > 0.02]
+        if not len(xy):
+            return np.zeros((0, 2))
+        c = np.array(d0, np.float64)
+        m = match_patches(fb, fa, xy, _t(np.tile(c, (len(xy), 1))), EVAL_PATCH, demean=True)
+        with np.errstate(invalid="ignore"):
+            away = ~(np.hypot(m[:, 3] - c[0] - m[:, 0], m[:, 4] - c[1] - m[:, 1]) <= REFINE_NEAR_PX)
+            m[away, 3:5] = c + m[away, 0:2]
+            good = (m[:, 2] > 0.1) & np.isfinite(m).all(axis=1) & (np.abs(m[:, 3:5] - c).max(axis=1) <= EVAL_PATCH / 4)
+        return m[good][:, 3:5].astype(np.float64)
+
+    def refine_translation(self, fa, fb, mask, dx, dy):
+        """GlobalAligner.refine_translation."""
+        if not (math.isfinite(dx) and math.isfinite(dy)):
+            return dx, dy
+        d = self.patch_shifts(fa, fb, mask, (dx * self.scale, dy * self.scale))
+        if len(d) < MIN_EVAL_POINTS:
+            return dx, dy
+        c = dominant_shift(d) / self.scale
+        return float(c[0]), float(c[1])
 
     def ecc(self, kind, fa, fb, mask, init_shift, iters=50, eps=1e-4):
         """cv2.findTransformECC(template=fa, input=fb, warp, motion, criteria, inputMask=mask) -> (rho, map) or None
@@ -615,10 +672,15 @@ class GlobalGPU:
     def select_best_model(self, fa, fb, mask, sift_cb):
         """GlobalAligner.select_best_model; sift_cb() -> SIFT + RANSAC models from MatteDesk (CPU)."""
         dx, dy, resp = self.measure_translation(fa, fb, mask)
+        dx, dy = self.refine_translation(fa, fb, mask, dx, dy)
         tp = {"dx": dx, "dy": dy, "response": resp}
         r_med, r_max = self.evaluate(fa, fb, mask, "translation", tp)
         if r_med < 0.3 and r_max < 0.75:
             return "translation", tp, r_med, r_max
+        best = ("translation", tp, r_med, r_max)
+
+        def better(cand):
+            return cand if math.isfinite(cand[2]) and not cand[2] >= BETTER_MODEL * best[2] else best
         init = (dx, dy) if math.isfinite(dx) and math.isfinite(dy) else (0.0, 0.0)
         models = {}
 
@@ -641,18 +703,22 @@ class GlobalGPU:
             s_med, s_max = self.evaluate(fa, fb, mask, "similarity", sp)
             if s_med < 0.3 and s_max < 0.75:
                 return "similarity", sp, s_med, s_max
+            best = better(("similarity", sp, s_med, s_max))
         M = model("affine")
         if M is not None:
             ap = {"matrix": M.tolist(), "dx": float(M[0, 2]), "dy": float(M[1, 2])}
             a_med, a_max = self.evaluate(fa, fb, mask, "affine", ap)
             if a_med < 0.3 and a_max < 0.75:
                 return "affine", ap, a_med, a_max
+            best = better(("affine", ap, a_med, a_max))
         Hm = model("homography")
         if Hm is not None:
             hp = {"matrix": Hm.tolist()}
             h_med, h_max = self.evaluate(fa, fb, mask, "homography", hp)
-            return "homography", hp, h_med, h_max
-        return "translation", tp, r_med, r_max
+            if h_med < 0.3 and h_max < 0.75:
+                return "homography", hp, h_med, h_max
+            best = better(("homography", hp, h_med, h_max))
+        return best
 
 
 # ------------------------------------------------------------------------------------------------- RBF field
@@ -970,20 +1036,39 @@ def _shm_read(name, shape, dtype):
     return np.ndarray(tuple(shape), dtype=np.dtype(dtype), buffer=buf).astype(np.float32)   # copy (f16: exact)
 
 
+_PINNED = {}         # tag -> page-locked uint8 buffer
+
+
+def _pinned(tag, nbytes):
+    """A reused page-locked buffer: host <-> GPU copies through it run at the bus speed. Straight to / from the shared
+    memory (pageable) a 4K float32 frame took 0.17 s, more than twice the denoise itself (2026-12-15)."""
+    b = _PINNED.get(tag)
+    if b is None or b.numel() < nbytes:
+        b = _PINNED[tag] = torch.empty(int(nbytes), dtype=torch.uint8, pin_memory=DEV.type == "cuda")
+    return b[:nbytes]
+
+
 def _shm_to_device(name, shape, dtype):
     """Array in shared memory (H, W, C) -> (C, H, W) float32 on the device: the raw bytes are copied up (float16
     frames: half the transfer) and converted / transposed there."""
     view = np.ndarray(tuple(shape), dtype=np.dtype(dtype), buffer=_shm_attach(name).buf)
-    t = torch.from_numpy(view).to(DEV)                                  # a copy: the slot may be reused
-    del view
+    src = torch.from_numpy(view)
+    stage = _pinned("up", view.nbytes).view(src.dtype).view(src.shape)
+    stage.copy_(src)
+    del src, view
+    t = stage.to(DEV, copy=True)                                        # a copy: the slot may be reused
     return t.float().permute(2, 0, 1).contiguous()
 
 
-def _device_to_shm(name, t):
-    """(C, H, W) float32 tensor -> (H, W, C) float32 in shared memory (one device -> host copy into the mapping)."""
+def _device_to_shm(name, t, half=False):
+    """(C, H, W) float32 tensor -> (H, W, C) float32 (half: float16, rounded as numpy does) in shared memory."""
     hwc = t.permute(1, 2, 0).contiguous()
-    view = np.ndarray(tuple(hwc.shape), dtype=np.float32, buffer=_shm_attach(name).buf)
-    torch.from_numpy(view).copy_(hwc)
+    if half:
+        hwc = hwc.half()
+    view = np.ndarray(tuple(hwc.shape), dtype=np.float16 if half else np.float32, buffer=_shm_attach(name).buf)
+    stage = _pinned("down", view.nbytes).view(hwc.dtype).view(hwc.shape)
+    stage.copy_(hwc)
+    torch.from_numpy(view).copy_(stage)
     del view
 
 
@@ -1112,7 +1197,7 @@ def _blur_torch(x, sigma):
 
 def op_denoise_mc(req, fake=False):
     """One output frame of the plate denoise: req = {i, h, w, c, frames: [{j, shm, dtype}] (ascending, i included),
-    flows: {shm, shape (k, lh, lw, 2)} in the order of the neighbours, sigma, out: shm name}. Frames already on the
+    flows: {shm, shape (k, lh, lw, 2)} in the order of the neighbours, sigma, out: shm name, half: the result as float16}. Frames already on the
     device under the same shared memory name are reused; frames not in this request are dropped."""
     H, W, C = int(req["h"]), int(req["w"]), int(req["c"])
     i = int(req["i"])
@@ -1155,10 +1240,11 @@ def op_denoise_mc(req, fake=False):
     out = denoise_window(xp, _DN[i][1], [(j, _DN[j][1]) for j in nb_js], flows, taps, i, float(req.get("sigma", 1.0)),
                          blur)
     t0 = mark("compute", t0)
+    half = bool(req.get("half"))
     if fake:
-        _shm_write(req["out"], np.ascontiguousarray(out.transpose(1, 2, 0)).astype(np.float32))
+        _shm_write(req["out"], np.ascontiguousarray(out.transpose(1, 2, 0)).astype(np.float16 if half else np.float32))
     else:
-        _device_to_shm(req["out"], out)
+        _device_to_shm(req["out"], out, half)
     mark("out", t0)
     return {"loaded": loaded, "cached": len(_DN), "timing": tm}
 
@@ -1226,6 +1312,7 @@ def _serve():
             elif op == "release":
                 _DN.clear()
                 _shm_forget()
+                _PINNED.clear()
                 if DEV.type == "cuda":
                     torch.cuda.empty_cache()
                 out = {}

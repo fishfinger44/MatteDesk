@@ -271,6 +271,15 @@ class LazyFrames(Sequence):
         return self._getter(i)
 
 
+class UnitGains(LazyFrames):
+    """No deflicker stage ran (denoise only): every gain is 1. One small array, its size = the stored gain map's."""
+
+    def __init__(self, n: int, w: int, h: int):
+        gw, gh = PlateCleaner.gain_map_size(w, h)
+        one = np.ones((gh, gw, 3), dtype=np.float32)
+        super().__init__(n, lambda i: one)
+
+
 class PinnedFrameCache(Sequence):
     """Frames read once and kept in RAM up to a fixed budget; the rest is read again on every access.
 
@@ -310,10 +319,12 @@ class PinnedFrameCache(Sequence):
         img = np.asarray(self._loader(i), dtype=np.float32)
         with self._lock:
             self.reads += 1
-            if i not in self._pinned and self.used < self.budget:
-                small = img.astype(np.float16)
-                keep = small if np.array_equal(small.astype(np.float32), img, equal_nan=True) else img.copy()
-                if self.used + keep.nbytes <= self.budget:
+            room = i not in self._pinned and self.used < self.budget
+        if room:
+            small = img.astype(np.float16)             # outside the lock: the other threads go on reading
+            keep = small if np.array_equal(small.astype(np.float32), img, equal_nan=True) else img.copy()
+            with self._lock:
+                if i not in self._pinned and self.used + keep.nbytes <= self.budget:
                     self._pinned[i] = keep
                     self.used += keep.nbytes
         return img
@@ -1155,7 +1166,8 @@ class PlateCleaner:
         stage4_luma: bool = False,
         stage1_content_check: float = 0.5,
         denoise_device: Optional[str] = None,
-        cancel_check: Optional[Callable[[], None]] = None
+        cancel_check: Optional[Callable[[], None]] = None,
+        sink_half: bool = False
     ) -> Tuple[Optional[Sequence[np.ndarray]], Sequence[np.ndarray], CleanReport, Optional[List[np.ndarray]]]:
         """Runs the deflicker and optional denoise pipeline on a list of image frames.
 
@@ -1171,7 +1183,8 @@ class PlateCleaner:
         sequences).
         `denoise_device` auto | gpu | cpu (None = env MD_DENOISE_DEVICE / config `denoise_device`): where the
         denoise runs (engine/denoise_gpu.py; gpu = the same result within float rounding); `cancel_check` is polled
-        while the GPU worker computes ("Przerwij").
+        while the GPU worker computes ("Przerwij"). `sink_half`: the sink writes half floats, so the GPU may hand the
+        frames over as float16 (same files).
 
         Returns:
             (cleaned_frames, combined_gain_maps, report, noise_residuals)
@@ -1253,7 +1266,7 @@ class PlateCleaner:
             combined_gains = LazyFrames(n, lambda i: PlateCleaner.upscale_gain(lows[i], w, h))
             cur_frames = LazyFrames(n, lambda i: (frames[i].astype(np.float32) * combined_gains[i]).astype(np.float32))
         else:
-            combined_gains = LazyFrames(n, lambda i: np.ones((h, w, 3), dtype=np.float32))
+            combined_gains = UnitGains(n, w, h)
 
         # Stage 3 / denoise reconstruct pixels directly (not low-res gains). Each frame only reads its neighbours
         # (stage 3: +-radius, denoise: +-2), so they are streamed in blocks: only a window of frames is in RAM and the
@@ -1274,7 +1287,8 @@ class PlateCleaner:
             if enable_denoise:
                 from engine.denoise_gpu import DenoiseStage
                 dn_stage = DenoiseStage(denoise_device, radius=2, cpu_workers=clean_workers(fb * 12),
-                                        cancel_check=cancel_check)
+                                        cancel_check=cancel_check, residual=frame_sink is None,
+                                        half=bool(sink_half and frame_sink is not None))
                 stages.append((2, dn_stage.make, dn_stage.workers))
                 stages_applied.append("denoise_mc")
             eval_w = 1024
@@ -1309,6 +1323,8 @@ class PlateCleaner:
                                 75 + int(23 * done[0] / n), 100)
 
             block = max(st[2] for st in stages)
+            if dn_stage is not None and dn_stage.device == "gpu" and not enable_stage3:
+                block = 2     # the GPU takes frames one by one: hand each over at once, the sink writes meanwhile
             try:
                 stream_pixel_stages(n, stages, emit, block, on_value)
             finally:
@@ -1335,7 +1351,7 @@ class PlateCleaner:
         reduction_pct = max(0.0, (1.0 - flicker_final.mean / (flicker_init.mean + 1e-6)) * 100.0)
 
         # Gain limits
-        all_gains_cat = np.array([g.mean() for g in combined_gains])
+        all_gains_cat = np.array(_map_frames(lambda i: combined_gains[i].mean(), n, clean_workers(h * w * 3 * 4 * 3)))
         g_min = float(all_gains_cat.min())
         g_max = float(all_gains_cat.max())
 
@@ -1398,11 +1414,15 @@ class PlateCleaner:
             cv2.IMWRITE_EXR_TYPE, cv2.IMWRITE_EXR_TYPE_HALF,
             cv2.IMWRITE_EXR_COMPRESSION, cv2.IMWRITE_EXR_COMPRESSION_ZIP
         ]
-        for idx, g in enumerate(gain_maps):
-            fn = first_frame + idx
-            out_file = output_dir / f"gain_{fn:04d}.exr"
-            low, _ = PlateCleaner.quantize_gain(g)
-            cv2.imwrite(str(out_file), low, write_flags)
+        def _write(idx: int) -> None:
+            g = gain_maps[idx]
+            h, w = g.shape[:2]
+            size = PlateCleaner.gain_map_size(w, h)
+            low = cv2.resize(g, size, interpolation=cv2.INTER_AREA) if size != (w, h) else g   # = quantize_gain's low map
+            cv2.imwrite(str(output_dir / f"gain_{first_frame + idx:04d}.exr"), low.astype(np.float16).astype(np.float32), write_flags)
+
+        fb = int(gain_maps[0].nbytes) if len(gain_maps) else 0
+        _map_frames(_write, len(gain_maps), clean_workers(fb * 4))
 
         pattern = str(output_dir / "gain_%04d.exr").replace("\\", "/")
         return pattern

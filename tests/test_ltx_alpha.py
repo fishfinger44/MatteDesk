@@ -433,3 +433,20 @@ def test_alphagen_prepared_steps_bit_identical(tmp_path):
     prep = gen.prepare([lambda g=g: g for g in guides], size=(150, 150))
     new = [gen.assemble(e, (150, 150)) for e in gen.run_prepared("t", prep)]
     assert len(old) == len(new) == 30 and all(np.array_equal(a, b) for a, b in zip(old, new))
+
+
+def test_outputs_land_where_they_are_cleaned_2026_12_14():
+    """LTX-2.5 / VideoMaMa results go under output/matte_desk/<run id>/ – ComfyClient.discard_output deletes them once
+    downloaded (output/matte_desk_ltx + _vmm were never cleaned: 2.8 GB)."""
+    import re
+    import uuid
+    from pathlib import Path
+    from comfy_client import ComfyClient
+    root = Path(__file__).resolve().parents[1]
+    for mod, kind in (("ltx_alpha", "ltx"), ("videomama", "vmm")):
+        src = (root / "engine" / f"{mod}.py").read_text(encoding="utf-8")
+        assert f'prefix = f"matte_desk/{kind}_{{uuid.uuid4().hex[:8]}}/{{tag}}_{{bi:02d}}"' in src
+        sub = f"matte_desk/{kind}_{uuid.uuid4().hex[:8]}"   # the subfolder Comfy reports for that prefix
+        parts = sub.split("/")
+        assert parts[0] == ComfyClient.OUR_OUTPUT_ROOT and ComfyClient._RUN_ID.search(parts[1])
+        assert not re.search(r"matte_desk_(ltx|vmm)/", src)

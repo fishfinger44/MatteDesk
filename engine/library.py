@@ -61,7 +61,7 @@ def add_from_library(store: Any, item_id: str, new_name: Optional[str] = None, r
     d = load_library_item(item_id, root)
     name = new_name or d["name"]
     det = d.get("detect") or {}
-    obj = store.create(name, det.get("prompts", []), flags=d.get("flags") or [], detect=det)
+    store.create(name, det.get("prompts", []), flags=d.get("flags") or [], detect=det)
     upd = {k: d[k] for k in FIELDS if k not in ("detect", "flags") and d.get(k) is not None}
     return store.update(name, **upd, tool={"library_source": item_id})
 

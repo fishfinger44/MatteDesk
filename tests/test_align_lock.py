@@ -134,7 +134,7 @@ def test_fullres_check_is_honest_and_triggers_the_local_model(tmp_path):
     assert abs(g["frames"][fr.frame]["median"] - float(np.median(e))) < 0.15, (g["frames"][fr.frame], np.median(e))
     # off by default: no checks
     rep0 = _measure(shot, tmp_path / "g0", camera_lock="off", anchor_every=4)
-    assert rep0.checks == {}
+    assert not {"global", "local"} & set(rep0.checks)
 
 
 def test_global_only_never_warps(tmp_path):

@@ -34,7 +34,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 STATE: Dict[str, Any] = {"state": "idle"}
 _LOCK = threading.Lock()

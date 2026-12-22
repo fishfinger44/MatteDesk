@@ -36,7 +36,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from engine.cleanup3d import geom_gpu as K_
-from engine.cleanup3d.types import Area, Camera3D, Card, Key
+from engine.cleanup3d.types import Camera3D, Card, Key
 from engine.worker_proto import WorkerDied, WorkerProcess, WorkerTimeout
 
 MISS = K_.MISS

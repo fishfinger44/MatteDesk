@@ -5,17 +5,53 @@
 "Zapis w kodowaniu źródła": same channels, pixel types (half/float), compression, metadata
 (chromaticities, custom attributes) and data window as the source frame. Uses the legacy
 OpenEXR Python API (InputFile/OutputFile), available in OpenEXR 3.x.
+
+THE one place EXR files are written (user decision 2026-12-15): every module builds its header and calls `save` - never
+OpenEXR.OutputFile or cv2.imwrite on its own (tests/test_exr_one_writer.py). The library's own worker threads are switched
+on here: they are OFF by default and the Python binding holds the GIL, so thread pools did not help at all. Same bytes on
+disk; a 4K plate frame 0.53 -> 0.07 s, a matte crop 0.045 -> 0.009 s, reading 0.37 -> 0.13 s. The exception: inputs for
+ComfyUI (engine/comfy_io.py, uncompressed) and the low-resolution gain maps (engine/clean.py) go through cv2.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
+os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")   # before the first import of cv2
+import cv2
 import numpy as np
 
 import Imath
 import OpenEXR
+
+EXR_THREADS_ENV = "MD_EXR_THREADS"      # 0 in the pool processes (engine/procpool.py): they already fill the cores
+
+
+def set_threads() -> int:
+    """Worker threads of the OpenEXR library in this process: MD_EXR_THREADS, else the cores, at most 16."""
+    v = os.environ.get(EXR_THREADS_ENV, "").strip()
+    n = int(v) if v.isdigit() else min(16, os.cpu_count() or 4)
+    if hasattr(OpenEXR, "set_global_thread_count"):       # OpenEXR >= 3.3
+        OpenEXR.set_global_thread_count(n)
+    return n
+
+
+set_threads()
+
+
+def save(path: Union[str, Path], hdr: dict, planes: Dict[str, np.ndarray]) -> None:
+    """Write one EXR: `planes` = {channel: array}, converted to the pixel type the header gives the channel."""
+    data = {n: np.ascontiguousarray(planes[n]).astype(_PT[_ptype_name(ch)][1], copy=False).tobytes()
+            for n, ch in hdr["channels"].items()}
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    o = OpenEXR.OutputFile(str(path), hdr)
+    try:
+        o.writePixels(data)
+    finally:
+        o.close()
+
 
 _PT = {
     "HALF": (Imath.PixelType(Imath.PixelType.HALF), np.float16),
@@ -62,30 +98,72 @@ def read_rgb(path: Union[str, Path]) -> np.ndarray:
     return np.dstack([ch[b], ch[g], ch[r]])
 
 
+def read_rgb_threaded(path: Union[str, Path]) -> np.ndarray:
+    """`read_rgb` for loops that read many frames on threads: the OpenEXR binding holds the GIL, cv2 does not (8 threads,
+    4K: 0.125 -> 0.048 s a frame). Plain R, G, B(, A) files whose data window is the display window; others: read_rgb."""
+    f = OpenEXR.InputFile(str(path))
+    try:
+        hdr = f.header()
+    finally:
+        f.close()
+    dw, sw = hdr["dataWindow"], hdr["displayWindow"]
+    same = (dw.min.x, dw.min.y, dw.max.x, dw.max.y) == (sw.min.x, sw.min.y, sw.max.x, sw.max.y)
+    if same and set(hdr["channels"]) in ({"R", "G", "B"}, {"R", "G", "B", "A"}):
+        img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        if img is not None and img.dtype == np.float32 and img.ndim == 3:
+            return np.ascontiguousarray(img[..., :3])
+    return read_rgb(path)
+
+
 def write_exr_like(path: Union[str, Path], channels: Dict[str, np.ndarray], src_header: dict,
                    extra_attrs: Optional[dict] = None) -> None:
     """Write `channels` using the source header (pixel types, compression, metadata) unchanged."""
     hdr = dict(src_header)
     if extra_attrs:
         hdr.update(extra_attrs)
-    data = {}
-    for name, ch in hdr["channels"].items():
-        _, dt = _PT[_ptype_name(ch)]
-        data[name] = np.ascontiguousarray(channels[name]).astype(dt).tobytes()
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    o = OpenEXR.OutputFile(str(path), hdr)
+    save(path, hdr, channels)
+
+
+def is_half(path: Union[str, Path]) -> bool:
+    """Every channel of the file is half float."""
+    f = OpenEXR.InputFile(str(path))
     try:
-        o.writePixels(data)
+        return all(_ptype_name(ch) == "HALF" for ch in f.header()["channels"].values())
     finally:
-        o.close()
+        f.close()
+
+
+def write_float_exr(path: Union[str, Path], img: np.ndarray) -> None:
+    """A cv2-order image (BGR / BGRA) as a float32 ZIP EXR - what cv2.imwrite wrote, ~20x faster at 4K."""
+    h, w = img.shape[:2]
+    names = "BGRA"[:img.shape[2]]
+    hdr = OpenEXR.Header(w, h)
+    hdr["channels"] = {c: Imath.Channel(Imath.PixelType(Imath.PixelType.FLOAT)) for c in names}
+    hdr["compression"] = Imath.Compression(Imath.Compression.ZIP_COMPRESSION)
+    save(path, hdr, {c: img[..., i] for i, c in enumerate(names)})
 
 
 def write_rgb_like(path: Union[str, Path], bgr: np.ndarray, src_path: Union[str, Path],
                    extra_attrs: Optional[dict] = None) -> None:
     """Replace R, G, B of the source frame by `bgr` (cv2 order); every other channel (alpha, layers) is copied."""
-    ch, hdr = read_exr(src_path)
-    r, g, b = rgb_channel_names(ch)
-    ch[b], ch[g], ch[r] = bgr[..., 0], bgr[..., 1], bgr[..., 2]
+    f = OpenEXR.InputFile(str(src_path))
+    try:
+        hdr = f.header()
+        names = hdr["channels"]
+        b_g_r = rgb_channel_names(names)[::-1]
+        # only the channels that are copied get decoded (a plain RGB plate: none – half of the write was this read)
+        rest = [n for n in names if n not in b_g_r]
+        dw = hdr["dataWindow"]
+        shape = (dw.max.y - dw.min.y + 1, dw.max.x - dw.min.x + 1)
+        ch = {n: np.frombuffer(f.channel(n), dtype=_PT[_ptype_name(names[n])][1]).reshape(shape) for n in rest}
+    finally:
+        f.close()
+    if bgr.shape[:2] != shape:
+        raise ValueError(f"write_rgb_like: image {bgr.shape[:2]} != source data window {shape}")
+    img = bgr[..., :3]
+    if img.dtype == np.float32 and all(_ptype_name(names[n]) == "HALF" for n in b_g_r):
+        img = cv2.convertFp16(np.ascontiguousarray(img)).view(np.float16)    # = astype(float16), 4x faster
+    ch.update({n: img[..., i] for i, n in enumerate(b_g_r)})
     write_exr_like(path, ch, hdr, extra_attrs)
 
 
@@ -100,13 +178,8 @@ def write_gray_exr(path: Union[str, Path], data: np.ndarray, half: bool = True,
     hdr["compression"] = Imath.Compression(getattr(Imath.Compression, compression))
     if extra_attrs:
         hdr.update(extra_attrs)
-    buf = np.ascontiguousarray(data).astype(np.float16 if half else np.float32).tobytes()
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    o = OpenEXR.OutputFile(str(path), hdr)
-    try:
-        o.writePixels({c: buf for c in channels})
-    finally:
-        o.close()
+    plane = np.ascontiguousarray(data).astype(np.float16 if half else np.float32)
+    save(path, hdr, {c: plane for c in channels})
 
 
 # ----------------------------------------------------------------------------- fast reading (Z30)
@@ -168,36 +241,45 @@ def imread_unchanged(path: Union[str, Path]) -> Optional[np.ndarray]:
     return cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
 
 
-_LUTS: Dict[float, np.ndarray] = {}
+_LUTS: Dict[Tuple[float, float], np.ndarray] = {}
+_LUT_MAX = 12     # an exposure slider being dragged asks for a new table at every step
 
 
-def display_lut(white: float = 1.0) -> np.ndarray:
+def display_lut(white: float = 1.0, gamma: float = 1.0) -> np.ndarray:
     """PlateToDisplay (`engine.ingest.plate_to_display_float`) for every one of the 65 536 half values, float32.
     `display(x_half) = lut[x_half.view(uint16)]` – identical to the formula on float32(x_half)."""
-    lut = _LUTS.get(float(white))
+    key = (float(white), float(gamma))
+    lut = _LUTS.get(key)
     if lut is None:
         from engine.ingest import plate_to_display_float
         allh = np.arange(65536, dtype=np.uint32).astype(np.uint16).view(np.float16).astype(np.float32)
         with np.errstate(invalid="ignore", divide="ignore"):   # NaN / Inf entries behave as in the formula
-            lut = _LUTS[float(white)] = plate_to_display_float(allh, white)
+            lut = plate_to_display_float(allh, white, gamma)
+        if len(_LUTS) >= _LUT_MAX:
+            _LUTS.clear()
+        _LUTS[key] = lut
     return lut
 
 
-def display_half(x: np.ndarray, white: float = 1.0) -> np.ndarray:
+def display_half(x: np.ndarray, white: float = 1.0, gamma: float = 1.0) -> np.ndarray:
     """PlateToDisplay of a float16 array through the LUT (float32 result)."""
-    return display_lut(white)[np.ascontiguousarray(x, np.float16).view(np.uint16)]
+    return display_lut(white, gamma)[np.ascontiguousarray(x, np.float16).view(np.uint16)]
 
 
-_LUTS_U8: Dict[float, np.ndarray] = {}
+_LUTS_U8: Dict[Tuple[float, float], np.ndarray] = {}
 
 
-def display_half_u8_rgb(bgr: np.ndarray, white: float = 1.0) -> np.ndarray:
+def display_half_u8_rgb(bgr: np.ndarray, white: float = 1.0, gamma: float = 1.0) -> np.ndarray:
     """`(display_half(bgr) * 255.0).astype(uint8)[..., ::-1]` (contiguous RGB) in one gather: the same
     elementwise float32 ops applied once to all 65 536 half values, channel flip done by the index view."""
-    lut8 = _LUTS_U8.get(float(white))
+    key = (float(white), float(gamma))
+    lut8 = _LUTS_U8.get(key)
     if lut8 is None:
         with np.errstate(invalid="ignore"):
-            lut8 = _LUTS_U8[float(white)] = (display_lut(white) * 255.0).astype(np.uint8)
+            lut8 = (display_lut(white, gamma) * 255.0).astype(np.uint8)
+        if len(_LUTS_U8) >= _LUT_MAX:
+            _LUTS_U8.clear()
+        _LUTS_U8[key] = lut8
     return lut8[np.ascontiguousarray(bgr, np.float16).view(np.uint16)[..., ::-1]]
 
 

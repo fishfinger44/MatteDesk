@@ -132,7 +132,7 @@ def test_display_cache_in_parallel_threads(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module.ProxyGenerator, "resolve_frame_path", staticmethod(lambda pattern, f: frame))
     seen = {}
 
-    def load(src, colorspace=None):
+    def load(src, colorspace=None, **_kw):
         n = threading.current_thread().ident
         seen[n] = seen.get(n, 0) + 1
         return np.full((2, 2, 3), 7, np.uint8)

@@ -186,14 +186,16 @@ SPILL_FREE_MB = 1024
 
 def spill_view(shared_gb: float, state: Dict[str, Any], gpus: Optional[List[Dict[str, Any]]] = None) -> float:
     """The shared reading as the spill samplers should see it: with free VRAM left on the card (> SPILL_FREE_MB on every
-    GPU nvidia-smi lists) the lowest reading seen without pressure (= no spill against the sampler's base); under
-    pressure (or VRAM unknown) the reading itself."""
+    GPU nvidia-smi lists) nothing is spilled = 0; under pressure only the GROWTH over the latest calm reading counts,
+    VRAM unknown / never calm = the reading itself. 2026-12-21: a calm reading used to be returned as it was, and the
+    per-prompt watch (base 0) warned about 1.7 GB of staging buffers with VRAM 1.8 / 12 GB. 2026-12-14: after LTX-2.5 an idle Comfy (dynamic VRAM) kept 7.5 GB of pinned staging buffers in
+    "Shared Usage"; with the card filled by its resident models every SAM 3.1 prompt was reported as a 7.5 GB spill."""
     gpus = gpu_info() if gpus is None else gpus
     calm = bool(gpus) and all((g.get("mem_total_mb") or 0) - (g.get("mem_used_mb") or 0) > SPILL_FREE_MB for g in gpus)
     if not calm:
-        return shared_gb
-    state["calm"] = shared_gb if state.get("calm") is None else min(state["calm"], shared_gb)
-    return state["calm"]
+        return shared_gb if state.get("calm_last") is None else max(0.0, shared_gb - state["calm_last"])
+    state["calm_last"] = shared_gb
+    return 0.0
 
 
 class SpillSampler:

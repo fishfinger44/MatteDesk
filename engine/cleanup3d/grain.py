@@ -119,8 +119,9 @@ def _cal() -> Dict[str, Any]:
         n = np.random.default_rng(0).standard_normal((_CAL, _CAL, 1)).astype(np.float32)
         sel = np.zeros((_CAL, _CAL), bool)
         sel[CBLOCK:-CBLOCK, CBLOCK:-CBLOCK] = True
-        _CACHE.update({"bands": bands(n), "sel": sel})
-        _CACHE["white"] = np.stack([_level(centred(b, sel)) for b in _CACHE["bands"]])[:, 0]
+        bs = bands(n)
+        white = np.stack([_level(centred(b, sel)) for b in bs])[:, 0]
+        _CACHE.update({"bands": bs, "sel": sel, "white": white})      # complete at once: frames measure in threads
     return _CACHE
 
 

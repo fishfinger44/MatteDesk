@@ -103,7 +103,7 @@ def test_cache_invalidated_by_frames_keys_and_core(tmp_path, monkeypatch):
 
 
 def test_short_previews_do_not_evict_the_whole_run(tmp_path, monkeypatch):
-    """SD160_020 2026-11-20: zone previews on 5 / 13 frames pushed stage 1's whole run out of the cache and
+    """SH160_020 2026-11-20: zone previews on 5 / 13 frames pushed stage 1's whole run out of the cache and
     "Apply zone" recomputed every frame. The longest run stays; the short ones rotate among themselves."""
     pipe, frames, _ = _prep(tmp_path / "a", True, CC_NEW)
     keys = pipe.keys("obj")

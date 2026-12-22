@@ -1,5 +1,5 @@
 """The anchor's soft edge (user 2026-11-23): a hard latent mask made Qwen-Image-2.1 draw a sharp outline along the
-model's mask (SD160 F27). The anchor now fades OUTWARD from the model's mask over the C1 patch band x
+model's mask (SH160 F27). The anchor now fades OUTWARD from the model's mask over the C1 patch band x
 ANCHOR_FEATHER_MULT, Qwen gets that soft mask (DifferentialDiffusion) and the paste uses the same weight."""
 from pathlib import Path
 

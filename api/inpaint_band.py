@@ -34,7 +34,7 @@ from engine.lru import LockedLRU
 
 LINES_SIDE = 1600      # the preview lines are measured on a grid with this long side (plate px back in the answer)
 
-# The removal masks at the lines grid (user 2026-11-23: the patch band preview took 4-8 s on SD160). A MiniMax-H3 frame
+# The removal masks at the lines grid (user 2026-11-23: the patch band preview took 4-8 s on SH160). A MiniMax-H3 frame
 # needs its whole latent token +-2 frames (~9 masks); one 6K group frame = 0.9 s (two EXR + seamless_union) and the
 # group cache (engine/groups._CACHE, 16 full frames) was evicted by the next frame. Kept here as uint8 (ceil, so
 # > 0.02 still holds) at ~1.7 MB a frame, keyed by the loader's stamp (cleanup_hold.Hold.key) + the held source;

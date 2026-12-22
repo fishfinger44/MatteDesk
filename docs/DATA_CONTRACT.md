@@ -27,6 +27,7 @@ Generated from `engine/contract.py` (`python -m engine.contract docs`) – the s
 - `plates_hidden` (array)
 - `export_dir` (string) – export folder chosen by the user (missing = `<work>/matte_desk/export`)
 - `export_format` (enum) ∈ ['png', 'exr'] – export mask format; missing = auto (8-bit PNG for 8-bit sources, EXR for EXR)
+- `plate_exposure` (object) – EV + gamma of the picture shown and given to the models: {beauty: {ev, gamma}, backlit: {ev, gamma}}; missing = 0 EV, gamma 1; never applied to the export
 - `mask_plate_denoise` (enum) ∈ ['on', 'off'] – plate-to-mask denoise (4b, core + final); missing = auto (on for EXR / > 8 bit, off for 8-bit); defaults.json mplate.enabled = false disables it everywhere
 
 ## `matte_desk/outputs@1.0` – Results registry (`<work>/matte_desk/outputs.json`)
@@ -103,6 +104,9 @@ Generated from `engine/contract.py` (`python -m engine.contract docs`) – the s
 - `group_source` (object/null) – object in a group: „Do grupy z:” {source: core | matanyone | videomama | vitmatte | ltx | version | final_touch, run}
 - `group_on` (boolean) – object in a group: false = switched off for now (out of the group's composition), default true
 - `group_seam_px` (integer/null) – object in a group: its own seam reach px (null = the group's seam_px)
+- `core_invert` (boolean) – SAM 3.1 selects the background, the core is the rest of the frame (engine/invert.py)
+- `core_from` (enum) ∈ ['beauty', 'backlit'] – the plate SAM 3.1 looks at („Rdzeń z”); missing = beauty
+- `edge_from` (enum) ∈ ['beauty', 'backlit'] – the plate MatAnyone2 / VideoMaMa / ViTMatte look at („Krawędź z”); missing = beauty
 - `band_scale` (number)
 - `shift_px` (number)
 - `band_out_px` (number)

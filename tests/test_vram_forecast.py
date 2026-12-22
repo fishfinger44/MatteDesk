@@ -120,6 +120,11 @@ def test_api_endpoint_uses_the_work_segments(monkeypatch):
     assert r["suggest_side"] and r["suggest_side"] < 2048 and r["text"]
     r = c.get("/api/object/o/vram_forecast?stage=videomama&frame=38").json()   # the preview: ±6 frames, all in the small segment
     assert r["frames"] <= 13 and r["side"] == 400 and r["state"] == "ok"
+    Store.get = lambda self, name: {} if name == "o" else (_ for _ in ()).throw(FileNotFoundError(name))   # auto
+    for gb, side in ((24, 1280), (12, 832)):
+        Client.get_system_stats = lambda self, gb=gb: {"devices": [{"vram_total": gb * 2 ** 30, "torch_vram_total": 0}]}
+        r = c.get("/api/object/o/vram_forecast?stage=videomama").json()
+        assert r["auto"] and r["state"] == "ok" and r["side"] == side
     assert c.get("/api/object/o/vram_forecast?stage=ltx").status_code == 400
     assert c.get("/api/object/x/vram_forecast").status_code == 404
 

@@ -31,7 +31,7 @@ except ImportError:
     HAS_OPENEXR = False
 
 
-def tonemap_plate_to_display(img_linear: np.ndarray, white: float = 1.0) -> np.ndarray:
+def tonemap_plate_to_display(img_linear: np.ndarray, white: float = 1.0, gamma: float = 1.0) -> np.ndarray:
     """Exact tonemapping matching ComfyUI-PlateMatte PlateToDisplay node.
     
     x = clamp(images, 0, inf) / white
@@ -43,14 +43,16 @@ def tonemap_plate_to_display(img_linear: np.ndarray, white: float = 1.0) -> np.n
     Returns:
         uint8 image in 0..255 sRGB range.
     """
-    return (plate_to_display_float(img_linear, white) * 255.0).astype(np.uint8)
+    return (plate_to_display_float(img_linear, white, gamma) * 255.0).astype(np.uint8)
 
 
-def plate_to_display_float(img_linear: np.ndarray, white: float = 1.0) -> np.ndarray:
-    """Same PlateToDisplay curve as float32 0..1 – the input of SAM 3.1 / MatAnyone2 / LTX-2.5 and of measurements."""
+def plate_to_display_float(img_linear: np.ndarray, white: float = 1.0, gamma: float = 1.0) -> np.ndarray:
+    """Same PlateToDisplay curve as float32 0..1 – the input of SAM 3.1 / MatAnyone2 / LTX-2.5 and of measurements.
+    `white` = 2^-EV and `gamma` come from the project's exposure (engine/exposure.py)."""
     x = np.maximum(img_linear, 0.0) / float(white)
     x = (x / (x + 0.6)) * 1.6
-    return (np.clip(x, 0.0, 1.0) ** (1.0 / 1.6)).astype(np.float32)
+    y = np.clip(x, 0.0, 1.0) ** (1.0 / 1.6)
+    return (y if gamma == 1.0 else y ** (1.0 / float(gamma))).astype(np.float32)
 
 
 class MediaInspector:
@@ -80,7 +82,6 @@ class MediaInspector:
                 continue
 
             name = full.name
-            matched = False
             for pat in cls.FRAME_PATTERNS:
                 m = pat.match(name)
                 if m:
@@ -89,7 +90,6 @@ class MediaInspector:
                     delim = name[len(prefix)] if len(name) > len(prefix) and name[len(prefix)] in "_.-" else ""
                     key = (prefix, ext)
                     groups.setdefault(key, []).append((frame_num, name, num_str, delim))
-                    matched = True
                     break
 
         results = []
@@ -247,7 +247,11 @@ class MediaInspector:
             if seqs:
                 ext = p.suffix.lower().lstrip(".")
                 for s in seqs:
-                    if s.get("extension") == ext:
+                    # the sequence this file BELONGS to: a still next to another sequence stays itself (2026-12-15)
+                    pre, _, suf = Path(s.get("pattern", "")).name.partition("#")
+                    suf = suf.lstrip("#")
+                    num = p.name[len(pre):len(p.name) - len(suf)]
+                    if s.get("extension") == ext and p.name.startswith(pre) and p.name.endswith(suf) and num.isdigit():
                         meta = cls.read_metadata(s["sample_file"])
                         return {**s, **meta, "exists": True}
             meta = cls.read_metadata(str(p))
@@ -530,8 +534,10 @@ class ProxyGenerator:
         return Path(pattern)
 
     @classmethod
-    def load_frame_rgb(cls, frame_path: Union[str, Path], colorspace: str = "ACES2065-1") -> np.ndarray:
-        """Load single frame and convert to uint8 display sRGB."""
+    def load_frame_rgb(cls, frame_path: Union[str, Path], colorspace: str = "ACES2065-1",
+                       exposure: Tuple[float, float] = (0.0, 1.0)) -> np.ndarray:
+        """Load single frame and convert to uint8 display sRGB. exposure = (EV, gamma) for scene-linear EXR."""
+        white, gamma = 2.0 ** -float(exposure[0]), float(exposure[1])
         p = Path(frame_path)
         ext = p.suffix.lower()
 
@@ -545,9 +551,9 @@ class ProxyGenerator:
                 is_linear = any(term in colorspace.upper() for term in ("ACES", "LINEAR", "RAW"))
                 if is_linear:
                     if bgr.dtype == np.float16:
-                        return display_half_u8_rgb(bgr)
+                        return display_half_u8_rgb(bgr, white, gamma)
                     else:
-                        out = tonemap_plate_to_display(bgr)
+                        out = tonemap_plate_to_display(bgr, white, gamma)
                 else:
                     out = np.clip(bgr.astype(np.float32) * 255.0, 0, 255).astype(np.uint8)
                 return np.ascontiguousarray(out[..., ::-1])
@@ -570,7 +576,7 @@ class ProxyGenerator:
 
                 is_linear = any(term in colorspace.upper() for term in ("ACES", "LINEAR", "RAW"))
                 if is_linear:
-                    return tonemap_plate_to_display(rgb_linear)
+                    return tonemap_plate_to_display(rgb_linear, white, gamma)
                 else:
                     return np.clip(rgb_linear * 255.0, 0, 255).astype(np.uint8)
             except Exception:
@@ -590,13 +596,14 @@ class ProxyGenerator:
         dest_proxy_path: Union[str, Path],
         colorspace: str = "ACES2065-1",
         max_side: int = 1920,
-        jpeg_quality: int = 92
+        jpeg_quality: int = 92,
+        exposure: Tuple[float, float] = (0.0, 1.0)
     ) -> Path:
-        """Load source frame, scale down to max_side, and save as JPEG proxy."""
+        """Load source frame, scale down to max_side, save as JPEG proxy + its `.src` sidecar (what it was made of)."""
         dest = Path(dest_proxy_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
 
-        rgb = cls.load_frame_rgb(source_frame_path, colorspace=colorspace)
+        rgb = cls.load_frame_rgb(source_frame_path, colorspace=colorspace, exposure=exposure)
         h, w = rgb.shape[:2]
         scale = min(max_side / float(w), max_side / float(h), 1.0)
         target_w = max(1, round(w * scale))
@@ -609,7 +616,18 @@ class ProxyGenerator:
 
         bgr = cv2.cvtColor(resized, cv2.COLOR_RGB2BGR)
         cv2.imwrite(str(dest), bgr, [int(cv2.IMWRITE_JPEG_QUALITY), jpeg_quality])
+        try:
+            dest.with_suffix(".src").write_text(cls.proxy_ident(source_frame_path, exposure), encoding="utf-8")
+        except OSError:
+            pass
         return dest
+
+    @staticmethod
+    def proxy_ident(source_frame_path: Union[str, Path], exposure: Tuple[float, float] = (0.0, 1.0)) -> str:
+        """The source file (path + mtime) and the exposure a proxy is made from; neutral = the text used before."""
+        from engine.exposure import tag
+        p, t = Path(source_frame_path), tag(exposure)
+        return f"{p.resolve()}|{p.stat().st_mtime_ns}" + (f"|{t}" if t else "")
 
     @classmethod
     def generate_plate_proxies(
@@ -620,7 +638,8 @@ class ProxyGenerator:
         output_dir: Union[str, Path],
         colorspace: str = "ACES2065-1",
         max_side: int = 1920,
-        progress_cb: Optional[Callable[[int, int], None]] = None
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+        exposure: Tuple[float, float] = (0.0, 1.0)
     ) -> List[Path]:
         """Generate proxies for an entire frame sequence."""
         out_p = Path(output_dir)
@@ -634,7 +653,7 @@ class ProxyGenerator:
             src = cls.resolve_frame_path(plate_pattern, f)
             dest = out_p / f"p_{f:04d}.jpg"
             if src.exists():
-                cls.render_proxy_file(src, dest, colorspace=colorspace, max_side=max_side)
+                cls.render_proxy_file(src, dest, colorspace=colorspace, max_side=max_side, exposure=exposure)
                 return dest
             return None
 

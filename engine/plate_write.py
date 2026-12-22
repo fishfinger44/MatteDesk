@@ -170,14 +170,8 @@ class PlateFormat:
             if k not in _EXR_STRUCT:
                 hdr[k] = v
         hdr["channels"] = {c: Imath.Channel(pt) for c in ("R", "G", "B", "A")}
-        dt = np.float16 if str(pt) == "HALF" else np.float32
         planes = {"B": patch_bgra[..., 0], "G": patch_bgra[..., 1], "R": patch_bgra[..., 2], "A": patch_bgra[..., 3]}
-        Path(str(out_path)).parent.mkdir(parents=True, exist_ok=True)
-        o = OpenEXR.OutputFile(str(out_path), hdr)
-        try:
-            o.writePixels({c: np.ascontiguousarray(v).astype(dt).tobytes() for c, v in planes.items()})
-        finally:
-            o.close()
+        exr_io.save(str(out_path), hdr, planes)
 
 
 def plate_format(sample: Optional[PathLike], w: int, h: int) -> Optional[PlateFormat]:

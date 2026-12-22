@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterator, List, Optional, Sequence
 
 _SINGLE_THREAD_ENV = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+_EXR_THREADS_ENV = "MD_EXR_THREADS"       # engine/exr_io.set_threads: no extra library threads in the children
 _env_lock = threading.Lock()
 
 
@@ -78,6 +79,9 @@ def default_workers(per_worker_bytes: int = 0) -> int:
 
 def _worker_init() -> None:
     import cv2
+    os.environ[_EXR_THREADS_ENV] = "0"
+    from engine.exr_io import set_threads     # already imported with the job's module, or imported now
+    set_threads()
     cv2.setNumThreads(1)
 
 

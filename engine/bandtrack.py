@@ -135,7 +135,7 @@ def track_positions(points: Sequence[Dict[str, Any]], frames: Sequence[int], tra
                 continue
             j = qi[(p["id"], k)]
             tx, ty, seen = float(tracks[i, j, 0]), float(tracks[i, j, 1]), bool(vis[i, j])
-            # the key's own position moved by the track's displacement from its query (SD160_150 2026-11-24: the raw
+            # the key's own position moved by the track's displacement from its query (SH160_150 2026-11-24: the raw
             # track of an inset query sits up to 60 px inside the object, and snapping THAT to the nearest outline put
             # the point on another part of the outline – one frame of a stop-motion pair cut VideoMaMa's soft edge
             # over the whole side while its twin, the key frame, did not); without an inset the two are the same

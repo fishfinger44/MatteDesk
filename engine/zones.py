@@ -842,7 +842,7 @@ def _disk_k(r: int) -> np.ndarray:
 
 def outline_band(core: np.ndarray, out_px: int, in_px: int, whole: bool = False, crop: bool = True) -> np.ndarray:
     """Pixels within out_px outside the core edge or within in_px inside it (`whole`: the whole core inside).
-    `crop` (2026-11-20, SD160_020: the 81 px dilation of a 6K frame took ~1 s per frame, previews and „Zastosuj”):
+    `crop` (2026-11-20, SH160_020: the 81 px dilation of a 6K frame took ~1 s per frame, previews and „Zastosuj”):
     the morphology runs on the core's bbox + the kernels' reach (engine/bandsys.crop_slices) – the same pixels: the
     dilation never reaches past out_px, the erosion kernel never meets the crop border (tests/test_band_lines_crop.py)."""
     if crop:

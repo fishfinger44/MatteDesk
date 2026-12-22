@@ -284,6 +284,14 @@
     // „Wtopienie wcięcia” keeps that much core around the middle of each part (0 = nothing of the core is left)
     const whole = !!me.whole_core;
     el.insertAdjacentHTML('beforeend', `<label class="chk band-whole" title="Pas obejmuje CAŁY rdzeń: model (MatAnyone2 / VideoMaMa / ViTMatte / LTX-2.5) zastępuje rdzeń wszędzie, także jasne prześwity między włosami, które SAM 3.1 zalał. Wewnętrzną krawędzią pasa jest wtedy środek maski – „Wtopienie wcięcia” mówi, ile rdzenia zostaje wtopione w wynik modelu wokół środka (0 = nic, decyduje model); niebieski wąs punktu pasa zmienia to wtopienie lokalnie. Dobre dla włosów jako osobnego obiektu. ${own ? 'Ten etap (własny pas).' : 'Wspólny pas – zmiana = ↻ we wszystkich etapach na wspólnym pasie.'}"><input type="checkbox" data-bwhole="1"${whole ? ' checked' : ''} title="Wcięcie: cały rdzeń (wł. / wył.)"> ${tr('Wcięcie: cały rdzeń')}</label>`);
+    // „Popraw clear plate'em” (user decision 2026-12-14): one switch per stage, only with a clear plate loaded
+    if (d.clear_plate) {
+      const st = bkey.startsWith('zone:') ? 'vitmatte' : bkey;
+      const tip = 'Porównuje krawędź gotowego wyniku z clear plate\'em: miękki brzeg, który model uciął, wraca, a piksele równe clear plate\'owi znikają. Działa w pasie krawędzi i tylko tam, gdzie obiekt jest jaśniejszy od tła – na jasnym tle zostaje wynik modelu. Liczy się bez modelu jako osobna wersja; odznaczenie wraca do wyniku modelu. Następne liczenia tego etapu poprawią się same.';
+      el.insertAdjacentHTML('beforeend', `<div class="band-clearfix"><label class="chk"><input type="checkbox" data-bclear="1"${(d.clear_fix || {})[st] ? ' checked' : ''} title="Popraw clear plate'em (wł. / wył.)"> ${tr("Popraw clear plate'em")}</label>${window.UI ? window.UI.infoBtn('band-clearfix', "Popraw clear plate'em") : ''}</div>`);
+      if (window.UI) window.UI.infoText('band-clearfix', { title: "Popraw clear plate'em", html: tip });
+      el.querySelector('[data-bclear]').addEventListener('change', (e) => setClearFix(bkey, e.target, after));
+    }
     const pal = el.closest('.pts-palette, .zone-palette, .zp-body') || document;
     pal.querySelectorAll('.band-in-row').forEach((r) => {
       r.classList.toggle('whole-off', whole);
@@ -302,6 +310,18 @@
     for (const c of copyEls || []) if (c) c.style.display = own ? '' : 'none';
     el.querySelectorAll('[data-bm]').forEach((b) => b.addEventListener('click', () => setMode(bkey, b.dataset.bm, after)));
     el.querySelector('[data-bwhole]').addEventListener('change', (e) => setWhole(bkey, e.target.checked, after));
+  }
+  async function setClearFix(bkey, box, after) {
+    const on = box.checked; box.disabled = true;
+    try {
+      const r = await H.api('PUT', `/api/object/${obj()}/clear_fix`, { stage: bkey, on });
+      H.clearOverlays(); dirty(); await reloadStage(); if (H.loadRuns) await H.loadRuns().catch(() => {});
+      V().render();
+      H.status(!r.runs.length ? (on ? 'Popraw clear plate\'em: zadziała przy następnym liczeniu tego etapu' : 'Popraw clear plate\'em: wyłączone')
+        : on ? `Krawędź poprawiona clear plate'em (${r.runs.join(', ')})` : `Wynik modelu bez poprawki (${r.runs.join(', ')})`, 'ok');
+    } catch (e) { box.checked = !on; H.toast(`${e.message || e}`, 6000); }
+    box.disabled = false;
+    if (after) after(); else renderMode();
   }
   async function setWhole(bkey, on, after) {
     try {

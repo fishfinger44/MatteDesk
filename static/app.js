@@ -298,7 +298,7 @@ class MatteDeskViewer {
         this.compare.bg.color = e.target.value; this.compare.bg.checker = false;
         if (!this._bgRaf) this._bgRaf = requestAnimationFrame(() => { this._bgRaf = 0; this.render(); });
       });
-      bgColor.addEventListener('change', () => { saveBg(); this.syncCompareUi(); this.render(); });
+      bgColor.addEventListener('change', () => { saveBg(); this.syncCompareUi(); this.updateHudMode(); this.render(); });   // the label names the colour
     }
     // the comparison row under the header starts where the "Plate:" pill starts (user request 2026-10-15);
     // the pill folded into the "⋯" menu (narrow window) -> the row starts at the left edge
@@ -366,24 +366,29 @@ class MatteDeskViewer {
     };
 
     // pointer events + capture (user report 2026-11-15: a tablet pen could not drag the playhead – the browser took the
-    // pen drag as a scroll gesture, cancelled it and sent no mousemove); index.css: #timelineTrack touch-action: none
-    this.timelineTrack.addEventListener('pointerdown', (e) => {
+    // pen drag as a scroll gesture, cancelled it and sent no mousemove); index.css: .timeline-track-container touch-action: none
+    // the whole timeline scrubs, not only the lower track (user 2026-12-16: a grab on the keys / life lane moves the
+    // playhead too); what has its own click or drag keeps it: key marks of every lane, the brackets, the crop segments,
+    // the card rows of Cleanup 3D
+    const area = document.getElementById('timelineTrackContainer') || this.timelineTrack;
+    const OWN = '.wa-handle, .life-handle:not(.readonly), .key-mark, .zone-key, .band-key, .seg, .c3-tl';
+    area.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (e.target.closest && e.target.closest('.wa-handle')) return;   // the work-area brackets drag themselves
+      if (e.target.closest && e.target.closest(OWN)) return;
       isScrubbing = true;
-      try { this.timelineTrack.setPointerCapture(e.pointerId); } catch (er) { /* capture unsupported */ }
+      try { area.setPointerCapture(e.pointerId); } catch (er) { /* capture unsupported */ }
       e.preventDefault();
       handleScrub(e);
     });
-    this.timelineTrack.addEventListener('pointermove', (e) => {
+    area.addEventListener('pointermove', (e) => {
       if (isScrubbing) handleScrub(e);
     });
     const endScrub = (e) => {
       isScrubbing = false;
-      try { this.timelineTrack.releasePointerCapture(e.pointerId); } catch (er) { /* not captured */ }
+      try { area.releasePointerCapture(e.pointerId); } catch (er) { /* not captured */ }
     };
-    this.timelineTrack.addEventListener('pointerup', endScrub);
-    this.timelineTrack.addEventListener('pointercancel', endScrub);
+    area.addEventListener('pointerup', endScrub);
+    area.addEventListener('pointercancel', endScrub);
 
     // Alt held = the hand (pan) in every stage: tracked from the keyboard too – a pen event does not always carry altKey
     // (user report 2026-11-20: Alt + pen drag did not pan). window.mdAltHeld(e) is the one test for the tools.
@@ -1202,7 +1207,7 @@ class MatteDeskViewer {
       // „cleaned” names its version (user 2026-11-12, like the mask label of the cut-out stages)
       const cl = this.activePlate === 'cleaned' && window.MD_CLEANUP && window.MD_CLEANUP.shownLabel ? window.MD_CLEANUP.shownLabel() : null;
       const out = cl && cl.frames && cl.frames.length && (this.currentFrame < cl.frames[0] || this.currentFrame > cl.frames[1]);
-      parts.push(`${this.activePlate}${cl ? ` · ${cl.text}${out ? ` – poza zakresem: brak klatki F${this.currentFrame}` : ''}` : ''}${this.alignedPreview && this.activePlate !== 'beauty' ? ' · po dopasowaniu' : ''}`);
+      parts.push(`${window.MD.plateHud ? window.MD.plateHud(this.activePlate, this.alignedPreview) : this.activePlate}${cl ? ` · ${cl.text}${out ? ` – poza zakresem: brak klatki F${this.currentFrame}` : ''}` : ''}`);
       const refName = this.isBgRef() ? this.bgRefLabel() : ref;
       const names = { comp: `wycięcie na tle: ${refName}`, ab: `A/B (C = ${refName})`, wipe: `wipe ${refName} – przeciągnij linię`, diff: 'różnica ×' + this.compare.gain, edges: `kontury ${ref}` };
       if (names[this.compare.mode]) parts.push(names[this.compare.mode]);
@@ -1312,8 +1317,8 @@ class MatteDeskViewer {
     const img = new Image();
     const gen = this.projectGen || 0;
     img.crossOrigin = 'anonymous';
-    const view = this.viewParam(plate, aligned);
-    img.src = `/api/frame/${frameNum}?plate=${encodeURIComponent(plate)}${aligned ? '&aligned=1' : ''}${view ? `&view=${encodeURIComponent(view)}` : ''}&g=${gen}.${(this.plateRev || {})[plate] || 0}`;
+    const view = this.viewParam(plate, aligned), lx = this.liveParam(plate, aligned);
+    img.src = `/api/frame/${frameNum}?plate=${encodeURIComponent(plate)}${aligned ? '&aligned=1' : ''}${view ? `&view=${encodeURIComponent(view)}` : ''}${lx ? `&ev=${lx.ev}&gamma=${lx.gamma}` : ''}&g=${gen}.${(this.plateRev || {})[plate] || 0}`;
     // a request that never answers (the server restarted under an open page, user report 2026-10-24: „Wczytywanie
     // klatki 78…” for ever) must not keep the frame locked: after 20 s it is asked again (once per load call)
     const watchdog = setTimeout(() => {
@@ -1373,7 +1378,14 @@ class MatteDeskViewer {
 
   frameKey(plate, frameNum, aligned) {
     const al = aligned === undefined ? (plate !== 'beauty' && this.alignedPreview) : aligned;
-    return `${plate}${al ? '_al' : ''}${this.viewParam(plate, al) ? `_v${this.profileView}` : ''}_${frameNum}`;
+    const x = this.liveParam(plate, al);
+    return `${plate}${al ? '_al' : ''}${this.viewParam(plate, al) ? `_v${this.profileView}` : ''}${x ? `_x${x.ev}_${x.gamma}` : ''}_${frameNum}`;
+  }
+  // EV / gamma sliders moved but not applied yet (static/exposure.js): these plates are shown straight from the EXR
+  liveParam(plate, aligned) {
+    const x = this.liveExposure;
+    if (!x || aligned || this.viewParam(plate, aligned) || /^(bg|depth)/.test(plate)) return null;
+    return (/^backlit/.test(plate) ? 'backlit' : 'beauty') === x.group ? x : null;
   }
   // the plate through a colour profile curve (stage 0 „Podgląd przez profil”, 2026-11-20): view only – the models keep
   // the PlateToDisplay image; not for the aligned preview nor the target background
@@ -1414,6 +1426,7 @@ class MatteDeskViewer {
       beauty: 'Beauty Plate (X1)',
       cleanplate: 'Clean Plate (03 / Background)',
       clean_plate: 'Clean Plate (03 / Background)',
+      cleanplate_align: 'Clear plate · wyrównany (_align)',
       backlit: 'Backlit Plate (X2 / Silhouette)',
       depth: 'Depth Plate'
     };
@@ -1619,6 +1632,7 @@ class MatteDeskViewer {
   tilesWanted(img) {
     img = img || this.getCurrentImage();
     if (!img || !this.projectLoaded || !this.projectData) return false;
+    if (this.liveParam(this.activePlate || 'beauty', false)) return false;   // EV / gamma not applied yet: tiles have the saved one
     if (this.compare.mode !== 'none' || ((this.activePlate || 'beauty') !== 'beauty' && this.alignedPreview)) return false;   // comparisons / "po dopasowaniu": proxy only
     return this.zoom > 1.0 && this.plateScale(img) > 1.0;
   }

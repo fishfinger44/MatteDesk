@@ -27,7 +27,7 @@ def test_settings_validation_and_band_defaults():
     s = V.vmm_settings()
     assert s["base"] == "core" and s["reach_px"] == BD["out_px"] and s["inset_px"] == BD["in_px"]
     assert s["feather_px"] == BD["inset_feather_px"] and s["outer_feather_px"] == BD["outer_feather_px"]
-    assert s["batch"] == 24 and s["overlap"] == 8 and "protect" not in s and "protect_px" not in s
+    assert s["batch"] == s["overlap"] == s["max_side"] == "auto" and "protect" not in s and "protect_px" not in s
     s = V.vmm_settings({"videomama": {"base": "x", "protect_px": 5, "max_side": 1283, "batch": 2, "overlap": 99,
                                       "offload": "?", "reach_px": -4, "inset_px": None}})
     assert s["base"] == "core" and s["max_side"] == 1280 and s["batch"] == 4 and "protect_px" not in s
@@ -109,6 +109,55 @@ def test_models_status(tmp_path):
         p.write_bytes(b"x")
     st = {m["file"]: m["present"] for m in V.models_status(tmp_path)}
     assert st["unet/config.json"] and not st["unet/diffusion_pytorch_model.safetensors"]   # too small = missing
+
+
+# ----------------------------------------------------------------------------- auto (user 2026-12-15)
+def test_auto_follows_the_card():
+    s = V.vmm_settings()
+    full = {"max_side": 1280, "batch": 24, "overlap": 8}
+    got = lambda **k: {x: V.resolve_auto(s, **k)[x] for x in full}
+    assert got() == full and got(card=23.99) == got(card=48.0) == full          # unknown card / 24 GB and more
+    assert got(card=23.99, others_gb=2.09) == full                              # the desktop as it was when measured
+    sides = [got(card=c, offload=c < 18.6)["max_side"] for c in (4, 6, 8, 12, 16, 24)]
+    assert sides == sorted(sides) and sides[0] == V.AUTO_MIN_SIDE and 512 <= sides[2] < sides[4] < 1280
+    assert got(card=23.99, others_gb=10.0)["max_side"] < 1024                    # Nuke holds 10 GB now
+    for c in (6, 8, 12, 16):
+        assert got(card=c, offload=True)["batch"] == 24                         # memory does not depend on the batch
+    h = V.resolve_auto(V.vmm_settings({"videomama": {"max_side": 1536, "batch": 12}}), card=8.0)
+    assert (h["max_side"], h["batch"], h["overlap"]) == (1536, 12, 4)           # chosen by hand stays; overlap follows
+
+
+def test_auto_keeps_old_results_current():
+    old = V.vmm_settings({"videomama": {"max_side": 1280, "batch": 24, "overlap": 8}})
+    auto, other = V.vmm_settings(), V.vmm_settings({"videomama": {"max_side": 768}})
+    for fn in (V.model_sig, V.settings_sig):
+        assert V.sig_matches(fn, auto, fn(old)) and V.sig_matches(fn, auto, fn(auto)) and V.sig_matches(fn, old, fn(old))
+        assert not V.sig_matches(fn, auto, fn(other)) and not V.sig_matches(fn, other, fn(auto))
+        assert not V.sig_matches(fn, old, fn(auto))      # auto may have run lower: a fixed number = compute
+
+
+def test_auto_goes_lower_after_out_of_memory(tmp_path, monkeypatch):
+    def gen(settings):
+        g = V.VideoMaMa(object(), tmp_path / "io", V.vmm_settings({"videomama": settings}), None)
+        tried = []
+
+        def batches_(tag, prep):
+            tried.append((prep["res"], prep["img"][0].shape[:2]))
+            if prep["res"] > 600:
+                raise RuntimeError("VideoMaMa nie powiódł się: Brak pamięci GPU dwa razy z rzędu")
+            return ["ok"]
+        monkeypatch.setattr(g, "_run_batches", batches_)
+        return g, tried
+    imgs, masks = [np.full((1000, 1000, 3), 0.5, np.float32)], [_disc(1000, 1000, 100)]
+    g, tried = gen({})
+    ahead = g.prepare(imgs, masks)                                # the next segment, already prepared at 1000 px
+    assert g.run_prepared("a", g.prepare(imgs, masks)) == ["ok"] and [t[0] for t in tried] == [1000, 704, 512]
+    assert tried[-1][1] == (512, 512) and [e["side"] for e in g.log] == [704, 512]
+    assert g.run_prepared("b", ahead) == ["ok"] and tried[-1][0] == 512 and len(tried) == 4
+    g, tried = gen({"max_side": 1280})                            # a resolution chosen by hand is never changed
+    with pytest.raises(RuntimeError):
+        g.run_prepared("a", g.prepare(imgs, masks))
+    assert len(tried) == 1
 
 
 # ----------------------------------------------------------------------------- mock Comfy

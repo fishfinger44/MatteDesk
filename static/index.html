@@ -76,7 +76,7 @@
         <span class="pill-value" id="shotResDisplay">----x----</span>
       </div>
       <div class="compare-inner" id="compareInner">
-        <div class="plate-selector-pill in-compare" id="plateSelectorPill" data-fold-name="wybór plate'u" title="Który plate oglądasz. Wycinanie zawsze na beauty; backlit / clear plate służą tylko do porównania i dopasowania">
+        <div class="plate-selector-pill in-compare" id="plateSelectorPill" data-fold-name="wybór plate'u" title="Który plate oglądasz. Z którego plate'u liczy się obiekt, wybierasz obok jego nazwy (Rdzeń z / Krawędź z)">
           <label for="plateSelect" class="plate-select-label">Plate:</label>
           <select id="plateSelect" class="plate-select-dropdown">
             <option value="beauty">Beauty Plate</option>
@@ -86,6 +86,17 @@
             <option value="beauty">Beauty Plate</option>
           </select>
           <button type="button" class="plate-manage-btn" id="openPlatesModalBtn" title="Zarządzaj plate'ami ujęcia (dodaj lub zaktualizuj; też tło docelowe BG)">⚙️</button>
+        </div>
+        <!-- EV + gamma of the picture shown and given to the models (static/exposure.js, user decision 2026-12-21) -->
+        <div class="exposure-ctl" id="exposureCtl" hidden>
+          <button type="button" class="exp-menu" id="expMenu" title="Ekspozycja: EV i gamma">EV 0.0 · γ 1.00</button>
+          <div class="exp-body" id="expBody">
+            <div class="exp-row"><span class="exp-lab">EV</span><input type="range" id="expEv" min="-8" max="8" step="0.1" value="0" title="Ekspozycja w EV (dwuklik = 0)"></div>
+            <div class="exp-row"><span class="exp-lab">γ</span><input type="range" id="expGamma" min="0.2" max="4" step="0.05" value="1" title="Gamma (dwuklik = 1)"></div>
+            <button type="button" class="exp-btn" id="expReset" title="Wróć do 0 EV i gammy 1">↺</button>
+            <button type="button" class="exp-btn exp-apply" id="expApply" title="Daj ten obraz modelom (SAM 3.1 i silniki krawędzi) i przelicz proxy w tle" disabled>Zastosuj</button>
+            <span id="expInfo"></span>
+          </div>
         </div>
         <span class="cmp-title muted">Porównanie:</span>
         <span class="cmp-bg" id="cmpBgCtl" hidden>
@@ -571,6 +582,8 @@
   <script src="/static/mergematte.js"></script>
   <script src="/static/finaltouch.js"></script>
   <script src="/static/stage0.js"></script>
+  <script src="/static/exposure.js"></script>
+  <script src="/static/picture.js"></script>
   <script src="/static/plate_repair.js"></script>
   <script src="/static/depth.js"></script>
   <script src="/static/jobs.js"></script>

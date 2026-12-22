@@ -69,6 +69,12 @@ MIN_EVAL_POINTS = 6    # control points a global model's residual needs; fewer =
 NO_TEXTURE = "no_texture"   # frame status: the static area (after the exclusions) had no texture - nothing was measured
 
 
+# clear-plate difference on a mostly black frame (compute_static_mask; the same numbers in engine/align_gpu_worker.py)
+LIT_FRAC = 0.1        # lit = brighter than this share of the clear plate's p95
+LIT_KEPT_MIN = 0.1    # less than this share of the lit area left by the absolute threshold = it took the set for an object
+LIT_REL_MIN, LIT_REL_MAX = 0.15, 0.5   # limits of the relative threshold (share of the pixel's own brightness)
+
+
 def phase_correlate(a: np.ndarray, b: np.ndarray, win: Optional[np.ndarray] = None) -> Tuple[Tuple[float, float], float]:
     """cv2.phaseCorrelate without side effects. With a window, OpenCV (4.11) multiplies BOTH inputs by it in place:
     whole feature maps came out windowed (ECC and residuals then ran on them) and views of overlapping patches
@@ -155,12 +161,21 @@ class AlignmentReport:
         return cls(**data_copy)
 
 
+PLATE_REPLACED = "Plate podmieniono po pomiarze – zmierz ponownie."
+
+
 def stale_report_reason(data: Dict[str, Any], work_dir: Optional[Path] = None) -> str:
     """Why a saved Align_<plate>.json must be measured again ("" = current). Same rules as `AlignmentReport.from_dict`,
     which silently drops the local part of such reports (the preview then shows only the global model).
     With `work_dir`: also when a mask 1+2 the measurement excluded has changed since (align_v2 step 1)."""
     frames = data.get("frames", []) or []
     ex = data.get("exclusions") or {}
+    measured = (data.get("checks") or {}).get("aux_pattern")
+    if work_dir is not None and measured:       # the clear plate was replaced after the measurement (user 2026-12-15)
+        from engine.align_state import current_plates
+        now_p = current_plates(Path(work_dir)).get(data.get("plate_name") or "")
+        if now_p and Path(now_p) != Path(measured):
+            return PLATE_REPLACED
     if work_dir is not None and ex.get("object_sigs"):
         from engine.align_exclude import object_sigs
         now = object_sigs(Path(work_dir), list(ex["object_sigs"]))
@@ -297,7 +312,9 @@ def compute_static_mask(
         scale_exp = np.median(b_luma[mask > 0.5]) / max(1e-4, np.median(a_luma[mask > 0.5]))
         # Blur first: a few-px misalignment of textured background must not look like an object
         sig = max(2.0, 8.0 * scale)
-        diff = np.abs(cv2.GaussianBlur(b_luma, (0, 0), sig) - cv2.GaussianBlur(a_luma * scale_exp, (0, 0), sig))
+        b_blur = cv2.GaussianBlur(b_luma, (0, 0), sig)
+        a_blur = cv2.GaussianBlur(a_luma * scale_exp, (0, 0), sig)
+        diff = np.abs(b_blur - a_blur)
         # Robust outlier threshold (median + 6 sigma via MAD); a fixed percentile would always cut a
         # fixed share of the frame even when there is no object at all
         vals = diff[mask > 0.5] if (mask > 0.5).any() else diff.ravel()
@@ -309,6 +326,21 @@ def compute_static_mask(
         kernel_size = max(5, int(round(40 * scale)))
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
         fg_dilated = cv2.dilate(fg_mask, kernel)
+        # A mostly black frame with a lit set (SH180_030, user 2026-12-15): median and MAD are the black's, so the whole
+        # lit ground (a few % of light difference) became "the object" and only textureless black was left. When the
+        # difference removes nearly all of the lit area, the lit pixels are judged relative to their own brightness.
+        # GPU twin: engine/align_gpu_worker.static_mask - keep both the same.
+        sel = mask > 0.5
+        if sel.any():
+            bright = a_blur > LIT_FRAC * float(np.percentile(a_blur[sel], 95))
+            lit = sel & bright
+            if lit.any() and float((fg_dilated[lit] == 0).mean()) < LIT_KEPT_MIN:
+                ratio = b_blur / np.maximum(a_blur, 1e-6)
+                ratio = np.abs(ratio / max(1e-6, float(np.median(ratio[lit]))) - 1.0)
+                r_med = float(np.median(ratio[lit]))
+                r_mad = 1.4826 * float(np.median(np.abs(ratio[lit] - r_med)))
+                r_thr = min(max(r_med + 6.0 * r_mad, LIT_REL_MIN), LIT_REL_MAX)
+                fg_dilated = cv2.dilate(np.where(bright, ratio > r_thr, fg_mask > 0).astype(np.uint8), kernel)
         mask[fg_dilated > 0] = 0.0
 
     # 4. User mask if supplied
@@ -317,6 +349,35 @@ def compute_static_mask(
         mask *= (u_scaled > 0.5).astype(np.float32)
 
     return mask
+
+
+SOFT_ERODE, SOFT_SIGMA = 25, 6.0   # work-scale px: soft edge of the static mask in the whole-frame correlation
+EVAL_PATCH = 32                    # work-scale px: patch of the global model's residual (GlobalAligner.patch_shifts)
+REFINE_NEAR_PX = 1.0               # work-scale px: patches agreeing with the dominant shift (refine_translation)
+BETTER_MODEL = 0.75                # a richer model replaces a simpler one only with a median residual under this share of its
+
+
+def dominant_shift(d: np.ndarray) -> np.ndarray:
+    """The shift most patches agree on: the median, then the median of the patches near it (3x) - a defocused foreground or
+    light spots that moved between the takes do not pull it. Numpy on both devices (copy in align_gpu_worker.py)."""
+    c = np.median(d, axis=0)
+    for _ in range(3):
+        near = np.hypot(d[:, 0] - c[0], d[:, 1] - c[1]) < REFINE_NEAR_PX
+        if int(near.sum()) < MIN_EVAL_POINTS:
+            break
+        c = np.median(d[near], axis=0)
+    return c
+
+
+def soft_window(static_mask: np.ndarray) -> np.ndarray:
+    """The static mask with a soft edge. A hard one is the same step in both plates: the correlation locked onto the mask
+    and answered "shift 0, response 0.97" for a clear plate 3 px off (SH180_030 F88, user 2026-12-15).
+    GPU twin: engine/align_gpu_worker.soft_window."""
+    m = static_mask.astype(np.float32)
+    core = cv2.erode(m, np.ones((SOFT_ERODE, SOFT_ERODE), np.uint8))
+    if float(core.sum()) < 0.25 * float(m.sum()):     # thin static areas: no erosion, they would be gone
+        core = m
+    return cv2.GaussianBlur(core, (0, 0), SOFT_SIGMA) * m
 
 
 class GlobalAligner:
@@ -338,7 +399,7 @@ class GlobalAligner:
         dy > 0 means aux feature is below beauty.
         """
         h, w = feat_beauty.shape[:2]
-        win = cv2.createHanningWindow((w, h), cv2.CV_32F) * static_mask
+        win = cv2.createHanningWindow((w, h), cv2.CV_32F) * soft_window(static_mask)
 
         # cv2.phaseCorrelate(src1, src2, window): computes shift that moves src1 onto src2
         (dx_s, dy_s), resp = phase_correlate(feat_aux, feat_beauty, win)
@@ -381,36 +442,53 @@ class GlobalAligner:
         else:
             return 0.0, 0.0
 
-        # Sample edge control points
-        edge_mask = (static_mask > 0.5) & (feat_beauty > 0.05)
-        step = max(12, int(round(24 * self.scale)))
-        gy, gx = np.mgrid[step // 2:h:step, step // 2:w:step]
-        valid = edge_mask[gy, gx]
-        if int(valid.sum()) < MIN_EVAL_POINTS:
-            return float("nan"), float("nan")     # no texture under the static area: NOT a 0 px residual
-
-        pts = np.column_stack([gx[valid].ravel(), gy[valid].ravel()])
-        residuals = []
-        patch_r = 10
-        for x, y in pts:
-            if patch_r <= x < w - patch_r and patch_r <= y < h - patch_r:
-                p_b = feat_beauty[y - patch_r:y + patch_r + 1, x - patch_r:x + patch_r + 1]
-                p_w = warped_aux[y - patch_r:y + patch_r + 1, x - patch_r:x + patch_r + 1]
-                if np.std(p_b) > 0.02:
-                    (p_dx, p_dy), p_r = cv2.phaseCorrelate(p_w, p_b)
-                    if p_r > 0.1 and not math.isnan(p_dx) and not math.isnan(p_dy):
-                        res_px = math.hypot(p_dx, p_dy) / self.scale
-                        residuals.append(res_px)
-
-        if len(residuals) < MIN_EVAL_POINTS:
+        shifts = self.patch_shifts(warped_aux, feat_beauty, static_mask)
+        if len(shifts) < MIN_EVAL_POINTS:
             # 2026-11-03: used to fall back to the feature difference (a few flat patches said "0.1 px" on an
             # empty static area, _fotage_testy with every object excluded) - an unmeasured frame says so instead
-            return float("nan"), float("nan")
+            return float("nan"), float("nan")     # no texture under the static area: NOT a 0 px residual
+        res_arr = np.hypot(shifts[:, 0], shifts[:, 1]) / self.scale
+        return float(np.median(res_arr)), float(np.percentile(res_arr, 95))
 
-        res_arr = np.array(residuals, dtype=np.float32)
-        med_err = float(np.median(res_arr))
-        max_err = float(np.percentile(res_arr, 95))
-        return med_err, max_err
+    def patch_shifts(self, feat_aux: np.ndarray, feat_beauty: np.ndarray, static_mask: np.ndarray,
+                     d0: Tuple[float, float] = (0.0, 0.0)) -> np.ndarray:
+        """(N, 2) shifts aux -> beauty (work px), searched around `d0`, of textured patches on a grid of the static area: Hanning-window
+        phase correlation + Gauss-Newton. The old 21 px patches without a window correlated their own borders and said
+        ~0.12 px for ANY shift, also for a plate moved by 8 px (user 2026-12-15)."""
+        h, w = feat_beauty.shape[:2]
+        half = EVAL_PATCH // 2
+        step = max(12, int(round(24 * self.scale)))
+        win = cv2.createHanningWindow((EVAL_PATCH, EVAL_PATCH), cv2.CV_32F)
+        out = []
+        for y in range(step // 2, h, step):
+            for x in range(step // 2, w, step):
+                if not (half <= x < w - half and half <= y < h - half) or not (static_mask[y, x] > 0.5 and feat_beauty[y, x] > 0.05):
+                    continue
+                p_b = feat_beauty[y - half:y + half, x - half:x + half]
+                if not float(np.std(p_b)) > 0.02:
+                    continue
+                p_a = cv2.getRectSubPix(feat_aux, (EVAL_PATCH, EVAL_PATCH), (x - 0.5 - d0[0], y - 0.5 - d0[1]))
+                (rx, ry), resp = phase_correlate(p_a - float(p_a.mean()), p_b - float(p_b.mean()), win)
+                if not (resp > 0.1) or not (math.isfinite(rx) and math.isfinite(ry)):
+                    continue
+                dx, dy = LocalPatchAligner._refine_translation(feat_aux, p_b, x, y, d0[0] + rx, d0[1] + ry, win)
+                if not (math.hypot(dx - d0[0] - rx, dy - d0[1] - ry) <= REFINE_NEAR_PX):   # ran away (light spots)
+                    dx, dy = d0[0] + rx, d0[1] + ry
+                if math.isfinite(dx) and math.isfinite(dy) and max(abs(dx - d0[0]), abs(dy - d0[1])) <= EVAL_PATCH / 4:
+                    out.append((dx, dy))
+        return np.array(out, np.float64).reshape(-1, 2)
+
+    def refine_translation(self, feat_aux: np.ndarray, feat_beauty: np.ndarray, static_mask: np.ndarray,
+                           dx: float, dy: float) -> Tuple[float, float]:
+        """The whole-frame translation (plate px) moved onto the shift most patches agree on (`dominant_shift`)."""
+        if not (math.isfinite(dx) and math.isfinite(dy)):
+            return dx, dy
+        # measured on the aux as it is (no resampled copy: its interpolation biased the answer by ~0.1 px)
+        d = self.patch_shifts(feat_aux, feat_beauty, static_mask, (dx * self.scale, dy * self.scale))
+        if len(d) < MIN_EVAL_POINTS:
+            return dx, dy
+        c = dominant_shift(d) / self.scale
+        return float(c[0]), float(c[1])
 
     _ECC_MOTION = {"similarity": cv2.MOTION_EUCLIDEAN, "affine": cv2.MOTION_AFFINE, "homography": cv2.MOTION_HOMOGRAPHY}
 
@@ -490,6 +568,7 @@ class GlobalAligner:
         """
         # Step 1: Translation
         dx, dy, resp = self.measure_translation(feat_aux, feat_beauty, static_mask)
+        dx, dy = self.refine_translation(feat_aux, feat_beauty, static_mask, dx, dy)
         trans_params = {"dx": dx, "dy": dy, "response": resp}
         res_med, res_max = self.evaluate_model_residual(
             feat_aux, feat_beauty, static_mask, "translation", trans_params
@@ -498,6 +577,12 @@ class GlobalAligner:
         if res_med < 0.3 and res_max < 0.75:
             return "translation", trans_params, res_med, res_max
 
+        # none good enough: the one with the smallest residual, a richer model only when clearly better (user 2026-12-15: a
+        # loose homography used to win over the right translation)
+        best = ("translation", trans_params, res_med, res_max)
+
+        def better(cand):
+            return cand if math.isfinite(cand[2]) and not cand[2] >= BETTER_MODEL * best[2] else best
         init = (dx, dy) if math.isfinite(dx) and math.isfinite(dy) else (0.0, 0.0)
         models: Dict[str, Any] = {}
 
@@ -528,6 +613,7 @@ class GlobalAligner:
             )
             if s_med < 0.3 and s_max < 0.75:
                 return "similarity", s_params, s_med, s_max
+            best = better(("similarity", s_params, s_med, s_max))
 
         # Step 3: Affine
         M = model("affine")
@@ -538,6 +624,7 @@ class GlobalAligner:
             )
             if a_med < 0.3 and a_max < 0.75:
                 return "affine", a_params, a_med, a_max
+            best = better(("affine", a_params, a_med, a_max))
 
         # Step 4: Homography
         H = model("homography")
@@ -546,11 +633,10 @@ class GlobalAligner:
             h_med, h_max = self.evaluate_model_residual(
                 feat_aux, feat_beauty, static_mask, "homography", h_params
             )
-            # returned even above the threshold (with the residual as the warning)
-            return "homography", h_params, h_med, h_max
-
-        # Default fallback to translation
-        return "translation", trans_params, res_med, res_max
+            if h_med < 0.3 and h_max < 0.75:
+                return "homography", h_params, h_med, h_max
+            best = better(("homography", h_params, h_med, h_max))
+        return best   # above the threshold: the residual is the warning
 
 
 class LocalPatchAligner:
@@ -756,6 +842,7 @@ def write_stmap(map_x: np.ndarray, map_y: np.ndarray, out_exr_path: Path) -> Non
         u = (map_x + 0.5) / w,   v = (h - 1 - map_y + 0.5) / h   (Nuke: pixel centre +0.5, origin bottom-left)."""
     import OpenEXR
     import Imath
+    from engine import exr_io
 
     h, w = map_x.shape
     u = (np.asarray(map_x, np.float32) + 0.5) / float(w)
@@ -770,9 +857,7 @@ def write_stmap(map_x: np.ndarray, map_y: np.ndarray, out_exr_path: Path) -> Non
         "G": Imath.Channel(Imath.PixelType(Imath.PixelType.FLOAT))
     }
 
-    exr_out = OpenEXR.OutputFile(str(out_exr_path), header)
-    exr_out.writePixels({"R": u.tobytes(), "G": v.tobytes()})
-    exr_out.close()
+    exr_io.save(out_exr_path, header, {"R": u, "G": v})
 
 
 def refine_local_offsets(feat_beauty: np.ndarray, feat_aux: np.ndarray, pts: np.ndarray, disp: np.ndarray,
@@ -991,7 +1076,6 @@ class LocalTemporalAligner:
 
         # grid every `grid_spacing` plate px, expressed in work-scale pixels
         grid = self.patch.generate_grid_points(mask_s, scale=s) * s
-        patch_px = max(16, int(round(LOCAL_PATCH_PX * s)) // 2 * 2)
         anchors = self.anchors(T)
         if anchor_masks is not None and len(anchor_masks) != len(anchors):
             raise ValueError(f"anchor_masks: {len(anchor_masks)} masks for {len(anchors)} anchors")
@@ -1153,6 +1237,13 @@ def detect_camera_lock(frames: List[AlignmentFrameResult], plate_w: int, plate_h
     return {"mode": mode, "locked": bool(locked), "reason": reason, "shake_p95_px": round(shake_p95, 4),
             "jitter_p95_px": round(jitter_p95, 4), "global_method": kind, "matrix": m_lock.tolist(),
             "jitter": {int(f.frame): [float(jit[i, 0]), float(jit[i, 1])] for i, f in enumerate(frames)}}
+
+
+def frame_offset_px(f: AlignmentFrameResult, plate_w: int, plate_h: int) -> float:
+    """How far the frame's global model moves the aux plate (px): the median over the plate's corners and centre."""
+    C = np.column_stack([_plate_corners(plate_w, plate_h), [plate_w / 2.0, plate_h / 2.0, 1.0]])
+    q = _frame_matrix_cv(f) @ C
+    return float(np.median(np.hypot(*(q[:2] / q[2] - C[:2]))))
 
 
 def apply_camera_lock(frames: List[AlignmentFrameResult], lock: Dict[str, Any]) -> None:
@@ -1382,6 +1473,45 @@ end_group
         return (not problems), ("; ".join(problems) if problems else "Valid Nuke Group script")
 
 
+def aligned_pattern(aux_pattern: str, dest_dir: Path) -> Path:
+    """Where the aligned frames of a plate go: the plate's own file names; a plate that is ONE still (no frame number) gets
+    a numbered sequence `<name>_####` - every frame has its own correction (before 2026-12-15 all frames of SH180_030 were
+    written over one file and only the last one's correction stayed)."""
+    p = Path(aux_pattern)
+    name = p.name.replace("%04d", "####")
+    return Path(dest_dir) / (name if "####" in name else f"{p.stem}_####{p.suffix}")
+
+
+def _warp_frame_job(job: Tuple[str, str, AlignmentFrameResult, Optional[str]]) -> str:
+    """One frame of PlateWarper.warp_sequence. Written next to the target and moved over it: the target can be a hard link
+    to the ORIGINAL plate (an earlier "no shift" result) and writing into it would overwrite the original."""
+    from engine.exr_io import write_rgb_like
+    src, dest, f_res, grid = job
+    tmp = str(Path(dest).with_name(f".tmp_{os.getpid()}_{Path(dest).name}"))
+    try:
+        if f_res.method == "identity" or (f_res.method == "translation" and abs(f_res.dx) < 1e-4 and abs(f_res.dy) < 1e-4):
+            try:
+                os.link(src, tmp)
+            except (OSError, AttributeError):
+                import shutil
+                shutil.copyfile(src, tmp)
+        else:
+            img = imread_unchanged(src)
+            warped = PlateWarper.warp_frame(img, f_res, field_path=Path(grid) if grid else None)
+            if warped.ndim == 3 and warped.shape[2] == 3 and src.lower().endswith(".exr"):
+                write_rgb_like(tmp, warped, src)
+            elif not cv2.imwrite(tmp, warped):
+                raise OSError(f"Nie udało się zapisać {dest}")
+        if os.path.exists(dest) and os.path.samefile(tmp, dest):
+            os.remove(tmp)          # the same hard link already there: os.replace would leave both names
+        else:
+            os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return dest
+
+
 class PlateWarper:
     """Warps auxiliary plate frames to create <plate>_align/ sequence."""
 
@@ -1430,45 +1560,26 @@ class PlateWarper:
         report: AlignmentReport,
         dest_dir: Path,
         grid_dir: Optional[Path] = None,
-        progress_cb: Optional[Any] = None
+        progress_cb: Optional[Any] = None,
+        workers: Optional[int] = None
     ) -> List[Path]:
-        """Warps entire sequence and writes OpenEXR frames to dest_dir with a README.md."""
+        """Warps the entire sequence in a process pool (`workers`: None = align_workers / auto) and writes one EXR per
+        frame to dest_dir (`aligned_pattern`) in the source's pixel type and compression, with a README.md."""
         dest_dir.mkdir(parents=True, exist_ok=True)
-        written_files: List[Path] = []
-        total = len(report.frames)
-
-        for idx, f_res in enumerate(report.frames):
-            f_num = f_res.frame
-            src_path_str = aux_pattern.replace("####", f"{f_num:04d}").replace("%04d", f"{f_num:04d}")
-            src_file = Path(src_path_str)
-            if not src_file.exists():
-                continue
-
-            dest_file = dest_dir / src_file.name
-
-            # If 0 displacement, we can copy or hardlink
-            if f_res.method == "identity" or (abs(f_res.dx) < 1e-4 and abs(f_res.dy) < 1e-4 and f_res.method == "translation"):
-                try:
-                    os.link(str(src_file), str(dest_file))
-                except (OSError, AttributeError):
-                    import shutil
-                    shutil.copyfile(str(src_file), str(dest_file))
-                written_files.append(dest_file)
-                if progress_cb:
-                    progress_cb(idx + 1, total, f_num)
-                continue
-
-            # Otherwise warp and write
-            img = imread_unchanged(src_file)
-            grid_f = (grid_dir / (f_res.grid_rel_path or f"grid_{f_num:04d}.exr")) if grid_dir else None
-            warped = cls.warp_frame(img, f_res, field_path=grid_f)
-
-            # Write OpenEXR float32
-            cv2.imwrite(str(dest_file), warped)
-            written_files.append(dest_file)
-
-            if progress_cb:
-                progress_cb(idx + 1, total, f_num)
+        out_pat = str(aligned_pattern(aux_pattern, dest_dir))
+        jobs = []
+        for f_res in report.frames:
+            src = Path(_frame_path(aux_pattern, f_res.frame))
+            if src.exists():
+                grid_f = (grid_dir / (f_res.grid_rel_path or f"grid_{f_res.frame:04d}.exr")) if grid_dir else None
+                jobs.append((str(src), _frame_path(out_pat, f_res.frame), f_res, str(grid_f) if grid_f else None))
+        done = (lambda n, i: progress_cb(n, len(jobs), jobs[i][2].frame)) if progress_cb else None
+        ram = 0
+        if jobs:
+            head = imread_unchanged(jobs[0][0])
+            ram = job_ram_bytes(head.shape[1], head.shape[0])
+            del head
+        written_files = [Path(p) for p in run_frames(_warp_frame_job, jobs, workers, done, ram)]
 
         # Write README.md in dest_dir
         readme_path = dest_dir / "README.md"
@@ -1850,7 +1961,7 @@ class AlignmentPipeline:
 
             local_engine = ""
             local_info: Dict[str, Any] = {}
-            checks: Dict[str, Any] = {}
+            checks: Dict[str, Any] = {"aux_pattern": str(aux_pattern)}
             need_local = (float(np.median([f.residual_px for f in measured])) >= 0.5
                           or float(np.median([f.residual_max_px for f in measured])) > 0.5)
             if fullres_check:
@@ -1869,6 +1980,7 @@ class AlignmentPipeline:
                     cancel_check=cancel_check, gpu=g, decode_workers=n_dec, exclusion=exclusion, info=local_info,
                     lock=lock, anchor_every=anchor_every)
                 local_engine = ""
+                before = [(f.method, f.residual_px, f.residual_max_px) for f in measured]
                 # a locked camera keeps only the anchor frames at work size (no tracking): check for those
                 n_keep = len(LocalTemporalAligner.anchors_of(len(frame_results), anchor_every)) if lock["locked"] else len(frame_results)
                 check_local_model_ram(n_keep, plate_w, plate_h)
@@ -1888,6 +2000,15 @@ class AlignmentPipeline:
                 if not local_engine:
                     local_engine = run_local(None)
                     used.append("cpu")
+                gate = cls.local_gain(beauty_pattern, aux_pattern, measured, aux_plate_type, plate_w, plate_h, Path(grid_dir),
+                                      exclude_box, exclusion, scale, anchor_every, cancel_check)
+                if gate:
+                    checks["local_gate"] = gate
+                    if not gate["kept"]:        # the field made it worse (SH180_030, 2026-12-15): global model alone
+                        for f, (meth, r_med, r_max) in zip(measured, before):
+                            f.method, f.residual_px, f.residual_max_px = meth, r_med, r_max
+                            f.grid_rel_path, f.global_method, f.status, f.holdout_frac_ok = None, "", "ok", 0.0
+                        local_engine = ""
                 if fullres_check:
                     if step_cb:
                         step_cb("Wyrównanie: reszta modelu lokalnego w pełnej rozdzielczości (klatki kotwiczne)")
@@ -1910,7 +2031,13 @@ class AlignmentPipeline:
         dominant_method = max(set(methods), key=methods.count)
 
         # Thresholds per SPEC 4a: median > 0.3 px or max > 0.75 px
-        needs_correction = (seq_med > 0.3) or (seq_max > 0.75)
+        # ... of the plate's OFFSET, not only of what the model leaves: a plate 2.4 px off with a perfect model used to read
+        # "zgodny - nic nie rób" and its `_align` could not be saved (user 2026-12-15)
+        offs = [frame_offset_px(f, plate_w, plate_h) for f in measured]
+        off_med, off_max = float(np.median(offs)), float(np.max(offs))
+        checks["offset"] = {"median": round(off_med, 4), "max": round(off_max, 4)}
+        needs_correction = (seq_med > 0.3 or seq_max > 0.75 or off_med > 0.3 or off_max > 0.75
+                            or any(f.method == "local_stmap" for f in measured))
 
         # frames where the local model was needed but no field could be fitted (they stay on the global model, whose
         # residual estimate is low – NEXT_STEPS align v2 step 6): never „zgodny” then (SH010 clear plate 2026-11-07)
@@ -1919,13 +2046,13 @@ class AlignmentPipeline:
             recommendation = (
                 f"⚠ {aux_plate_type.capitalize()}: dopasowanie lokalne nie wyszło w {n_fail}/{len(measured)} kl. "
                 "(za mało zgodnych punktów – paralaksa, inna treść albo obiekt w kadrze; wyklucz obiekty) – te klatki "
-                f"mają tylko model globalny (reszta wg oceny globalnej {seq_max:.2f} px, zaniżona) – sprawdź „Mapą reszty”")
+                f"mają tylko model globalny (reszta wg oceny globalnej {seq_max:.2f} px) – sprawdź „Mapą reszty”")
             needs_correction = True
         elif not needs_correction:
-            recommendation = f"{aux_plate_type.capitalize()} zgodny (max {seq_max:.2f} px) – nic nie rób"
+            recommendation = f"{aux_plate_type.capitalize()} zgodny (max {max(seq_max, off_max):.2f} px) – nic nie rób"
         else:
             recommendation = (
-                f"{aux_plate_type.capitalize()} przesunięty: max {seq_max:.2f} px, "
+                f"{aux_plate_type.capitalize()} przesunięty: max {max(off_max, seq_max):.2f} px, "
                 f"F{first_frame}–{last_frame} (zalecana korekta metodą {dominant_method})"
             )
 
@@ -1948,6 +2075,12 @@ class AlignmentPipeline:
             checks=checks,
             global_only=bool(global_only),
         )
+        if needs_correction:
+            report.recommendation += f" · po korekcie zostaje mediana {seq_med:.2f} px"
+        gate = checks.get("local_gate")
+        if gate and not gate["kept"]:
+            report.recommendation += (f" · siatka lokalna odrzucona (pogarszała: {gate['global']:.2f} → {gate['local']:.2f} px) – "
+                                      "paralaksa albo ruchome światło")
         if global_only and need_local:
             report.recommendation += (f" · tylko transform (bez warpa): model lokalny pominięty, reszta {seq_med:.2f} px "
                                       f"(max {seq_max:.2f} px) zostaje")
@@ -1971,6 +2104,46 @@ class AlignmentPipeline:
         elif lock["locked"]:
             report.recommendation += " · kamera zablokowana (jeden model globalny)"
         return report
+
+    @staticmethod
+    def local_gain(beauty_pattern: str, aux_pattern: str, frames: List[AlignmentFrameResult], mode: str, plate_w: int,
+                   plate_h: int, grid_dir: Path, exclude_box: Optional[Tuple[int, int, int, int]],
+                   exclusion: Optional[Dict[str, Any]], scale: float = 0.5, anchor_every: int = 24,
+                   cancel_check: Optional[Callable[[], None]] = None) -> Optional[Dict[str, Any]]:
+        """Does the local field really help? At the anchors with a grid: the median patch shift (`patch_shifts`) left by the
+        global model alone vs the global model + grid -> {"global", "local" (px, medians over the anchors), "kept"}; None =
+        nothing measured. The field's own hold-out is no judge: it is measured on the same points. CPU on both devices."""
+        from engine.align_exclude import frame_exclusion
+        g = GlobalAligner(scale=scale)
+        left: Dict[str, List[float]] = {"global": [], "local": []}
+        for k in LocalTemporalAligner.anchors_of(len(frames), anchor_every):
+            fr = frames[k]
+            if cancel_check:
+                cancel_check()
+            if fr.method != "local_stmap" or not fr.grid_rel_path or not (grid_dir / fr.grid_rel_path).exists():
+                continue
+            b = imread_unchanged(_frame_path(beauty_pattern, fr.frame))
+            x = imread_unchanged(_frame_path(aux_pattern, fr.frame))
+            if b is None or x is None:
+                continue
+            ex = frame_exclusion(exclusion, fr.frame, plate_w, plate_h) if exclusion else None
+            fb = AlignmentFeatureExtractor.extract(b, mode, scale)
+            mask, med = None, {}
+            for name, grid in (("global", None), ("local", align_grid.read_grid(grid_dir / fr.grid_rel_path))):
+                mx, my = compose_remap(fr, grid, plate_w, plate_h, plate_w=plate_w)
+                w = cv2.remap(x, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+                if mask is None:
+                    mask = compute_static_mask(b, w, mode=mode, scale=scale, exclude_box=exclude_box, exclude_mask=ex)
+                d = g.patch_shifts(AlignmentFeatureExtractor.extract(w, mode, scale), fb, mask)
+                if len(d) >= MIN_EVAL_POINTS:
+                    med[name] = float(np.median(np.hypot(d[:, 0], d[:, 1]))) / scale
+            if len(med) == 2:
+                for n, v in med.items():
+                    left[n].append(v)
+        if not left["global"]:
+            return None
+        a, b_ = float(np.median(left["global"])), float(np.median(left["local"]))
+        return {"global": round(a, 4), "local": round(b_, 4), "kept": bool(b_ < a), "anchors": len(left["global"])}
 
     @staticmethod
     def fullres_residual_check(beauty_pattern: str, aux_pattern: str, frame_results: List[AlignmentFrameResult],

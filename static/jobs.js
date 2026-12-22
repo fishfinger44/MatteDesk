@@ -39,6 +39,9 @@
         style="max-width:100%;max-height:220px;border-radius:6px;background:#000;cursor:pointer;display:inline-block">
       <div class="s" id="jmThumbCap" style="font-size:11px;margin-top:2px"></div></div>
     <div class="s" id="jmSpill" style="display:none;margin-top:8px;padding:6px 8px;border-radius:6px;background:rgba(240,112,58,.18);color:#fde68a"></div>
+    <div class="s" id="jmForeign" style="display:none;margin-top:8px;padding:6px 8px;border-radius:6px;background:rgba(240,112,58,.18);color:#fde68a">
+      <span id="jmForeignText"></span>
+      <button class="btn btn-ghost" id="jmForeignBtn" style="margin-left:6px;padding:1px 8px;font-size:12px" title="Odczytaj jeszcze raz, co zajmuje kartę (po zamknięciu programu)">Sprawdź ponownie</button></div>
     <div class="s" id="jmErr" style="display:none;margin-top:8px;padding:6px 8px;border-radius:6px;background:rgba(239,68,68,.18);color:#fecaca"></div>
     <div class="jobDet" id="jmDet"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
@@ -207,6 +210,9 @@
   // while the window is open, keyboard shortcuts must not reach the editor (Esc = collapse)
   document.addEventListener('keydown', (e) => {
     if (modal.style.display !== 'flex') return;
+    // a window (.md-dialog) lies above this one and has its own keys: after „Create project” the proxy job swallowed every
+    // letter typed into „＋ Nowy obiekt” (user 2026-12-15)
+    if (document.querySelector('.md-dialog')) return;
     if (e.key === 'Escape' && busy) { minimized[busy.id] = true; render([busy]); }
     if (browserKey(e)) return;
     e.stopImmediatePropagation(); e.preventDefault();
@@ -232,8 +238,18 @@
   // the GPU manager (engine/gpu_manager): a job waiting for the card shows who holds it instead of its step; work in
   // the background without a job (band tracking) waiting for the card is added to the bar
   let gpu = null;
+  let proxyBg = null;   // a new project's proxies rendered in the background (engine/proxy_background): no job, nothing locked
   const quietWarned = {};   // job id -> the warning already toasted (spill / Comfy error of a quiet job)
   const stepOf = (j) => (j.gpu_wait ? `czeka na GPU: ${j.gpu_wait}` : j.step);
+  // other programs on the card (engine/gpu_users, user request 2026-12-14: LTX-2.5 took 3 h next to test processes on
+  // CUDA instead of 2 min): listed from the moment the job takes the GPU, updated every ~20 s and by „Sprawdź ponownie”
+  const foreignText = (j) => (j.gpu_foreign || []).map((p) => {
+    let s = `${p.name} ${p.gb.toFixed(1).replace('.', ',')} GB`;
+    if (p.compute >= 5) s += ` (liczy ${Math.round(p.compute)} %)`;
+    return s;
+  }).join(', ');
+  const foreignWarn = (j) => (foreignText(j) ? `⚠ Na karcie działa też: ${foreignText(j)}. Zamknij te programy – dzielą GPU z liczeniem, które może być przez to wielokrotnie wolniejsze. Nie uruchamiaj nic na GPU, dopóki liczenie trwa.` : '');
+  const foreignToasted = {};   // job id -> list already toasted (quiet / collapsed job)
   const bgWait = () => ((gpu && gpu.waiting) || []).filter((w) => !w.job);
   function meta(j) {
     const bg = bgWait().map((w) => `w tle czeka na GPU: ${w.label}`);
@@ -246,6 +262,8 @@
       // 2048 px, 2026-10-26: ~9 min of silence): the bar turns red / amber and says it, once also as a toast
       const ci = j.comfy_info || {};
       const warn = ci.error ? `✖ ${ci.error}` : ci.spill_gb ? `⚠ ${ci.spill_gb.toFixed(1)} GB pamięci GPU przelało się do RAM – podgląd kilka razy wolniejszy; rozważ „Przerwij” i mniejszą rozdzielczość` : '';
+      const fw = foreignText(j);
+      if (fw && foreignToasted[j.id] !== fw) { foreignToasted[j.id] = fw; window.UI.toast(`${j.label}: ${foreignWarn(j)}`, 10000); }
       $('jobDot').style.background = ci.error ? '#ef4444' : ci.spill_gb ? '#f0703a' : '#a855f7';
       $('jobText').textContent = `${j.label}${stepOf(j) ? ' · ' + stepOf(j) : ''}`;
       fill($('jobFill'), j); $('jobMeta').textContent = warn || meta(j);
@@ -266,7 +284,14 @@
       // GPU memory spilled to RAM (comfy_client.wait_for_prompt, user request 2026-10-26): the run goes on, many times slower
       const sp = (j.comfy_info || {}).spill_gb;
       $('jmSpill').style.display = sp ? '' : 'none';
-      if (sp) $('jmSpill').textContent = `⚠ ${sp.toFixed(1)} GB pamięci GPU przelało się do RAM – liczenie będzie kilka razy wolniejsze (może też skończyć się brakiem pamięci). Rozważ „Przerwij” i mniejszą rozdzielczość / skalę / kadr albo krótszy zakres.`;
+      if (sp) $('jmSpill').textContent = `⚠ ${sp.toFixed(1)} GB pamięci GPU przelało się do RAM – liczenie będzie kilka razy wolniejsze (może też skończyć się brakiem pamięci). Rozważ „Przerwij” i mniejszą rozdzielczość / skalę / kadr albo krótszy zakres.`
+        + (foreignText(j) ? ` Kartę zajmują też inne programy: ${foreignText(j)}.` : '');
+      const fw = foreignWarn(j);
+      $('jmForeign').style.display = fw ? '' : 'none';
+      if (fw) $('jmForeignText').textContent = fw;
+      if (fw && minimized[j.id] && foreignToasted[j.id] !== foreignText(j)) {   // collapsed to the bar: said once as a toast
+        foreignToasted[j.id] = foreignText(j); window.UI.toast(`${j.label}: ${fw}`, 10000);
+      }
       // Comfy already reported an error (OOM, crash) while the job still winds down: say it in the window, not only in "Szczegóły"
       const ce = (j.comfy_info || {}).error;
       $('jmErr').style.display = ce ? '' : 'none';
@@ -291,6 +316,8 @@
     try {
       const r = await window.UI.api('GET', '/api/jobs');
       jobs = r.jobs || []; gpu = r.gpu || null;
+      if (proxyBg && !r.proxy) window.dispatchEvent(new CustomEvent('md-plates-updated'));   // ended: proxy counts of the plates
+      proxyBg = r.proxy || null;
     } catch (e) { setTimeout(poll, 3000); return; }
     const run = jobs.filter((j) => j.state === 'running');
     if (busy && !run.length) window.dispatchEvent(new CustomEvent('matte-job-finished', { detail: busy }));
@@ -328,11 +355,26 @@
         $('jobFill').classList.add('ind'); $('jobMeta').textContent = mmss(w.waited_s);
         $('jobCancel').style.display = 'none'; $('jobExpand').style.display = 'none';
         bar.style.display = 'flex';
+      } else if (proxyBg) {
+        $('jobDot').style.background = '#6e6e75';
+        $('jobText').textContent = 'Proxy w tle – możesz pracować';
+        fill($('jobFill'), proxyBg); $('jobMeta').textContent = `${count(proxyBg)} · ${mmss(proxyBg.elapsed_s)}`;
+        $('jobCancel').style.display = 'none'; $('jobExpand').style.display = 'none';
+        bar.style.display = 'flex';
       } else {
         bar.style.display = 'none';
       }
     }
     setTimeout(poll, run.length ? 1000 : 2000);
   }
+  $('jmForeignBtn').addEventListener('click', async () => {
+    const b = $('jmForeignBtn');
+    b.disabled = true;
+    try {
+      const r = await window.UI.api('GET', '/api/gpu/users?fresh=1');
+      if (r.available && !(r.foreign || []).length) window.UI.toast('Karta wolna – poza MatteDesk i ComfyUI nic jej nie zajmuje.', 5000);
+    } catch (e) { /* next poll shows the watch's list */ }
+    b.disabled = false;
+  });
   poll();
 })();

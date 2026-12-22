@@ -85,12 +85,18 @@ def test_points_are_the_key(tmp_path, monkeypatch):
     assert api.post("/api/object/puppet/undo").json()["success"]
     assert any(x["frame"] == f for x in api.get("/api/object/puppet/keys").json()["keys"])
 
-    # a brush key is never overwritten by points
-    r = api.post(f"/api/object/puppet/keys/{f}", json={"source": "preview", "strokes": [{"mode": "add", "radius_px": 4, "p": [[px, py]]}]})
+    # a brush key is never overwritten by points: the new points are the base, the strokes are drawn on it again
+    # (user report 2026-12-14: the points were dropped and vanished)
+    st = [{"mode": "add", "radius_px": 4, "p": [[2.0, 2.0]]}]
+    r = api.post(f"/api/object/puppet/keys/{f}", json={"source": "preview", "strokes": st})
     assert r.status_code == 200 and r.json()["key"]["kind"] == "brush"
     r = api.post(f"/api/object/puppet/points/{f}", json={"positive": [[px, py]]})
-    assert r.status_code == 200 and r.json()["kept"] == "brush"
-    assert next(x for x in api.get("/api/object/puppet/keys").json()["keys"] if x["frame"] == f)["kind"] == "brush"
+    assert r.status_code == 200 and r.json()["replayed"] == 1 and r.json()["key"]["kind"] == "brush"
+    k = next(x for x in api.get("/api/object/puppet/keys").json()["keys"] if x["frame"] == f)
+    assert k["kind"] == "brush" and k["positive"] == [[px, py]] and k["has_strokes"]
+    m = cv2.imread(str(tmp_path / "work" / "matte_desk" / "objects" / "puppet" / "keys" / f"k_{f:04d}_mask.png"),
+                   cv2.IMREAD_GRAYSCALE) > 127
+    assert m[2, 2] and iou(m, shot.masks[f] > 0.5) > 0.85
 
     # the prompt is editable without touching keys
     assert api.put("/api/object/puppet/settings", json={"prompts": ["blue puppet"]}).status_code == 200

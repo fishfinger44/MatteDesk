@@ -289,10 +289,12 @@ MODULE_OF = {
 # installed apart, because the engine works only with all of them. (category, key, title, required, item names)
 DOCTOR_CATEGORIES = [("system", "System i ComfyUI"), ("plates", "Plate'y"), ("select", "Zaznacz"), ("edge", "Krawędź"),
                      ("cleanup", "Czyszczenie")]
+GPU_USERS_ITEM = "Co teraz używa GPU"   # engine/gpu_users (2026-12-14): other programs slowing the jobs down
+
 DOCTOR_GROUPS: List[tuple] = [
     ("system", "mattedesk", "MatteDesk", True, ["Python Version", "Virtual Environment", "Konfiguracja", "Disk Space",
                                                 "Zgłaszanie problemów"]),
-    ("system", "tools", "GPU i narzędzia", True, ["GPU & CUDA", "ffmpeg", "Git"]),
+    ("system", "tools", "GPU i narzędzia", True, ["GPU & CUDA", GPU_USERS_ITEM, "ffmpeg", "Git"]),
     ("system", "comfyui", "ComfyUI", True, ["ComfyUI (instalacja)", "ComfyUI Flavor", "ComfyUI Service",
                                             "Aktualizacja ComfyUI", "Cofnij aktualizację ComfyUI"]),
     ("system", "md_nodes", "Węzły MatteDesk w ComfyUI", True, ["ComfyUI-PlateMatte", "Węzły MatteDesk (pliki)",
@@ -396,6 +398,7 @@ class EnvironmentDoctor:
 
         # 2. GPU & CUDA
         items.append(self.check_gpu())
+        items.append(self.check_gpu_users())
 
         # 3. ffmpeg + Git (the Doctor installs both: engine/tools_install.py)
         items.append(self.check_ffmpeg())
@@ -633,6 +636,23 @@ class EnvironmentDoctor:
         return CheckItem(name="GPU & CUDA", category="Hardware", status="ok",
                          message=f"{name} ({vram:.1f} GB VRAM, PyTorch {torch_v} w ComfyUI) – na nim liczą się SAM 3.1, MatAnyone2 i CoTracker3",
                          details={"device_name": name, "vram_gb": round(vram, 2), "pytorch": torch_v})
+
+    def check_gpu_users(self) -> CheckItem:
+        """Other programs holding GPU memory / computing on the card now (engine/gpu_users): they make every GPU stage
+        many times slower (2026-12-14: LTX-2.5 3 h instead of 2 min next to test processes on CUDA)."""
+        from engine import gpu_users
+        r = gpu_users.current(fresh=True)
+        if not r.get("available"):
+            return CheckItem(name=GPU_USERS_ITEM, category="Hardware", status="info",
+                             message="Nie da się sprawdzić na tym systemie (liczniki GPU procesów są tylko w Windows).")
+        if not r["foreign"]:
+            return CheckItem(name=GPU_USERS_ITEM, category="Hardware", status="ok",
+                             message="Poza MatteDesk i ComfyUI nic nie zajmuje karty.", details={"foreign": []})
+        return CheckItem(name=GPU_USERS_ITEM, category="Hardware", status="warning",
+                         message=f"Na karcie działa też: {r['text']}.",
+                         fix_suggestion="Zamknij te programy przed liczeniem – dzielą kartę z modelami, liczenie może "
+                                        "być wielokrotnie wolniejsze.",
+                         details={"foreign": r["foreign"]})
 
     def check_report_endpoint(self) -> CheckItem:
         """„Zgłoś problem” (engine/report.py): the report proxy from config.json `report_endpoint` (Cloudflare Worker,
@@ -1342,22 +1362,23 @@ class EnvironmentDoctor:
         try:
             from engine import vitmatte as vm
             if vm.VitMatteRunner.available()[0]:
-                # the runtime is there – the weights must be too (2026-11-10: the HF cache was recreated on 2026-11-04,
-                # the Doctor still said „gotowy” while stage 5's gate locked it)
-                from engine.stage_models import hf_cached
                 vm_ok, vm_dev, vm_where = True, "venv", "w Pythonie MatteDesk"
-                vm_cached = [vm.DEFAULT_MODEL] if hf_cached(vm.DEFAULT_MODEL, self.config.get("models_dir")) else []
             else:
                 from engine.installer import comfy_python
-                vm_ok, vm_dev, vm_cached = vm.check_worker_python(comfy_python(self.config), [vm.DEFAULT_MODEL])
+                vm_ok, vm_dev, _ = vm.check_worker_python(comfy_python(self.config), [vm.DEFAULT_MODEL])
                 vm_where = "w Pythonie ComfyUI"
+            # the weights: the same test as stage 5's gate (engine/stage_models.edge_engines) – any ViTMatte model in the
+            # models folder / HF cache (2026-12-09: the ComfyUI-Python worker looked only in its own default HF cache,
+            # so the Doctor said „not installed” while the stage ran on the weights in models_dir)
+            from engine.stage_models import hf_cached
+            vm_cached = [m for m in vm.MODELS.values() if hf_cached(m, self.config.get("models_dir"))]
         except Exception as e:
             vm_ok, vm_dev, vm_cached, vm_where = False, str(e), [], ""
         vm_need = ("Wymagane teraz: NIE – silnik ViTMatte w etapie 5 (wagi tylko niekomercyjne); bez niego etap 5 liczy BiRefNet_HR-matting / Lucida (wymagany). Pobiera: wagi "
                    "hustvl/vitmatte-base-composition-1k (~390 MB, cache Hugging Face); transformers tylko, jeśli ich brak "
                    "(ComfyUI ma je zwykle sam). Kliknij „Zainstaluj”. Opcjonalnie (wybór „Model” w palecie Strefa): "
                    "small / base – distinctions pobierają się same przy pierwszym użyciu (~100 / ~390 MB).")
-        if vm_ok and vm.DEFAULT_MODEL in vm_cached:
+        if vm_ok and vm_cached:
             items.append(CheckItem(name="Model: ViTMatte", category="Models", status="ok",
                                    message=f"ViTMatte gotowy (liczy {vm_where} na {vm_dev})",
                                    details={"device": vm_dev, "cached": vm_cached}))

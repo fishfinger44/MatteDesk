@@ -117,7 +117,9 @@ class FakeComfyServer:
                                                    "torch_vram_free": 2 ** 30}]}
         self.at = dict(at or {})
         self.requests: List[str] = []
+        self.reset = False          # True -> requests fail like a dropped connection while the port still listens
         client._request = self.request
+        client._listening = lambda: self.alive
         client._clock = lambda: self.t
         client._sleep = self.sleep
 
@@ -131,6 +133,8 @@ class FakeComfyServer:
         self.requests.append(f"{method} {endpoint}")
         if not self.alive:
             return 0, "[WinError 10061] connection refused"
+        if self.reset:
+            return 0, "[WinError 10054] An existing connection was forcibly closed by the remote host"
         if self.busy:
             self.sleep(min(timeout, 10.0))   # the request itself takes its timeout (scheduled events fire)
             return 0, "<urlopen error timed out>"

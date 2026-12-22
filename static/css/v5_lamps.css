@@ -183,36 +183,55 @@ body.mode-clean #overlayStyle { display: none !important; }   /* Cleanup has its
 .other-layers.ol-cut .ol-mseam input[type=range] { width: 28px !important; }
 
 /* UI v5 (2026-12-05): the cleaned row in the Objects palette = the mode's lamp colour (turquoise in Cleanup), the
-   🧹 mark fits the grip column; the Cleanup palettes: Inpaint top left, anchors next to it, band + protection top right */
+   🧹 mark fits the grip column; the Cleanup palettes: Inpaint top left, anchors next to it */
 .other-layers .ol-row.cu-on { background: rgba(var(--lamp), .16); box-shadow: inset 0 0 0 1px rgba(var(--lamp), .65), inset 3px 0 0 rgb(var(--lamp)); }
-.other-layers .ol-row.cu-on, .other-layers .ol-row.cu-on .ol-sub, .other-layers .ol-row.cu-on .ol-status { color: var(--text-main); }
+.other-layers .ol-row.cu-on, .other-layers .ol-row.cu-on .ol-status { color: var(--text-main); }
 .other-layers.ol-cut .ol-clean-ico { margin-left: -3px; padding: 0; font-size: 11px; background: none; box-shadow: none; }
 .other-layers .ol-clean { padding: 0 2px; margin-right: 3px; background: none; box-shadow: none; border: none; }
-body.mode-clean .cu-anc-pal { left: 312px; }
+body.mode-clean .cu-anc-pal { left: min(312px, calc(100% - 300px)); }   /* narrow window: over the Inpaint palette, never under the Objects column */
 
 #c3StepHint { display: none !important; }
-#cuCompPal.cu-docked { position: static; width: auto; max-height: none; overflow: visible; padding: 0; margin-top: 10px;
-  background: none; border: none; box-shadow: none; backdrop-filter: none; }
-#cuCompPal .cu-docked-h { display: none; }
-/* one row = label (i) · control on the right, fixed widths so the rows line up – the (i) buttons broke the old grids */
-.cu-pal > label.zone-slider, .cu-pal > label.cu-gen, .cu-pal > label.cu-input, #cuAnchorPal .cu-anc-head label.cu-anc-dn, #cuCompPal label.edge-px {
-  display: flex !important; align-items: center; flex-wrap: wrap; gap: 4px 6px; white-space: nowrap; font-size: 12px;
-  width: 100%; box-sizing: border-box; grid-template-columns: none; flex-direction: row !important; }
-.cu-pal > label.zone-slider > input[type=range], .cu-pal > label.cu-gen > input[type=range],
-#cuAnchorPal label.cu-anc-dn > input[type=range], #cuCompPal label.edge-px > input[type=range] { flex: 1 1 60px; width: auto; max-width: 100px; min-width: 50px; margin-left: auto; }
-.cu-pal > label.zone-slider > input[type=number], .cu-pal > label.cu-gen > input[type=number], .cu-pal > label.zone-slider > .md-num,
-#cuAnchorPal label.cu-anc-dn > .md-num, #cuAnchorPal label.cu-anc-dn > b, #cuCompPal label.edge-px > input[type=number] { flex: 0 0 58px; width: 58px; height: 22px; box-sizing: border-box; }
-.cu-pal > label.cu-input > select { flex: 0 0 172px; width: 172px !important; margin-left: auto; }
-.cu-pal > label#cuSeedRow > input[type=number] { flex: 0 0 136px; width: 136px; margin-left: auto; }
-.cu-pal #cuStrengthVal { flex-basis: 100%; text-align: right; font-size: 10.5px; }
-.cu-row2 > label { display: grid !important; grid-template-columns: auto 1fr; align-items: center; column-gap: 4px; }
-.cu-row2 > label > select { grid-column: 1 / -1; width: 100%; }
-.cu-row2 > label > .md-info { justify-self: start; }
-#cuCompPal .cu-band-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-#cuCompPal .cu-band-row .chk { margin-right: auto; }
-#cleanupPanel .cu-grain > label { display: flex !important; flex-direction: row !important; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
-#cleanupPanel .cu-grain > label > select { flex: 0 0 140px; width: 140px; margin-left: auto; }
-#cleanupPanel .cu-grain > label > input[type=range] { flex: 1 1 60px; min-width: 50px; margin-left: auto; }
+/* Cleanup step C1 „Inpaint” (user 2026-12-22: tidied like the cut-out): ONE palette on the left – what to do, source /
+   model, the patch band, „Zaawansowane”, the run pair always in view; the right panel = versions, object, protection */
+#cuPal { width: 300px; box-sizing: border-box; max-height: calc(100% - 60px); overflow: hidden auto; display: flex; flex-direction: column; gap: 6px; padding-bottom: 0; }
+#cuPal.empty, #cuPal.md-folded { padding-bottom: 8px; }
+#cuPal > * { flex: 0 0 auto; }
+#cuPal .pp-hint { margin: 0; color: var(--text-muted); }
+#cuPal .pp-hint.warn { color: var(--accent-warning); }
+/* one row = label (i) · control on the right, fixed widths so the rows line up */
+#cuPal label.cu-row, #cuAnchorPal .cu-anc-head label.cu-anc-dn {
+  display: flex; flex-direction: row; align-items: center; gap: 6px; min-height: 24px; white-space: nowrap; font-size: 12px; width: 100%; box-sizing: border-box; }
+#cuPal label.cu-row > select { flex: 0 0 168px; width: 168px; margin-left: auto; box-sizing: border-box; font-size: 11px; }
+#cuPal label.cu-row > input[type=range], #cuAnchorPal label.cu-anc-dn > input[type=range] { flex: 1 1 60px; width: auto; max-width: 100px; min-width: 50px; margin-left: auto; }
+#cuPal label.cu-row > input[type=number], #cuPal label.cu-row > .md-num, #cuAnchorPal label.cu-anc-dn > .md-num, #cuAnchorPal label.cu-anc-dn > b {
+  flex: 0 0 58px; width: 58px; height: 22px; box-sizing: border-box; }
+#cuPal #cuSeedRow > input[type=number] { flex: 0 0 136px; width: 136px; margin-left: auto; }
+#cuPal label#cuStrengthRow { flex-wrap: wrap; }
+#cuPal #cuStrengthVal { flex-basis: 100%; text-align: right; font-size: 10.5px; }
+/* Usuń | Zastąp: a two-way switch – the picked side is the lamp (a state), gold stays for actions */
+#cuPal .cu-pmode { display: flex; align-items: center; gap: 4px; }
+#cuPal .cu-pmode .btn { flex: 1; justify-content: center; padding: 6px 4px; font-weight: 600; background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border-subtle); }
+#cuPal .cu-pmode .btn.on { color: #fff; border-color: rgba(var(--lamp),.9); background: rgba(var(--lamp),.2); box-shadow: inset 0 0 12px rgba(var(--lamp),.25); }
+.cu-prompt-box { display: flex; flex-direction: column; gap: 4px; }
+#cuPal .cu-prompt-h { font-size: 12px; }
+#cuPal .cu-prompt-h > .btn { margin-left: auto; padding: 2px 4px; font-size: 11px; white-space: nowrap; }
+#cuPal textarea { width: 100%; box-sizing: border-box; font-family: var(--font-sans, system-ui, sans-serif); font-size: 12px; line-height: 1.4; min-height: 72px; resize: vertical; background: var(--bg-darkest); color: var(--text-main); }
+#cuPal .cu-h3row { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+#cuPal .cu-band-h { display: flex; align-items: center; gap: 4px; }
+#cuPal .cu-band-h > :last-child { margin-left: auto; }
+#cuPal .cu-band-row { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+#cuPal .cu-band-pts { margin-right: auto; }
+#cuPal .cu-band-row .btn { padding: 2px 6px; white-space: nowrap; }
+#cuPal .cu-band .btn.active { background: rgba(var(--lamp),.22); border-color: rgba(var(--lamp),.9); color: #fff; }
+#cuPal .cu-recomp { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--border-subtle); padding-top: 6px; }
+#cuPal .cu-adv { display: flex; flex-direction: column; gap: 5px; }
+#cuPal details .cu-adv { padding-top: 4px; }
+#cuMaskCv { width: 100%; max-height: 220px; object-fit: contain; border-radius: 4px; cursor: zoom-in; scroll-margin-bottom: 56px; }
+#cuPal > .cu-foot { position: sticky; bottom: 0; z-index: 2; margin: 2px -8px 0; padding: 8px; background: var(--bg-panel); }
+#cleanupPanel .cu-sec-h { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border-subtle); font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+#cleanupPanel > label.chk { display: flex; align-items: center; gap: 5px; margin: 4px 0; font-size: 12px; }
+/* the HUD's „Maska: …” names the mask of a cut-out stage – not what Cleanup shows */
+body.mode-clean #hudMask, body.mode-clean #hudMaskAlt { display: none !important; }
 
 /* „👁 Podgląd klatek” / „▶ Policz” pairs of the edge stages (user request 2026-12-06): one look in every palette, the next
    step lit like a stage lamp (objects.js updateRunPairs adds .md-next) */
@@ -303,3 +322,36 @@ body.mode-clean .cu-anc-pal { left: 312px; }
 .pts-palette .md-adv[open] > summary { color: var(--text); }
 .pts-palette .md-adv > .pp-sec:first-of-type { border-top: 0; }
 .pts-palette .pp-chk .md-info { margin-left: auto; }
+
+/* EV + gamma next to the plate pair (static/exposure.js, user decision 2026-12-21); narrow window = one button + pop-over */
+.exposure-ctl { display: flex; align-items: center; height: 24px; padding: 0 6px; border: 1px solid var(--border-subtle); border-radius: 2px; }
+.exposure-ctl[hidden] { display: none; }
+.exp-body { display: flex; align-items: center; gap: 8px; }
+.exp-row { display: flex; align-items: center; gap: 4px; }
+.exp-lab { color: var(--text-muted); font-weight: 600; }
+.exp-row input[type=range] { width: 80px; }
+.exp-row .md-num { width: 60px !important; height: 18px; padding: 0 3px; font-size: 11px; }
+.exp-btn, .exp-menu { height: 18px; padding: 0 7px; font-size: 11px; line-height: 16px; border-radius: 3px; cursor: pointer;
+  background: transparent; color: var(--text-main); border: 1px solid #55555c; white-space: nowrap; }
+.exp-btn:disabled { opacity: .4; cursor: default; }
+.exp-apply.md-next:not(:disabled) { border-color: rgba(var(--lamp),.95); color: rgb(255 236 200); background: rgba(var(--lamp),.22); box-shadow: 0 0 8px rgba(var(--lamp),.45); }
+.exposure-ctl.exp-set .exp-lab, .exposure-ctl.exp-set .exp-menu { color: rgb(var(--lamp)); }
+.exp-menu { display: none; }
+.exposure-ctl.exp-compact { padding: 0; border: 0; }
+.exposure-ctl.exp-compact .exp-menu { display: inline-block; height: 22px; }
+.exposure-ctl.exp-compact.exp-pending .exp-menu { border-color: rgba(var(--lamp),.95); }
+.exposure-ctl.exp-compact .exp-body { display: none; }
+.exposure-ctl.exp-compact.open .exp-body { display: flex; position: fixed; z-index: 900; padding: 8px 10px; background: var(--bg-card);
+  border: 1px solid var(--border-subtle); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+
+/* „Rdzeń z” / „Krawędź z” next to the object (static/picture.js, 2026-12-21) */
+.pic-src { display: flex; align-items: center; gap: 6px; margin-left: 6px; white-space: nowrap; font-size: 11px; }
+.pic-src[hidden], .pic-has[hidden] { display: none; }
+.pic-lab { color: var(--text-muted); }
+.pic-src.pic-backlit .pic-lab { color: rgb(var(--lamp)); font-weight: 600; }
+.pic-has { color: rgb(var(--lamp)); }
+.ol-bl { padding: 0 3px; border-radius: 2px; font-size: 9px; color: rgb(var(--lamp)); border: 1px solid rgba(var(--lamp),.5); }
+.new-obj-palette .pic-new { flex-direction: row; align-items: center; gap: 8px; }
+
+/* „Odwróć maskę” of the SAM 3.1 palette (engine/invert.py, 2026-12-21) */
+.pp-invert { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; }

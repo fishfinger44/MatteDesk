@@ -113,8 +113,30 @@ def _fmt(v) -> str:
     return str(v)
 
 
+def button_code() -> str:
+    """„match edge to BG” (user request 2026-12-21): the palette's „auto wg tła” as a button of the node. The whole search
+    (engine/merge_matte_button.py) is written into the node – it works on what is connected, without MatteDesk."""
+    src = Path(__file__).with_name("merge_matte_button.py").read_text("utf-8")
+    return "\n".join(ln for ln in src.splitlines() if not ln.startswith("#")) + "\nmatch_edge(nuke.thisNode())"
+
+
+def _code(s: str) -> str:
+    """Python text as a quoted value inside `addUserKnob {…}` (braces escaped too – Nuke counts them)."""
+    for c in '\\"[]{}$':
+        s = s.replace(c, "\\" + c)
+    return '"' + s.replace("\n", "\\n") + '"'
+
+
+def auto_section() -> List[str]:
+    tip = ("Sets Decontaminate, Darken edge and Match edge so that the soft edge of this frame sits best in the connected BG "
+           "(the same search as the button in MatteDesk). Choke, light wrap, bleed, edge blur and log stay as they are. Ctrl+Z = back")
+    return [f' addUserKnob {{26 t_auto l "" +STARTLINE T {_q("<b><u>Auto</u></b>  (edge matched to the BG of the current frame)")}}}',
+            f' addUserKnob {{22 auto_bg l "match edge to BG" t {_q(tip)} T {_code(button_code())} +STARTLINE}}',
+            ' addUserKnob {26 auto_info l "" -STARTLINE T " "}']
+
+
 def user_knobs(values: Mapping[str, float]) -> List[str]:
-    out = [f" addUserKnob {{20 mergematte l {NODE_NAME}}}"]
+    out = [f" addUserKnob {{20 mergematte l {NODE_NAME}}}"] + auto_section()
     for name, label, rng, default, tip in KNOB_SPECS:
         t = f" t {_q(tip)}" if tip else ""
         if rng is None:
@@ -217,7 +239,10 @@ def group_nk(knobs: Optional[Mapping[str, object]] = None, name: str = NODE_NAME
     e.node("Premult", "fg_premult_log", ["fg_to_log"], 0, 340, disable=nolog)
     e.node("Dot", "Dot_fg", ["fg_premult_log"], 34, 400)
     _log_node(e, "bg_to_log", "BG", "lin_to_log", 900, 300, nolog)
-    e.node("Dot", "Dot_bg", ["bg_to_log"], 934, 400)
+    # the edge bands (darken, match, edge blur) are read from the comp's alpha: an opaque BG (a card, a comp with alpha 1)
+    # would hide the edge and switch them off, so the BG goes in without its alpha and gets it back at the end (2026-12-21)
+    e.node("Multiply", "bg_no_alpha", ["bg_to_log"], 900, 350, channels="alpha", value=0)
+    e.node("Dot", "Dot_bg", ["bg_no_alpha"], 934, 400)
     e.node("Merge2", "regular_over", ["Dot_bg", "Dot_fg"], 1200, 460)
     e.node("Dot", "Dot_regular", ["regular_over"], 1234, 2280)
     # Decontaminate on the straight FG colour
@@ -299,7 +324,12 @@ def group_nk(knobs: Optional[Mapping[str, object]] = None, name: str = NODE_NAME
     e.node("Dot", "Dot_bg4", ["Dot_bg2"], 934, 2330)
     e.node("Dissolve", "overall_mix", ["Dot_bg4", "bypass_switch"], 0, 2330, which="{{parent.mix}}")
     _log_node(e, "from_log", "overall_mix", "log_to_lin", 0, 2380, nolog)
-    e.node("Output", "Output1", ["from_log"], 0, 2440)
+    e.node("Dot", "Dot_bg_alpha", ["BG"], 1434, 20)
+    e.node("Dot", "Dot_bg_alpha2", ["Dot_bg_alpha"], 1434, 2424)
+    # (a Merge2 with output = alpha writes RED into the alpha in Nuke 15 – so a whole Merge, then Copy of its alpha)
+    e.node("Merge2", "bg_alpha_under", ["from_log", "Dot_bg_alpha2"], 200, 2420, operation="under")
+    e.node("Copy", "bg_alpha_back", ["from_log", "bg_alpha_under"], 0, 2440, from0="rgba.alpha", to0="rgba.alpha")
+    e.node("Output", "Output1", ["bg_alpha_back"], 0, 2500)
     head = ["Group {", " inputs 2", f" name {name}", " tile_color 0x2f8f5fff", f" label {_q(label)}", " note_font_size 14",
             f" xpos {xpos}", f" ypos {ypos}"] + user_knobs(vals) + ["}"]
     return "\n".join(head + e.lines + ["end_group"]) + "\n"

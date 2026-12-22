@@ -164,9 +164,9 @@ def test_alpha_preview_and_tiles_equal_the_export(tmp_path, monkeypatch):
     assert api.get(f"/api/object/obj/frame/{f}/tile?view=alpha&x={x}&y={y}&w={w}&h={h}&v=v099").status_code == 404
 
 
-def test_export_context_subtracts_the_front_object(tmp_path, monkeypatch):
-    """`export=1`: the alpha the viewer shows in stage 5 is the exported matte – objects in front (with a final result)
-    subtracted. The mock SAM3 keys the same puppet for `hand`, so `obj` behind it exports as (almost) nothing."""
+def test_export_is_the_own_matte_behind_a_front_object(tmp_path, monkeypatch):
+    """`export=1`: the alpha the viewer shows in stage 5 is the exported matte, whole: objects in front are not
+    subtracted (user decision 2026-12-21). The mock SAM3 keys the same puppet for `hand` – `obj` behind it stays whole."""
     from engine.crop import choose_instance, run_crop_engine, save_crops
     app_module, api, shot, pipe, frames, start = _api_project(tmp_path, monkeypatch, n=3)
     monkeypatch.setattr(app_module, "_proxy_scale", lambda: 0.5)
@@ -190,7 +190,7 @@ def test_export_context_subtracts_the_front_object(tmp_path, monkeypatch):
     assert api.post("/api/object/obj/finalize", json={"edge_mode": "core"}).status_code == 200
     own = _png(api.get(f"/api/object/obj/frame/{f}?view=alpha"))
     ex = _png(api.get(f"/api/object/obj/frame/{f}?view=alpha&export=1"))
-    assert own.max() == 255 and ex.sum() < own.sum() * 0.05, (own.sum(), ex.sum())
+    assert own.max() == 255 and np.array_equal(ex, own)
     # == the exported file of obj (export of both objects: hand in front)
     p = _export_file(api, "obj", f, objects=["hand", "obj"])
     exr, _ = _read_matte(p)

@@ -64,6 +64,9 @@ Exit codes: 0 = OK, 1 = error, **2 = server busy / refused (HTTP 409)**. `--wait
   `GET/PUT /api/project/mask_plate_denoise` (`project.json` → `mask_plate_denoise`: auto / on / off; auto = on for EXR / > 8 bit, off for 8-bit).
   One setting for the core and "Compute final" (shared cache `mplate/`); `defaults.json` `mplate.enabled = false` disables it everywhere.
   The flag is part of the interval cache hash and of `core.json`; a change of the effective value = core "to recompute" (an old core without this key = computed with it on).
+- Exposure of the picture shown and given to the models (2026-12-21): `GET/PUT /api/project/exposure` {plate, ev, gamma} (`project.json` →
+  `plate_exposure`; EXR scene-linear only). `y = PlateToDisplay(x · 2^EV)^(1/gamma)`; beauty + clear plate share it, backlit = view only. A change =
+  cores and edge results "to recompute" (`stale_objects` in the reply); `GET /api/frame/{f}?ev=&gamma=` = a live preview, nothing stored.
 - Mask export format: `GET/PUT /api/project/export_format` (`project.json`), override for a single export: `format` in `POST /api/export`
   and `POST /api/object/{name}/export`.
 - Plate colour profile (stage 0, 2026-11-03): `GET/PUT /api/project/color_profile` (`project.json` → `color_profile`: `auto` | a log-curve id
@@ -154,9 +157,26 @@ phase Zaznacz is greyed in the UI and a group opens on Krawędź. Eksperymenty i
    experiments: `finalize <obj> --wait` → `qa <obj>` → optionally `edge-fix <obj> --skip …` → `versions <obj>`.
 5. `export --all --yes [--source …]` (after the user's consent) → `outputs.json` (contract: `docs/DATA_CONTRACT.md`) → Nuke.
 
-## Keys from points – several look-alike objects (user decision 2026-11-25, SD160_170)
+## Cut-out over a NEW background (lessons from the user's manual pass, SH010, 2026-12-21)
+Matte „trees” (VideoMaMa) + plate RGB → MergeMatte over a new, darker background. What the user changed after „auto wg tła”, and what an agent
+should therefore do or propose on the next shot of this kind. Edge numbers: „Tło w krawędzi”, F113, crop of the right-hand trees, `mean_abs` / `luma` in %.
+
+| Step | Evidence | Do |
+|---|---|---|
+| Auto first, log on | plain over 16.9 / 17.3 → auto 7.3 / 5.7 | `PUT merge_matte` `log_curve: project`, then `POST merge_matte/auto/{frame}` on the REAL background (`bg=bg`), never on a flat colour |
+| Then choke | auto + choke 6.6 px → 6.3 / 4.7; auto itself never moves `choke` | bright old background, dark new one: try choke 3–7 px (4K), run auto again after it; thin twigs get thinner – look at them |
+| Then a light wrap | user's wrap 0.79, size 5: `luma` 4.4 → 1.5 while `mean_abs` stays ~6.2 | judge the halo by `luma`, not only by `mean_abs`; auto does not touch wrap |
+| Wider bands than auto | user: decon_spread 100, darken_width 30 (auto stops at 80 / 22) | on 4K with defocused edges try values beyond auto's grid |
+| `match` alone does nothing | match 1 with exposure 0 and saturation 1 = the same picture | always give it an exposure or a saturation |
+| Closing gaps | 120 brush strokes, F107–125: all looked at (F115) sit at the lower tip of the wedge between two trunks, where the matte cut the gap off with a flat end | when two objects pass each other check the tip of the gap on every frame; fix in Final Touch (− brush, 11–25 px, opacity ~3 %, built up; fades out to alpha 0.65–0.9) |
+| Frame border | choke ate ~20 px along the frame, the background showed through; the VideoMaMa alpha also falls to 0.65 in the last ~4–10 px | in Nuke: `Crop` box 10 px inside the format, black outside OFF, on the matte before the Copy |
+| Strong defocus | user: an edge extend would help with wider blurred edges | Decontaminate (spread ≤ 100) suits edges up to ~30 px; wider → extend the solid interior colour under the whole soft edge (EdgeExtend) before the premult |
+
+Check the result on the whole comp and at the frame border, on several frames – one frame is not enough (knobs are constant over the shot).
+
+## Keys from points – several look-alike objects (user decision 2026-11-25, SH160_170)
 A text prompt (e.g. `black spike`) makes SAM 3.1 select **every** instance that matches it, so a key holds several objects and, across
-the shot, objects swap identity, jump to another instance or go empty (SD160_170: a spike vanished from the holdout in F14 and F23).
+the shot, objects swap identity, jump to another instance or go empty (SH160_170: a spike vanished from the holdout in F14 and F23).
 For look-alike objects:
 - **One instance = one object** (a group can join them later as one holdout / layer).
 - **Keys only from points, no prompt:** `POST /api/object/{o}/points/{f}` `{"positive": [[x, y], …], "negative": [[x, y], …], "prompt": ""}`
@@ -176,9 +196,9 @@ For look-alike objects:
   tip) and make SAM 3.1 pick up junk nearby (specks on a wire) – user, 2026-11-30.
 - **Negative points:** 2–3 per other look-alike instance in view and on whatever the key mask leaks onto (a coloured prop, the
   character); not more – doubling them made it worse. Degradation comes with many points and points spread across the frame
-  (bigger crop, a confused „minus” pass). SD160_170 F19: SAM took the green block under the spike until it got negatives on the block
+  (bigger crop, a confused „minus” pass). SH160_170 F19: SAM took the green block under the spike until it got negatives on the block
   (or move the key 1–2 frames).
-- **Verified by the user (SD160_170, 2026-11-30):**
+- **Verified by the user (SH160_170, 2026-11-30):**
 
   | key | points | result |
   |---|---|---|
@@ -195,11 +215,11 @@ For look-alike objects:
 - **Old keys** made from a prompt on another instance (`author: auto`): `DELETE /api/object/{o}/keys/{f}` (an `author: user` key needs
   `?confirm=true`); the key history keeps them for undo.
 - Compute front to back (`depth_order`): `POST /api/object/{o}/compute_all` for each object.
-- **Duplicates in front:** an old object covering the same instances with a smaller `depth_order` makes the export (front-to-back
-  subtraction) cut them out of the new objects (SD160_170: old `kolce` removed 64–99 % of each spike) → move it to the back
+- **Duplicates in front:** an old object covering the same instances with a smaller `depth_order` is cut out of the new objects' core
+  (stage 1; the export itself writes every matte whole since 2026-12-21) (SH160_170: old `kolce` removed 64–99 % of each spike) → move it to the back
   (`PUT /api/objects/order`, all names, front first) or delete it (only with the user's consent).
 - Division of work: where to put the points is a „by eye” decision (user, UI); the agent places them only when the user asks
-  (SD160_170, 2026-11-25), maps the instances first (e.g. dark blobs of beauty vs clear plate, numbered on the frames), keeps to the
+  (SH160_170, 2026-11-25), maps the instances first (e.g. dark blobs of beauty vs clear plate, numbered on the frames), keeps to the
   point counts above and shows the key masks before computing the shot.
 
 ## HTTP routes (`app.py` + `api/*.py` routers, included by `app.py` in place)
@@ -248,7 +268,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | GET | `/api/project/current` | – |  |
 | POST | `/api/project/generate_proxies` | long_job |  |
 | GET | `/api/project/plates` | – |  |
-| POST | `/api/project/plate/{name}/content` | – | Stage 0, the content check of a backlit / clear plate (NEXT_STEPS 5): „↻ zmierz ponownie” drops the stored result (measured again in the background), „użyj mimo |
+| POST | `/api/project/plate/{name}/content` | – | Stage 0, the content check of a backlit / clear plate (NEXT_STEPS 5): „↻ zmierz ponownie” drops the stored result (measured again in the background) |
 | POST | `/api/project/plate/inspect` | – |  |
 | POST | `/api/project/plate/update` | long_job |  |
 | DELETE | `/api/project/plate/{plate_name}` | when_idle |  |
@@ -274,6 +294,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | GET | `/api/plate/chain` | – |  |
 | PUT | `/api/plate/chain/options` | – |  |
 | POST | `/api/plate/chain/run` | long_job |  |
+| POST | `/api/project/proxy_background` | – | frame = the shown one: the pass starts there and wraps round. |
 | POST | `/api/object/{name}/preview_frame` | long_job (quiet) | SAM3_Detect on the crop of one frame (SPEC 6 pkt 2, < 3 s): quick loop before computing the shot. |
 | POST | `/api/object/{name}/points/{frame}` | long_job (quiet), object_edit | Stage 1 (Wykryj): the points of a frame ARE its key |
 | GET | `/api/object/{name}/edge_modes` | – | 'Krawędź' list (SPEC 5.5): Backlit only when a backlit plate exists |
@@ -344,6 +365,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | POST | `/api/object/{name}/stage_band/{stage}/copy` | object_edit | „Kopiuj klucze pasa z …” (user decision 2026-10-22): the band points of another owner (a stage-5 whole-outline zone or another stage) replace this band's; width |
 | GET | `/api/object/{name}/band` | – | The shared band of the object (its group): points, keys, reference and the mode of every band owner (stages 3 / 4 / 7, the whole-outline zones of stage 5) – sha |
 | PUT | `/api/object/{name}/band_whole` | object_edit | „Wcięcie: cały rdzeń” (user decision 2026-10-29): the band covers the whole core – the model replaces it everywhere, the inset feather keeps that much core arou |
+| PUT | `/api/object/{name}/clear_fix` | long_job | „Popraw clear plate'em” (user decision 2026-12-14, engine/clearfix.py): the present result of the stage corrected with the clear plate (a version of its own), o |
 | GET | `/api/object/{name}/band/params` | – | The shared band as stored (what Ctrl+Z restores). |
 | PUT | `/api/object/{name}/band/params` | object_edit | The shared band exactly as given (Ctrl+Z of „odłącz” / „ustaw jako wspólny” / a band edit). |
 | DELETE | `/api/object/{name}/band` | object_edit | Keys of the shared band in `frame` (?frame=N), or the whole shared band (every stage on it = constant band). |
@@ -369,7 +391,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | PUT | `/api/project/mask_plate_denoise` | when_idle | Stored in project.json -> mask_plate_denoise (never in the shot manifest) |
 | POST | `/api/export/nk` | – | 'Tylko .nk' (Z29): the Nuke script for the existing export (outputs.json), without writing EXR again. |
 | GET | `/api/export/nk_text` | – | The export's Nuke script as text (2026-11-16, „⧉ Kopiuj do schowka”): regenerated like „tylko .nk” (current Final Touch nodes, MergeMatte knobs), so Ctrl+V in N |
-| POST | `/api/export` | long_job | Export (SPEC 9): full-frame alpha per object (front-to-back subtraction), multi-EXR, outputs.json |
+| POST | `/api/export` | long_job | Export (SPEC 9): full-frame alpha per object (whole, as in the preview), multi-EXR, outputs.json |
 | POST | `/api/object/{name}/export` | – |  |
 | GET | `/api/object/{name}/final_touch` | – | Final Touch of the object: the base (chosen / default, resolved to a version), the strokes per frame, their hash. |
 | PUT | `/api/object/{name}/final_touch` | object_edit | Choose the base (DECYZJA: any computed version, changeable at any time – the corrections stay, on the new base). |
@@ -426,6 +448,10 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | POST | `/api/object/{name}/merge_matte/auto/{frame}` | long_job (quiet) | „auto wg tła” (user request 2026-12-06): the edge knobs (decon, darken, match) that bring the frame's soft edge closest to a clean edge over THIS background; th |
 | GET | `/api/project/color_profile` | – | The plate colour profile of the shot: project.json `color_profile` (auto / curve id), the curve in use with its reason. |
 | PUT | `/api/project/color_profile` | – | Stored in project.json -> color_profile (never in the shot manifest); `auto` removes the override. |
+| GET | `/api/project/exposure` | – | EV + gamma of the shot; available = the beauty is scene-linear EXR. |
+| PUT | `/api/project/exposure` | when_idle | Stored in project.json -> plate_exposure; `stale_objects` = results computed from another picture. |
+| GET | `/api/object/{name}/picture` | – | The plate of both phases, the one the present core was made from, and whether a usable backlit is loaded. |
+| PUT | `/api/object/{name}/picture` | object_edit | Stored in object.json; results made from the other plate become "to recompute", none is deleted |
 | GET | `/api/object/{name}/vram_forecast` | – | Forecast of the stage's peak GPU memory against the Comfy card (engine/vram_forecast.py). |
 | GET | `/api/cleanup` | – |  |
 | PUT | `/api/cleanup` | – |  |
@@ -518,6 +544,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | GET | `/api/project/shutter` | – |  |
 | POST | `/api/project/shutter/measure` | long_job |  |
 | DELETE | `/api/project/shutter` | – |  |
+| GET | `/api/gpu/users` | – |  |
 | GET | `/` | – |  |
 | POST | `/api/plate/qa` | long_job (quiet) | Z26: control of damaged frames of a plate (missing / unreadable / NaN / size / exposure jump / image jump / duplicate) -> matte_desk/plate_qa/<plate>.json with  |
 | GET | `/api/plate/qa/{plate}` | – |  |

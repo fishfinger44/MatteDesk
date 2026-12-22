@@ -225,6 +225,20 @@ def test_comfy_crash_detected_within_15s():
     assert srv.t <= 15.0 + 1.0, srv.t                       # SAM3 timeout is 1800 s – not waited for
 
 
+def test_dropped_connections_of_a_living_comfy_are_busy_not_down_2026_12_14():
+    """LTX-2.5 on SH180 (GPU full): ComfyUI dropped the status requests but kept running the prompt; after 10 s the
+    job said „ComfyUI nie odpowiada (zamknięty albo padł)”. The port still listens -> busy, the prompt is waited for."""
+    c = ComfyClient()
+    srv = FakeComfyServer(c, at={5.0: lambda s: setattr(s, "reset", True),
+                                 120.0: lambda s: (setattr(s, "reset", False), s.running.clear(),
+                                                   s.history.update({"p1": {"status": {"completed": True}, "outputs": {}}}))})
+    srv.running = ["p1"]
+    c.our_prompts.add("p1")
+    res, snap = _wait(c, "p1")
+    assert res["success"], res
+    assert srv.t >= 120.0
+
+
 def test_prompt_lost_after_restart():
     c = ComfyClient()
     srv = FakeComfyServer(c, at={3.0: lambda s: (s.running.clear(), s.pending.clear())})   # restart: queue empty, no history

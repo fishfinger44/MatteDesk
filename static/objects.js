@@ -26,11 +26,11 @@
     { key: 'EXPERIMENTS', id: 'final', phase: 'edge', label: 'Eksperymenty', hint: 'Tryby krawędzi, strefy progowe, poprawka krawędzi, wersje, QA, mapa migotania',
       desc: '<b>Co robi:</b> najpierw wybierasz <b>maskę bazową</b> (wynik MatAnyone2 / ViTMatte / LTX-2.5, rdzeń + poprawki albo dowolna wersja); QA i propozycje poprawki krawędzi liczą się na niej, a „Przelicz z tej bazy” robi z niej nową wersję (silnik krawędzi MatAnyone2 / backlit / twarda, strefy progowe „Zaawansowane”, opcjonalnie poprawka krawędzi bazy) z zapisanym pochodzeniem. <b>Najlepsze do:</b> eksperymentów – np. wynik ViTMatte jeszcze raz przez MatAnyone2, backlit, obiekty sztywne, garbage matte progiem.' },
     { key: 'LTX', id: 'ltx', phase: 'edge', label: 'LTX-2.5', hint: 'LTX-2.5 Alpha-Gen: generatywna alfa z samego obrazu, prowadzona rdzeniem + poprawkami (inne obiekty zamalowane)',
-      desc: '<b>Co robi:</b> model LTX-2.5 (22B) z IC-LoRA Alpha-Gen sam generuje alfę z kadru obrazu – bez maski i promptu; model sam wybiera pierwszy plan, a rdzeń + poprawki przycina wynik do regionu obiektu (obiekty z przodu odejmuje eksport; „Izoluj” zamalowuje inne obiekty stojące OBOK). Paczki 8k+1 klatek z przenikaniem. <b>Najlepsze do:</b> półprzezroczystych i cienkich rzeczy – włosy pod światło, dym, tkaniny, rozmycie ruchu – gdy MatAnyone2 / ViTMatte gubią detal. Generatywny: sprawdź wynik (A / B z wersją MatAnyone2). Wymaga modeli LTX-2.5 (~40 GB, Doktor).' },
+      desc: '<b>Co robi:</b> model LTX-2.5 (22B) z IC-LoRA Alpha-Gen sam generuje alfę z kadru obrazu – bez maski i promptu; model sam wybiera pierwszy plan, a rdzeń + poprawki przycina wynik do regionu obiektu („Izoluj” zamalowuje inne obiekty stojące OBOK). Paczki 8k+1 klatek z przenikaniem. <b>Najlepsze do:</b> półprzezroczystych i cienkich rzeczy – włosy pod światło, dym, tkaniny, rozmycie ruchu – gdy MatAnyone2 / ViTMatte gubią detal. Generatywny: sprawdź wynik (A / B z wersją MatAnyone2). Wymaga modeli LTX-2.5 (~40 GB, Doktor).' },
     { key: 'FINAL_TOUCH', id: 'final_touch', phase: 'fix', label: 'Final Touch', hint: 'Ręczne poprawki alfy pędzlem, klatka po klatce, na wybranej wersji – przed eksportem',
       desc: '<b>Co robi:</b> ręczne, poklatkowe poprawki alfy pędzlem bitmapowym (Dodaj = biel, Usuń = czerń, Zmaż = powrót do bazy; miękkość wg twardości) na <b>bazie</b> – dowolnej policzonej wersji (domyślnie wynik ostatniego etapu). Korekty są warstwą obiektu: zmiana bazy w każdej chwili, korekty zostają. Eksport domyślnie bierze bazę + korekty. Bez śledzenia – każda klatka osobno. <b>Najlepsze do:</b> ostatnich poprawek, które dziś robisz poza programem – pojedyncze złe klatki, palce, kosmyki, dziury, wycieki.' },
     { key: 'EXPORT', id: 'export', phase: 'export', label: 'Eksport', hint: 'Maski do Nuke’a (EXR / PNG / multi-EXR) z wybranego źródła, biblioteka, kolejka',
-      desc: '<b>Co robi:</b> zapisuje SAMĄ alfę (nigdy RGB) pełnych klatek do Nuke’a z wybranego źródła: rdzeń + poprawki, MatAnyone2, VideoMaMa, ViTMatte, wersja z listy, LTX-2.5 albo Final Touch (baza + ręczne korekty – domyślne, gdy obiekt ma korekty); obiekty z przodu odejmowane od tych z tyłu; grupa 🔗 = jedna warstwa (wynik całości, Final Touch albo złożenie członków); eksport = wybrany obiekt albo grupa (grupa: opcjonalnie + osobno jej włączeni członkowie). <b>Dostępny</b> od razu po rdzeniu.' },
+      desc: '<b>Co robi:</b> zapisuje SAMĄ alfę (nigdy RGB) pełnych klatek do Nuke’a z wybranego źródła: rdzeń + poprawki, MatAnyone2, VideoMaMa, ViTMatte, wersja z listy, LTX-2.5 albo Final Touch (baza + ręczne korekty – domyślne, gdy obiekt ma korekty); każda maska cała, dokładnie jak w podglądzie; grupa 🔗 = jedna warstwa (wynik całości, Final Touch albo złożenie członków); eksport = wybrany obiekt albo grupa (grupa: opcjonalnie + osobno jej włączeni członkowie). <b>Dostępny</b> od razu po rdzeniu.' },
   ];
   STAGES.forEach((s, i) => { s.n = i; s.d = i; });
   const ST = Object.fromEntries(STAGES.map((s) => [s.key, s.n]));   // ST.SAM3, ST.BRUSH, … – never literal numbers
@@ -41,7 +41,7 @@
   window.MD_STN = STN;
   const S = {
     objects: [], obj: null, stage: ST.SAM3, info: null, view: 'none',
-    overlay: {}, compCache: {}, preview: {}, points: {}, pointsBusy: {}, pointsDirty: {}, pointsFailed: {},
+    overlay: {}, compCache: {}, preview: {}, points: {}, ptsUndo: {}, ptsRedo: {}, pointsBusy: {}, pointsDirty: {}, pointsFailed: {}, ptsObj: null, ptsStash: {},
     tool: 'none', radius: 12, strokes: {}, poly: null, polys: {}, drawing: null, keys: [], qa: null, crops: null,
     bg: 0, pickColor: '#00b140', auxMode: false, lastObjStage: ST.SAM3, clickStart: null,
     penSeen: false, penPressure: false, penGamma: 1.0, hover: null, resizing: null,
@@ -189,6 +189,7 @@
   }
 
   function renderStageBar() {
+    if (window.MD_PICTURE) window.MD_PICTURE.update();   // „Rdzeń z” / „Krawędź z” of this object and phase
     const list = $('stageList'); if (!list) return;
     list.innerHTML = '';
     const auxWhy = 'Narzędzia obiektów działają na beauty – przełącz plate na beauty';
@@ -231,7 +232,9 @@
       const ns = barState(nx);
       b.disabled = S.auxMode || ns.state === 'locked';
       const ph = phaseOf(nx.n);
-      b.textContent = ph && ph !== phaseOf(st.n) ? `Dalej → ${ph.d}. ${ph.label}${ph.label === nx.label ? '' : `: ${tabLabel(nx)}`}` : `Dalej → ${tabLabel(nx)}`;
+      // into another phase: the phase only („Dalej → 3. Poprawki”, user 2026-12-14) – „Poprawki: Final Touch” was not
+      // translated (no catalog entry for the glued pair) and the phase is what the bar shows
+      b.textContent = ph && ph !== phaseOf(st.n) ? `Dalej → ${ph.d}. ${ph.label}` : `Dalej → ${tabLabel(nx)}`;
       b.title = b.disabled ? (ns.why || 'najpierw ten etap') : `Przejdź do: ${nx.label} – ${nx.hint}`;
     }
   }
@@ -374,13 +377,24 @@
   // the object reset the view to Plate, the mask "vanished"); automatic fallbacks (no result yet) do not overwrite it
   // the view the user picked on top, again (after a computation made it available); the stage default before any pick
   function restoreUserView() { setView(S.userView || S.view, true, false); }
+  // Plate / Alpha / Comp clicked (or V): the last click wins, so a cut-out „Na tle” / wipe that covers the view goes off
+  // (user report 2026-12-21: Alpha was lit and the cut-out over green stayed on). The background stays picked on the right.
+  const viewCovered = () => !!(V() && V().compareCoversView && V().compareCoversView());
+  function pickView(v, render = true) {
+    setView(v, false);
+    if (viewCovered()) V().setCompare('none');
+    else if (render && V()) V().render();
+  }
+  const markViewTabs = () => document.querySelectorAll('#viewModeTabs .tab-btn')
+    .forEach((b) => b.classList.toggle('active', b.dataset.view === S.view && !viewCovered()));   // lit = what is on the screen
+  window.addEventListener('md-compare', markViewTabs);
   function setView(v, render = true, remember = true) {
     // Cleanup mode (static/cleanup.js) shows the plate: the cutting view (Alpha / Comp / core) stays remembered in
     // S.userView and comes back with „✂ Wycinanie” (user 2026-11-10: the Alpha view stayed on after the switch)
     if (document.body.classList.contains('mode-clean')) { v = 'none'; remember = false; }
     S.view = viewAllowed(v) ? v : 'none';
     if (remember && S.view === v) S.userView = v;
-    document.querySelectorAll('#viewModeTabs .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === S.view));
+    markViewTabs();
     if (V()) { preloadOverlays(V().currentFrame, 0); renderLoadBar(); }   // Z20: the bar / sweep follow the layer of the view
     if (render && V()) V().render();
   }
@@ -787,7 +801,6 @@
   }
   // ---- overlay look per layer (core / alpha / key): colour, opacity, fill or outline; kept in localStorage
   const OVS_DEFAULT = { core: { c: '#50a0ff', o: 45, line: false }, alpha: { c: '#50ff78', o: 45, line: false }, key: { c: '#ff78ff', o: 45, line: false } };
-  const OVS_LABEL = { core: 'Rdzeń', alpha: 'Alpha', key: 'Klucz' };
   S.ovs = (() => {
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem('md_overlay_style') || '{}') || {}; } catch (e) { saved = {}; }
@@ -795,13 +808,7 @@
     for (const k of Object.keys(OVS_DEFAULT)) out[k] = { ...OVS_DEFAULT[k], ...(saved[k] || {}) };
     return out;
   })();
-  function saveOvs() { try { localStorage.setItem('md_overlay_style', JSON.stringify(S.ovs)); } catch (e) { /* private mode */ } }
   const hexRgb = (h) => { const n = parseInt(String(h).replace('#', ''), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
-  function overlayLayer() {
-    if (!S.obj || S.auxMode) return null;
-    if (coreView()) return 'core';
-    return null;   // comp has its own background (V); alpha is shown black / white
-  }
   // the Edge layer: '' = it has something to show here, else why not (the slider's tooltip)
   function edgeReason() {
     if (!S.obj || S.auxMode) return 'Wybierz obiekt';
@@ -1030,10 +1037,6 @@
   // themselves. Selecting the group opens its stages (the whole recompute, band, Final Touch) like an object.
   const objByName = (n) => (S.objects || []).find((x) => x.name === n);
   const isGroup = (o) => !!(o && o.kind === 'group');
-  function groupOf(name) {   // the group entity of a member, or the group itself
-    const o = objByName(name); if (!o) return null;
-    return isGroup(o) ? o.name : (o.group || null);
-  }
   const selGroup = () => null;   // no whole drawn for the selected object: it shows its own layers (a group: its own)
   function seamOf(p) {
     const v = (objByName(p) || {}).seam_px;
@@ -1247,7 +1250,9 @@
         const has = computed.has(o.name);
         const st = has ? otherStyle(o) : null;
         const inherit = false, selIn = false;
-        const kind = '';   // the mask picker says which mask (UI v5, both modes)
+        // computed from the backlit („Rdzeń z” / „Krawędź z”, static/picture.js); the mask itself is named by the picker
+        const bl = [o.core_from === 'backlit' ? 'rdzeń' : '', o.edge_from === 'backlit' ? 'krawędź' : ''].filter(Boolean).join(' + ');
+        const kind = bl ? ` <span class="ol-bl" title="Z backlitu: ${bl}">BL</span>` : '';
         // UI v5 (2026-12-05): the cut-out lists names without depth numbers (the row order is the depth), members indented
         const name = `<span class="ol-name" title="${esc(o.name)} – głębia ${o.depth_order} (0 = najbliżej kamery)">${esc(o.name)}${kind}</span>`;   // the cleaned object: 🧹 on the left (2026-11-15)
         const offRow = has && !cur && !selIn && (!(st.vis && cfg.on) || inSelGroup(o.name));
@@ -1412,7 +1417,12 @@
   function drawOverlay() {
     const v = V(); if (!v) return;
     syncOverlayStyleUi();
-    const img = v.getCurrentImage && v.getCurrentImage(); if (!img) { note(''); return; }
+    let img = v.getCurrentImage && v.getCurrentImage(); if (!img) { note(''); return; }
+    if (S.view === 'comp' && S.obj && !S.auxMode && (v.activePlate || 'beauty') !== 'beauty') {   // RGB of the cut-out always from beauty
+      const bf = v.currentFrame, bi = v.getImage('beauty', bf, false);
+      if (!bi) { v.loadFrame(bf, () => { if (v.currentFrame === bf) v.render(); }, 'beauty', false); note('Wczytuję beauty…'); return; }
+      img = bi;
+    }
     const ps = plateSize(); if (!ps) return;
     const k = img.width / ps[0];
     const ctx = v.ctx;
@@ -1424,6 +1434,9 @@
       if (S.obj && !S.auxMode && S.holdC) {   // Z9: C held = the plate alone (stages 3–5)
         note('C: sam plate (bez nakładki)'); ctx.restore(); return;
       }
+      // 🔧 Naprawa (the plates view, user 2026-12-14): the plate alone – damaged frames / alignment are judged on the
+      // image, no object mask over it (the view's own drawings – exclusion box, residual map – are stage0.js hooks)
+      if (S.stage === ST.PLATES) { note(''); ctx.restore(); return; }
       // cut-out on a comp background: the mask layers are skipped (they would tint the comp), the tools are still drawn –
       // brush strokes, polygons, zones, points, brush cursor (user report 2026-10-16: painting showed nothing in „Na tle”)
       updateMaskHud(f);   // „Maska: …” – also in the comp-background view
@@ -1621,13 +1634,16 @@
   }
 
   // ------------------------------------------------------------------------------------------------ loading
-  async function loadStages() {
+  let stagesLast = null;        // an older, slower answer must not replace a newer one: its caller waits for the newer
+  function loadStages() { const p = readStages(() => stagesLast !== p); stagesLast = p; return p; }
+  async function readStages(superseded) {
     // the same object keeps its info while asking again (2026-10-21: null in between made the stage-5 zone form read
     // the stage engine as ViTMatte and move a BiRefNet zone to ViTMatte base)
     const o = S.obj;
     if (S.infoObj !== o) S.info = null;
     let info = null;
     if (o) { try { info = await api('GET', `/api/object/${o}/stages`); } catch (e) { info = null; } }
+    if (superseded()) return stagesLast;
     if (S.obj === o) { S.info = info; S.infoObj = o; }
     renderStageBar(); updateViewTabs(); updateStageButtons(); renderSegsLane(); renderPointsPalette(); renderStageInfo(); renderExportSource(); renderEdgePalette(); renderLtxPalette(); renderVmmPalette(); renderExpPalette();
     renderCmp();   // the version list's "in use" reasons read stage_runs
@@ -1724,8 +1740,8 @@
     }
   }
   // Alpha / Comp in the Export stage = the mask of the chosen export source (user request 2026-10-30): Final Touch (base
-  // + corrections), the mask 1+2, a stage result or a version from the list. Objects in front are NOT subtracted here
-  // (the export does that) – the palette says so.
+  // + corrections), the mask 1+2, a stage result or a version from the list. The export writes exactly this
+  // matte (nothing is subtracted, user decision 2026-12-21).
   function exportMatte(f, coreMatte, has12) {
     const src = $('e6Source') ? $('e6Source').value : 'active';
     const runs = (S.info && S.info.stage_runs) || {};
@@ -1903,7 +1919,7 @@
       ex.disabled = !S.obj || st('export') === 'locked';
       ex.classList.toggle('md-next', !ex.disabled && st('export') !== 'done');   // lit like the other stages' run (2026-12-06)
       ex.textContent = S.obj ? `⇪ Eksport: ${S.obj}` : '⇪ Eksport';
-      ex.title = ex.disabled ? (stageState('export').why || 'Wybierz obiekt albo grupę (najpierw „Rdzeń”)') : `Eksport maski „${S.obj}” z wybranego źródła (liczony w kontekście wszystkich obiektów: z przodu odejmowane od tych z tyłu)`;
+      ex.title = ex.disabled ? (stageState('export').why || 'Wybierz obiekt albo grupę (najpierw „Rdzeń”)') : `Eksport maski „${S.obj}” z wybranego źródła – cała, dokładnie jak w podglądzie`;
     }
     const gm = $('e5MembersL'); if (gm) gm.style.display = isGroup(objByName(S.obj)) ? '' : 'none';
     updateRunPairs();
@@ -1951,43 +1967,101 @@
     inp.addEventListener('blur', () => finish(true));
   }
 
+  // „＋ Nowy obiekt” = a floating palette over the frame (user request 2026-12-15: the window hid what is to be cut out) –
+  // drag it by its head, the frame stays visible and can be zoomed / scrubbed meanwhile. Every way out of it releases the
+  // background proxies of a new project (static/plate_repair.js releaseProxies): with a prompt only after SAM 3.1 is done.
+  // It always opens in the middle of the window (user 2026-12-15); dragged away it stays there until it closes.
+  function centredPos(box, w) {
+    let own;   // undefined = the middle, null = double click (back in the corner), {x, y} = dragged
+    return {
+      get: () => {
+        if (own !== undefined) return own;
+        const wr = w.getBoundingClientRect();
+        return { x: (window.innerWidth - box.offsetWidth) / 2 - wr.left, y: (window.innerHeight - box.offsetHeight) / 2 - wr.top };
+      },
+      set: (p) => { own = p; },
+    };
+  }
+  const releaseProxies = () => { if (window.MD_PLATE_REPAIR && window.MD_PLATE_REPAIR.releaseProxies) window.MD_PLATE_REPAIR.releaseProxies(); };
+  function closeNewObject() {
+    const box = $('newObjPalette'); if (!box) return;
+    box.remove(); renderPointsPalette();
+  }
   function newObjectDialog() {
     if ($('newObjName')) { $('newObjName').focus(); return; }
     if (!(V() && V().projectLoaded)) { toast('Najpierw otwórz projekt (📁 Projekt)'); return; }
-    window.UI.form({
-      title: '＋ Nowy obiekt', ok: 'Dodaj obiekt', okTitle: 'Dodaj obiekt i przejdź do „Rdzeń” (Enter)', cancelTitle: 'Zamknij bez dodawania (Esc)', focus: 'newObjName',
-      html: `<label class="md-field">Nazwa <span class="muted">(litery bez polskich znaków, cyfry, _ i -)</span>
+    const w = $('canvasWrapper'); if (!w) return;
+    const box = el(`<div class="pts-palette new-obj-palette" id="newObjPalette">
+        <div class="pp-head" title="Przeciągnij, żeby przesunąć paletę (dwuklik = z powrotem w rogu)"><span class="ol-grip">⠿</span> ＋ Nowy obiekt</div>
+        <label class="md-field">Nazwa <span class="muted">(litery bez polskich znaków, cyfry, _ i -)</span>
           <input id="newObjName" class="form-input" placeholder="np. osoba" maxlength="64" autocomplete="off" title="Nazwa obiektu = nazwa folderu i plików masek"></label>
         <label class="md-field">Prompt SAM 3.1 <span class="muted">(opcjonalnie, EN – krótka fraza rzeczownikowa)</span>
-          <input id="newObjPrompt" class="form-input" placeholder="np. felt puppet with antennae" autocomplete="off" title="Opis dla SAM 3.1 przy „Wykryj kandydatów”; można dodać później"></label>
-        <div class="muted md-modal-tip">💡 Wycinaj od pierwszego planu (najbliżej kamery) w stronę tła – gotowe maski z przodu pomagają obiektom za nimi.</div>`,
-      check: () => {
-        const n = $('newObjName').value.trim();
-        if (!n) return null;
-        return !OBJ_NAME_RE.test(n) ? 'Nazwa: tylko litery bez polskich znaków, cyfry, _ i - (bez spacji)'
-          : (S.objects || []).some((o) => o.name === n) ? `Obiekt „${n}” już istnieje` : '';
-      },
-      submit: async () => {
-        const name = $('newObjName').value.trim(), prompt = $('newObjPrompt').value.trim();
-        try { await api('POST', '/api/object', { name, prompts: prompt ? [prompt] : [] }); }
-        catch (e) { throw new Error(`Nie dodano: ${e.message}`); }
-        return { name, prompt };
-      },
-    }).then(async (res) => {
-      if (!res) return;
-      const { name, prompt } = res;
-      setLayer('core', LAYER_ON);   // a new object always shows its Core layer (user 2026-12-08: a remembered 0 hid the keys)
-      await refreshList(name);
-      setStage(ST.SAM3);
-      syncOverlayStyleUi();
-      if (prompt && V()) {   // a prompt given: „▶ Update frame” runs by itself on the current frame (user 2026-12-08)
-        if ($('st1Prompt') && !$('st1Prompt').value.trim()) $('st1Prompt').value = prompt;
-        status(`Dodano obiekt „${name}” – SAM 3.1 liczy klatkę F${V().currentFrame} z promptu „${prompt}”…`, 'ok');
-        computePoints(V().currentFrame);
-        return;
+          <input id="newObjPrompt" class="form-input" placeholder="np. felt puppet with antennae" autocomplete="off" title="Z promptem SAM 3.1 od razu szuka obiektu w tej klatce; bez promptu zaznacz go potem punktami. Kilka sztuk: nazwa:liczba, np. ice blocks:6"></label>
+        ${window.MD_PICTURE ? window.MD_PICTURE.newObjectHtml() : ''}
+        <div class="muted pp-hint">💡 Wycinaj od pierwszego planu (najbliżej kamery) w stronę tła – gotowe maski z przodu pomagają obiektom za nimi.</div>
+        <div class="md-modal-err" id="newObjErr"></div>
+        <div class="pp-btns"><button type="button" class="btn btn-secondary btn-sm" id="newObjCancel" title="Zamknij bez dodawania (Esc)">Anuluj</button>
+          <button type="button" class="btn btn-primary btn-sm" id="newObjOk" title="Dodaj obiekt i przejdź do „Rdzeń” (Enter)">Dodaj obiekt</button></div>
+      </div>`);
+    w.appendChild(box);
+    const pos = centredPos(box, w);
+    makeFloating(box, w, '.pp-head', pos);
+    const fold = box.querySelector('.md-fold'); if (fold) fold.remove();   // it closes by itself – nothing to fold
+    box.classList.remove('md-folded');
+    renderPointsPalette();   // its „first object” card would lie under this palette
+    placeFloating(box, w, pos.get());
+    const nameIn = $('newObjName'), ok = $('newObjOk'), err = $('newObjErr');
+    if (window.MD_PICTURE) window.MD_PICTURE.wireNewObject(box);
+    let adding = false;
+    const valid = () => {
+      const n = nameIn.value.trim();
+      const msg = !n ? '' : !OBJ_NAME_RE.test(n) ? 'Nazwa: tylko litery bez polskich znaków, cyfry, _ i - (bez spacji)'
+        : (S.objects || []).some((o) => o.name === n) ? `Obiekt „${n}” już istnieje` : '';
+      err.textContent = msg; ok.disabled = adding || !n || !!msg;
+      return !ok.disabled;
+    };
+    const cancel = () => { if (adding) return; closeNewObject(); releaseProxies(); };
+    const add = async () => {
+      if (!valid()) return;
+      const name = nameIn.value.trim();
+      let prompt = $('newObjPrompt').value.trim();
+      const src = window.MD_PICTURE ? window.MD_PICTURE.newObjectSource(box) : 'beauty';
+      adding = true; ok.disabled = true;
+      try { await api('POST', '/api/object', { name, prompts: prompt ? [prompt] : [] }); }
+      catch (e) { adding = false; valid(); err.textContent = `Nie dodano: ${e.message}`; return; }
+      if (src === 'backlit') {   // before SAM 3.1 looks for it; refused = the object stays on Beauty and nothing is computed yet
+        try { await api('PUT', `/api/object/${name}/picture`, { phase: 'core', source: src }); }
+        catch (e) { prompt = ''; window.UI.toast(`Obiekt dodany, ale liczony z Beauty: ${e.message}`, 9000); }
       }
-      status(`Dodano obiekt „${name}”. Kliknij na obiekt na klatce (punkt +) albo „Wykryj kandydatów”.`, 'ok');
+      closeNewObject();
+      try { await objectAdded(name, prompt); } finally { releaseProxies(); }
+    };
+    box.addEventListener('input', valid);
+    box.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || /^F\d{1,2}$/.test(e.key)) return;
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+      else if (e.key === 'Enter' && e.target.id !== 'newObjCancel') { e.preventDefault(); add(); }
     });
+    ok.addEventListener('click', add);
+    $('newObjCancel').addEventListener('click', cancel);
+    valid(); nameIn.focus();
+  }
+  async function objectAdded(name, prompt) {
+    // added while another plate is on the view: back to the beauty first, else the object tools stay locked
+    // (static/picture.js then shows the backlit when the core is taken from it)
+    if (S.auxMode && V()) V().setActivePlate('beauty');
+    setLayer('core', LAYER_ON);   // a new object always shows its Core layer (user 2026-12-08: a remembered 0 hid the keys)
+    await refreshList(name);
+    setStage(ST.SAM3);
+    syncOverlayStyleUi();
+    if (prompt && V()) {   // a prompt given: „▶ Update frame” runs by itself on the current frame (user 2026-12-08)
+      if ($('st1Prompt') && !$('st1Prompt').value.trim()) $('st1Prompt').value = prompt;
+      status(`Dodano obiekt „${name}” – SAM 3.1 liczy klatkę F${V().currentFrame} z promptu „${prompt}”…`, 'ok');
+      await computePoints(V().currentFrame);
+      return;
+    }
+    status(`Dodano obiekt „${name}”. Kliknij na obiekt na klatce (punkt +) albo „Wykryj kandydatów”.`, 'ok');
   }
   // Groups (PLAN_GROUP_COMPOSE): name dialog, create, join, detach / ungroup with the warning about the whole result
   function groupNameDialog(def) {
@@ -2221,7 +2295,8 @@
   }
   async function loadObject() {
     renderOrder();
-    clearOverlays(); S.preview = {}; S.points = {}; S.strokes = {}; S.polys = {}; S.poly = null; S.crops = null; S.keys = []; S.viewRun = null; S.runs = []; S.cmpDiff = null; S.cmpPicks = {}; S.edgePv = null; S.epvParams = null; S.pvLast = {};
+    switchPointDrafts();
+    clearOverlays(); S.preview = {}; S.points = pointDrafts(); S.strokes = {}; S.polys = {}; S.poly = null; S.crops = null; S.keys = []; S.viewRun = null; S.runs = []; S.cmpDiff = null; S.cmpPicks = {}; S.edgePv = null; S.epvParams = null; S.pvLast = {};
     if (window.MD_ZONES && window.MD_ZONES.ready) window.MD_ZONES.reset();
     if (window.MD_BRUSH && window.MD_BRUSH.ready) window.MD_BRUSH.reset();
     if (window.MD_FT && window.MD_FT.ready) window.MD_FT.reset();
@@ -2235,6 +2310,9 @@
         loadQA()].map((p) => Promise.resolve(p).catch(() => {})));
     } else { renderKeysLane(); }
     await loadStages();
+    // the versions too (2026-12-14): S.runs was emptied above and nothing reloaded it – after a job the object reloads
+    // („matte-job-finished”), so the comparison list of the stage said „brak wersji” next to the version just computed
+    if (S.obj) await loadRuns().catch(() => {});
     await refreshOthersHas();
     V() && V().render();
   }
@@ -2265,10 +2343,12 @@
 
   async function loadKeys() {
     const d = await api('GET', `/api/object/${S.obj}/keys`);
+    const drafts = pointDrafts();   // points not computed yet survive a reload of the keys (user report 2026-12-16)
     S.keys = d.keys;
     S.points = {};
     for (const k of d.keys) if ((k.positive || []).length || (k.negative || []).length)
       S.points[k.frame] = (k.positive || []).map((p) => [p[0], p[1], 1]).concat((k.negative || []).map((p) => [p[0], p[1], -1]));
+    Object.assign(S.points, drafts);
     renderKeysLane(); renderKeyLists();
     sweepTick(); renderLoadBar();
   }
@@ -2296,10 +2376,19 @@
   async function deleteKeyAt(f) {
     if (!S.obj || S.auxMode) return false;
     const k = S.keys.find((x) => x.frame === f);
+    if (S.pointsBusy[f]) { status(`F${f}: SAM 3.1 liczy tę klatkę – usuń klucz po zakończeniu`, 'warn'); return false; }
+    if (!k && pointsPending(f)) {   // a mark of points not computed yet: nothing on the server, only drop it here
+      const had = (S.points[f] || []).length > 0;
+      if (had) rememberPoints(f);
+      S.points[f] = []; markPoints(f);
+      status(had ? `F${f}: usunięto nieprzeliczone punkty (Ctrl+Z cofa)` : `F${f}: usunięto pusty znacznik punktów`, 'ok');
+      return true;
+    }
     if (!k) { status(`Brak klucza w klatce ${f}`, 'warn'); return false; }
     if (k.author === 'user' && !(await V().uiConfirm(`Usunąć klucz użytkownika w klatce ${f}?\nCtrl+Z cofa.`, { ok: 'Usuń' }))) return false;
     await api('DELETE', `/api/object/${S.obj}/keys/${f}?confirm=true`);
-    S.points[f] = []; invalidateFrame(f);
+    S.points[f] = []; delete S.pointsDirty[f]; delete S.pointsFailed[f]; invalidateFrame(f);
+    delete S.ptsUndo[ptsHistKey(f)]; delete S.ptsRedo[ptsHistKey(f)];   // Ctrl+Z brings the key back, not an old point
     status(`Usunięto klucz ${f} (Ctrl+Z cofa)`, 'ok'); await loadKeys(); await loadStages(); V().render();
     return true;
   }
@@ -2309,7 +2398,7 @@
     : S.stage === ST.BRUSH && window.MD_BRUSH && window.MD_BRUSH.ready ? window.MD_BRUSH
       : BAND_STAGES().includes(S.stage) && window.MD_BANDPTS && window.MD_BANDPTS.ready ? window.MD_BANDPTS
       : S.stage === ST.FINAL_TOUCH && window.MD_FT && window.MD_FT.ready ? window.MD_FT : null);
-  function stageHasKey(f) { const m = stageKeyMod(); return m && m.hasKeyAt ? m.hasKeyAt(f) : S.keys.some((k) => k.frame === f); }
+  function stageHasKey(f) { const m = stageKeyMod(); return m && m.hasKeyAt ? m.hasKeyAt(f) : S.keys.some((k) => k.frame === f) || pointsPending(f); }
   // Cleanup mode (user report 2026-11-11): 🔑✕ / Delete act on the MiniMax-H3 / Wan anchor of this frame – never on a
   // cut-out key of the selected object (it used to delete the SAM 3.1 key while the user worked on the anchors)
   const cleanMode = () => document.body.classList.contains('mode-clean');
@@ -2358,6 +2447,7 @@
     },
     hasKeyAt: (f) => (S.points[f] || []).length > 0 || S.keys.some((k) => k.frame === f),
     async pasteKeyAt(f, clip, merge) {
+      rememberPoints(f);
       S.points[f] = (merge ? (S.points[f] || []) : []).concat(clip.data.map((p) => p.slice()));
       markPoints(f); computePoints(f);   // SAM 3.1 makes the key (the server's undo: Ctrl+Z)
       return true;
@@ -2451,8 +2541,11 @@
       const m = document.createElement('div');
       m.className = `key-mark pending ${f === v.currentFrame ? 'cur' : ''}`;
       m.style.left = `${100 * (f - v.firstFrame) / range}%`;
-      m.title = `F${f}: punkty jeszcze NIE są kluczem${S.pointsFailed[f] ? ` (${S.pointsFailed[f]})` : ' (zapis trwa)'}`;
+      m.title = `F${f}: punkty jeszcze NIE są kluczem${S.pointsFailed[f] ? ` (${S.pointsFailed[f]})` : ''} · klik = skok · dwuklik = usuń`;
+      const del = () => run('btnDelKey', () => deleteKeyAt(f));
       m.addEventListener('click', (e) => { e.stopPropagation(); v.goToFrame(f); });
+      m.addEventListener('dblclick', (e) => { e.stopPropagation(); e.preventDefault(); v.goToFrame(f); del(); });
+      if (S.stage === ST.SAM3) m.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); keyMenu(m, f, del); });
       lane.appendChild(m);
     }
     const badge = $('frameKeyBadge');
@@ -2698,30 +2791,71 @@
   }
   // Points (user request 2026-10-15): a click only places / removes a point; SAM3 runs on „▶ Przelicz klatkę” (palette, panel, Enter).
   // Points not computed yet are orange; before any computation of the object they are computed anyway (ensurePointsSaved).
+  // Ctrl+Z on SAM 3.1 points (user 2026-12-09): one point at a time – a per-frame history of the points before every
+  // click / Delete / „Wyczyść punkty” (the server's undo removed the whole key = every point at once)
+  const ptsHistKey = (f) => `${S.obj}|${f}`;
+  function rememberPoints(f) {
+    const k = ptsHistKey(f);
+    (S.ptsUndo[k] = S.ptsUndo[k] || []).push((S.points[f] || []).map((p) => p.slice()));
+    if (S.ptsUndo[k].length > 200) S.ptsUndo[k].shift();
+    delete S.ptsRedo[k];
+  }
+  function undoPoints(f, redo) {
+    const k = ptsHistKey(f);
+    const from = redo ? S.ptsRedo : S.ptsUndo, to = redo ? S.ptsUndo : S.ptsRedo;
+    if (!(from[k] || []).length) return false;
+    (to[k] = to[k] || []).push((S.points[f] || []).map((p) => p.slice()));
+    S.points[f] = from[k].pop();
+    markPoints(f);
+    const n = S.points[f].length;
+    status(redo ? `F${f}: ponowiono punkt (zostało ${n}) – „▶ Przelicz klatkę” zapisze klucz`
+      : `F${f}: cofnięto punkt (zostało ${n}) – „▶ Przelicz klatkę” zapisze klucz`);
+    return true;
+  }
+  // points not computed yet (drafts) belong to ONE object: kept over a reload of its keys, put aside when another object
+  // is picked (user report 2026-12-16: only the „dirty” flags survived – empty marks nothing could delete, also on the
+  // other object, where the flush after a job sent them as „no points” = its key in that frame deleted)
+  const pointsPending = (f) => !!(S.pointsDirty[f] || S.pointsFailed[f]);
+  function pointDrafts() {
+    const out = {};
+    for (const f of Object.keys(S.pointsDirty)) if (S.pointsDirty[f] && S.points[f]) out[f] = S.points[f];
+    return out;
+  }
+  function switchPointDrafts() {
+    if (S.ptsObj === S.obj) return;
+    if (S.ptsObj) S.ptsStash[S.ptsObj] = pointDrafts();
+    S.ptsObj = S.obj;
+    S.points = { ...(S.ptsStash[S.obj] || {}) }; delete S.ptsStash[S.obj];
+    S.pointsDirty = {}; S.pointsFailed = {}; S.pointsBusy = {};
+    for (const f of Object.keys(S.points)) S.pointsDirty[f] = true;
+  }
   function markPoints(f) {
-    S.pointsDirty[f] = true;
+    // no points and no key in this frame = nothing to compute, so no mark on the timeline either
+    S.pointsDirty[f] = (S.points[f] || []).length > 0 || S.keys.some((k) => k.frame === f);
+    if (!S.pointsDirty[f]) delete S.pointsFailed[f];
     updatePointsBox(); V().render(); renderKeysLane();
   }
   const promptField = () => { const e = $('st1Prompt'); return e ? e.value.trim() : null; };
-  function computePoints(f) {
+  function computePoints(f) {   // -> the promise of the SAM 3.1 run (undefined = nothing to compute)
     if (!S.obj) return;
     // recompute on demand: points, or the prompt alone (e.g. after „Wyczyść punkty” + a new prompt – bug 2026-10-15)
     if (!S.pointsDirty[f] && !S.pointsFailed[f]) S.pointsDirty[f] = !!(S.points[f] || []).length || !!promptField();
     if (!S.pointsDirty[f]) { status('Brak punktów i promptu – postaw punkt albo wpisz prompt', 'warn'); return; }
     delete S.pointsFailed[f];
-    flushPoints(f);
+    return flushPoints(f);
   }
   function clearPoints(f) {
     if (!(S.points[f] || []).length) return;
-    S.points[f] = []; markPoints(f);
-    status(`F${f}: punkty wyczyszczone – „▶ Przelicz klatkę” usunie klucz z punktów tej klatki`, 'warn');
+    rememberPoints(f); S.points[f] = []; markPoints(f);
+    if (S.pointsDirty[f]) status(`F${f}: punkty wyczyszczone – „▶ Przelicz klatkę” usunie klucz z punktów tej klatki`, 'warn');
+    else status(`F${f}: punkty wyczyszczone (Ctrl+Z cofa)`, 'ok');
   }
   const ptsPos = {
     get: () => { try { return JSON.parse(localStorage.getItem('md_points_palette') || 'null'); } catch (e) { return null; } },
     set: (p) => { try { if (p) localStorage.setItem('md_points_palette', JSON.stringify(p)); else localStorage.removeItem('md_points_palette'); } catch (e) { /* storage blocked */ } },
   };
   // the how-to of the points and of the key correction (was in the stage-1 panel, UI v4: behind (i) on this palette)
-  window.UI.infoText('md-sam3-howto', { title: 'Punkty SAM 3.1 – jak to działa', html: `<h4>Punkty → klucz klatki</h4><ul><li><b class="ok">Punkt + <kbd>G</kbd></b> dodaje to, co wskazujesz, <b class="err">Punkt − <kbd>R</kbd></b> odejmuje.</li><li><kbd>PPM</kbd> odwrotny znak · klik na punkt = usuń · <kbd>Alt</kbd> łapka · <kbd>Esc</kbd> wyłącza narzędzie.</li><li>Prompt (opcjonalny) mówi SAM 3.1, od czego zacząć maskę.</li><li><b>▶ Przelicz klatkę</b> <kbd>Enter</kbd> – maska tej klatki staje się kluczem (różowa nakładka). Pomarańczowe punkty = jeszcze nieprzeliczone.</li><li>Usunięcie klucza: <b>✕ Wyczyść punkty</b>, potem <b>▶ Przelicz klatkę</b>.</li></ul><h4>Zła klatka – korekta klucza</h4><ul><li><b class="ok">Korekta + <kbd>K</kbd></b> – klik w dziurę, <b class="err">Korekta − <kbd>L</kbd></b> – klik na wyciek. Reszta maski bez zmian.</li><li><b>Pędzel klucza ±</b> – domaluj / zmaż; od razu zapisuje klucz.</li><li>Na koniec <b>▶▶ Przelicz nieaktualne</b> – rdzeń w pozostałych klatkach.</li></ul><p class="md-info-note">Poprawki bez SAM 3.1 (pędzel śledzony CoTrackerem3): zakładka „Poprawki rdzenia”.</p>` });
+  window.UI.infoText('md-sam3-howto', { title: 'Punkty SAM 3.1 – jak to działa', html: `<h4>Punkty → klucz klatki</h4><ul><li><b class="ok">Punkt + <kbd>G</kbd></b> dodaje to, co wskazujesz, <b class="err">Punkt − <kbd>R</kbd></b> odejmuje.</li><li><kbd>PPM</kbd> odwrotny znak · klik na punkt = usuń · <kbd>Alt</kbd> łapka · <kbd>Esc</kbd> wyłącza narzędzie.</li><li>Prompt (opcjonalny) mówi SAM 3.1, od czego zacząć maskę.</li><li>Kilka takich samych obiektów: dopisz liczbę, np. <code>ice blocks:6</code> = do 6 sztuk. Bez liczby SAM 3.1 bierze tylko jeden, najpewniejszy. Różne rzeczy rozdziel przecinkiem: <code>ice blocks:6, puppet</code>.</li><li>Sprawdź pisownię – przy literówce SAM 3.1 może zaznaczyć inny obiekt.</li><li><b>▶ Przelicz klatkę</b> <kbd>Enter</kbd> – maska tej klatki staje się kluczem (różowa nakładka). Pomarańczowe punkty = jeszcze nieprzeliczone.</li><li>Usunięcie klucza: <b>✕ Wyczyść punkty</b>, potem <b>▶ Przelicz klatkę</b>.</li></ul><h4>Zła klatka – korekta klucza</h4><ul><li><b class="ok">Korekta + <kbd>K</kbd></b> – klik w dziurę, <b class="err">Korekta − <kbd>L</kbd></b> – klik na wyciek. Reszta maski bez zmian.</li><li><b>Pędzel klucza ±</b> – domaluj / zmaż; od razu zapisuje klucz.</li><li>Na koniec <b>▶▶ Przelicz nieaktualne</b> – rdzeń w pozostałych klatkach.</li></ul><p class="md-info-note">Poprawki bez SAM 3.1 (pędzel śledzony CoTrackerem3): zakładka „Poprawki rdzenia”.</p>` });
   function buildPointsPalette() {   // once, at start (hidden): wire() attaches the prompt / detect handlers to its controls
     const w = $('canvasWrapper'); if (!w) return null;
     let box = $('pointsPalette');
@@ -2738,7 +2872,10 @@
           <button type="button" class="tool-btn pp-tool" data-t="pt_remove" title="Punkt − [R]: klik = ODEJMIJ to, co wskazujesz (PPM = punkt +; Alt = łapka); klik na istniejący punkt = usuń"><span class="tool-icon">🎯−</span><span class="tool-label">Punkt − R</span></button>
         </div>
         <input id="st1Prompt" class="form-input" placeholder="prompt EN (opcjonalnie), np. woman with long hair" autocomplete="off"
-          title="Prompt = baza maski klatki; punkty + dodają, punkty − odejmują. Zapisywany w obiekcie (Enter / wyjście z pola)">
+          title="Prompt = baza maski klatki; punkty + dodają, punkty − odejmują. Zapisywany w obiekcie (Enter / wyjście z pola). Kilka sztuk: nazwa:liczba, np. ice blocks:6">
+        <!-- engine/invert.py (user 2026-12-21): select the background, the object = the rest; only here, the edge gets the inverted mask -->
+        <label class="pp-invert" title="Zaznacz tło (np. białą ścianę na backlicie), a obiektem stanie się cała reszta kadru. Krawędź i eksport dostają odwróconą maskę">
+          <input type="checkbox" id="ppInvert" title="Zaznacz tło (np. białą ścianę na backlicie), a obiektem stanie się cała reszta kadru. Krawędź i eksport dostają odwróconą maskę"> Odwróć maskę</label>
         <div class="pp-clear-row"><button type="button" class="btn btn-ghost btn-xs pp-clear" id="ppClear" title="Usuń wszystkie punkty tej klatki (klucz zniknie po „Przelicz klatkę”)">✕ Wyczyść punkty</button></div>
         <!-- frame / whole-shot run: the same pair as the edge stages (user request 2026-12-06), the next step lit -->
         <div class="pp-btns md-run-pair"><button type="button" class="btn btn-secondary btn-sm" id="ppCompute" title="Policz maskę tej klatki: prompt (baza) + punkty + (dodaj) − punkty − (odejmij); zapis jako klucz (Enter)">▶ Przelicz klatkę</button><button type="button" class="btn btn-secondary btn-sm" id="ppAll" title="Liczy tylko to, co nieaktualne po ostatnim przeliczeniu: odcinki ze zmienionymi kluczami (reszta z cache). Za pierwszym razem – całe ujęcie (kadry automatycznie, gdy trzeba + rdzeń SAM 3.1)">▶▶ Przelicz nieaktualne</button></div>
@@ -2750,6 +2887,14 @@
       $('ppCompute').addEventListener('click', () => computePoints(V().currentFrame));
       $('ppClear').addEventListener('click', () => clearPoints(V().currentFrame));
       $('ppAll').addEventListener('click', () => run('ppAll', computeAll));
+      $('ppInvert').addEventListener('change', async (e) => {
+        const on = e.target.checked, n = S.obj;
+        try {
+          await api('PUT', `/api/object/${n}/settings`, { core_invert: on });
+          await refreshList(n);      // masks are drawn again; the core and the edge after it get ↻
+          status(on ? `Maska „${n}” odwrócona: obiektem jest wszystko poza zaznaczeniem` : `Maska „${n}” bez odwrócenia`, 'ok');
+        } catch (er) { e.target.checked = !on; status(`Nie odwrócono: ${er.message}`, 'err'); }
+      });
       $('ppExt').addEventListener('click', (e) => {
         const t = e.target.closest('[data-ext]'); if (!t || t.disabled) return;
         if (t.dataset.ext === 'load') coreImportDialog(); else coreImportRemove();
@@ -2763,7 +2908,7 @@
     // no object yet (user request 2026-10-16): the palette shows only "Add first object" – the obvious first step
     const empty = S.stage === ST.SAM3 && !S.obj && !S.auxMode && !!(V() && V().projectLoaded);
     box.classList.toggle('empty', empty);
-    if (empty) { box.style.display = ''; return; }
+    if (empty) { box.style.display = $('newObjPalette') ? 'none' : ''; return; }
     const show = S.stage === ST.SAM3 && !!S.obj && !S.auxMode && !!(V() && V().projectLoaded);
     if (!show) { box.style.display = 'none'; return; }
     box.style.display = '';
@@ -2790,6 +2935,8 @@
       b.textContent = '▶▶ Przelicz nieaktualne';
       if (imp) b.title = 'Rdzeń = wczytana maska zewnętrzna – SAM 3.1 by ją nadpisał. „↩ Wróć do SAM 3.1” poniżej, potem przelicz.';
     }
+    const inv = !!(objByName(S.obj) || {}).core_invert;
+    $('ppInvert').checked = inv; $('ppInvert').disabled = document.body.classList.contains('job-busy');
     renderExtMask(imp);
     placeFloating(box, w, ptsPos.get());
   }
@@ -2872,11 +3019,12 @@
     if (!(S.points[f] || []).every(inside)) {   // Z11: e.g. an old key with a point outside the plate – the server refuses it
       S.points[f] = (S.points[f] || []).filter(inside); toast('Punkt poza kadrem – pominięty');
     }
-    const pts = S.points[f] || [];
+    const pts = S.points[f] || []; const obj = S.obj; const busyMap = S.pointsBusy;
     try {
-      const d = await api('POST', `/api/object/${S.obj}/points/${f}`, {
+      const d = await api('POST', `/api/object/${obj}/points/${f}`, {
         positive: pts.filter((p) => p[2] > 0).map((p) => [p[0], p[1]]), negative: pts.filter((p) => p[2] < 0).map((p) => [p[0], p[1]]),
         prompt: promptField() });   // the field as it is now (also saved as the object's prompt by the server)
+      if (S.obj !== obj) return;   // another object picked meanwhile: its points are not these
       delete S.overlay[`${S.obj}_key_${f}`];
       Object.keys(S.compCache).filter((k) => k.includes(`_key_${f}`)).forEach((k) => delete S.compCache[k]);
       if (d.empty) {   // keep the points on screen so the user can add a better one; the key (if any) is gone
@@ -2886,22 +3034,26 @@
       } else {
         if (d.deleted) status(`Klucz F${f} usunięty (brak punktów). Ctrl+Z cofa.`);
         else if (d.kept) status(d.detail || `Klatka ${f}: zachowany klucz ${d.kept}`, 'warn');
+        else if (d.replayed != null) status(`${d.detail} (SAM 3.1 ${d.seconds}s). Ctrl+Z cofa.`, d.skipped ? 'warn' : 'ok');
         else status(`Klucz F${f} zapisany (SAM 3.1 ${d.seconds}s) – ` + (d.mode === 'prompt+points'
           ? `prompt „${d.prompt}” + punkty: dodane ${d.plus_px} px, odjęte ${d.minus_px} px.`
           : d.mode === 'prompt' ? `z samego promptu „${d.prompt}” (bez punktów).` : 'z samych punktów (bez promptu).') + ' Zmiana punktów / promptu + „▶ Przelicz klatkę” = nowy klucz.', 'ok');
+        if ((d.missed || []).length) status(`Klucz F${f} zapisany, ale ${d.missed.length} punkt(y) + SAM 3.1 nie objął – postaw punkt bliżej / wyraźniej na obiekcie albo użyj ⊕ / pędzla`, 'warn');
         await loadKeys();
       }
       await loadStages();
       delete S.pointsFailed[f];
     } catch (e) {
       // NOT saved: keep the frame pending (orange points + lane mark), retry after the running job / before computing
+      if (S.obj !== obj) { (S.ptsStash[obj] = S.ptsStash[obj] || {})[f] = pts; toast(`Punkty F${f} NIE zapisane jako klucz: ${e.message}`, 7000); return; }
+      if (!S.pointsDirty[f]) S.points[f] = pts;
       S.pointsDirty[f] = true; S.pointsFailed[f] = e.message;
       const busy = e.status === 409;
       const msg = busy ? `Punkty F${f} NIE są jeszcze kluczem – ${e.message}. Po zakończeniu liczenia kliknij „▶ Przelicz klatkę” (albo policzą się same przed liczeniem obiektu).`
                        : `Punkty F${f} NIE zapisane jako klucz: ${e.message}`;
       status(msg, 'err'); toast(msg, 7000);
     } finally {
-      S.pointsBusy[f] = false; updatePointsBox(); V().render(); renderKeysLane();   // points added meanwhile wait for „Przelicz”
+      busyMap[f] = false; updatePointsBox(); V().render(); renderKeysLane();   // points added meanwhile wait for „Przelicz”
     }
   }
   // frames whose points are not (yet) a key on the server
@@ -3124,7 +3276,7 @@
         <label title="Migotanie vs duchy przy ruchu">Wygładzanie<select id="o4Smooth" class="form-input"><option value="weak">słabe</option><option value="normal">normalne</option><option value="strong">mocne</option></select></label>
         <label title="Lupa na cienkich częściach (czułki, rogi, druty)">Lupa<select id="o4Lupa" class="form-input"><option value="auto">auto</option><option value="off">wył.</option><option value="box" disabled>ramka (zapisana wcześniej)</option></select></label>
       </div>
-      <label id="o4MaScaleL" title="Rozdzielczość, w której liczy MatAnyone2">Skala MatAnyone2<select id="o4MaScale" class="form-input"><option value="auto">auto</option><option value="1.0">1.0</option><option value="0.75">0.75</option><option value="0.5">0.5</option></select><span class="muted pp-hint" id="o4MaScaleHint" style="display:block;font-size:10px">auto = próba 9 klatek; długie ujęcie może i tak przelać się do RAM (bardzo wolno) – wtedy 0.75 / 0.5</span></label>
+      <label id="o4MaScaleL" title="Rozdzielczość, w której liczy MatAnyone2">Skala MatAnyone2<select id="o4MaScale" class="form-input"><option value="auto">auto</option><option value="1.0">1.0</option><option value="0.75">0.75</option><option value="0.5">0.5</option><option value="0.35">0.35</option><option value="0.25">0.25</option></select><span class="muted pp-hint" id="o4MaScaleHint" style="display:block;font-size:10px">auto = skala, w której pełny przebieg mieści się w karcie, + próba 9 klatek</span></label>
       </details>
       <div class="pp-btns md-run-pair"><button type="button" class="btn btn-secondary btn-sm" id="epStagePv" title="Policz MatAnyone2 tylko na kilku klatkach wokół bieżącej (±4 kl.) – szybkie sprawdzenie ustawień przed długim liczeniem całości. To NIE jest wynik etapu: nic się nie zapisuje jako wersja i nic się nie odblokowuje. Modele czasowe dostają mniej kontekstu niż w pełnym przebiegu – krawędź może się trochę różnić">👁 Podgląd klatek</button><button type="button" class="btn btn-secondary btn-sm" id="epCompute" title="Policz z tymi ustawieniami (${STN(ST.MATANYONE)}: „▶ Przelicz MatAnyone2”${expOn() ? `, ${STN(ST.EXPERIMENTS)}: „✔ Przelicz finalnie”` : ''})">▶ Przelicz</button></div>
     </div>`;
@@ -3583,9 +3735,9 @@
         <label title="Punkty pasa z innego silnika (np. strefy „cały obrys” ViTMatte) zastępują punkty tego pasa – szerokości takie, jak tam widać">Kopiuj punkty pasa z <select id="vmBandSrc" class="form-input" title="Skąd skopiować punkty pasa"></select></label>
         <button type="button" class="btn btn-secondary btn-xs" id="vmBandCopy" title="Skopiuj punkty pasa (z kluczami) z wybranego miejsca">⇩ Kopiuj</button></div>
       <div class="pp-sec">
-        <label title="Dłuższy bok kadru dla VideoMaMa (tylko w dół – kadr nigdy nie jest powiększany). Więcej = więcej detalu, więcej VRAM / czasu (1280 px: ~16 GB, 448 px: ~8 GB)">Rozdzielczość<select id="vmSide" class="form-input" title="Dłuższy bok kadru dla VideoMaMa"><option value="512">512 px</option><option value="768">768 px</option><option value="1024">1024 px</option><option value="1280">1280 px</option><option value="1536">1536 px</option><option value="2048">2048 px</option></select></label>
-        <label title="Klatki w jednym przebiegu modelu. Sąsiednie paczki zachodzą na siebie o „zakładkę” z przenikaniem – bez zakładki początek każdej paczki skacze">Paczka<select id="vmBatch" class="form-input" title="Klatki w jednym przebiegu modelu"><option value="12">12 kl.</option><option value="16">16 kl.</option><option value="24">24 kl.</option><option value="32">32 kl.</option></select></label>
-        <label title="Klatki wspólne sąsiednich paczek (płynne przejście). 8 przy paczce 24: szwy praktycznie znikają (+35 % czasu)">Zakładka<select id="vmOverlap" class="form-input" title="Klatki wspólne sąsiednich paczek"><option value="0">0 (bez)</option><option value="4">4 kl.</option><option value="8">8 kl.</option><option value="12">12 kl.</option></select></label>
+        <label title="Dłuższy bok kadru dla VideoMaMa (tylko w dół – kadr nigdy nie jest powiększany). Więcej = więcej detalu, więcej VRAM / czasu. auto = największa, która mieści się w pamięci tej karty (do 1280 px), niżej, gdy pamięć zajmują inne programy albo jej zabraknie">Rozdzielczość<select id="vmSide" class="form-input" title="Dłuższy bok kadru dla VideoMaMa"><option value="auto">auto</option><option value="512">512 px</option><option value="768">768 px</option><option value="1024">1024 px</option><option value="1280">1280 px</option><option value="1536">1536 px</option><option value="2048">2048 px</option></select></label>
+        <label title="Klatki w jednym przebiegu modelu. Sąsiednie paczki zachodzą na siebie o „zakładkę” z przenikaniem – bez zakładki początek każdej paczki skacze. auto = 24 na każdej karcie: pamięć zależy od rozdzielczości, nie od paczki, a krótsza paczka daje więcej migotania na szwach">Paczka<select id="vmBatch" class="form-input" title="Klatki w jednym przebiegu modelu"><option value="auto">auto</option><option value="12">12 kl.</option><option value="16">16 kl.</option><option value="24">24 kl.</option><option value="32">32 kl.</option></select></label>
+        <label title="Klatki wspólne sąsiednich paczek (płynne przejście). 8 przy paczce 24: szwy praktycznie znikają (+35 % czasu). auto = 1/3 paczki">Zakładka<select id="vmOverlap" class="form-input" title="Klatki wspólne sąsiednich paczek"><option value="auto">auto</option><option value="0">0 (bez)</option><option value="4">4 kl.</option><option value="8">8 kl.</option><option value="12">12 kl.</option></select></label>
       </div>
       </details>
       <div class="pp-btns md-run-pair"><button type="button" class="btn btn-secondary btn-sm" id="vmStagePv" title="Policz VideoMaMa tylko na kilku klatkach wokół bieżącej (±6 kl., jedna paczka) – szybkie sprawdzenie ustawień przed długim liczeniem całości. To NIE jest wynik etapu: nic się nie zapisuje jako wersja i nic się nie odblokowuje. Modele czasowe dostają mniej kontekstu niż w pełnym przebiegu – krawędź może się trochę różnić">👁 Podgląd klatek</button><button type="button" class="btn btn-secondary btn-sm" id="vmRun" title="VideoMaMa na zakresie pracy (oś czasu) → nowa wersja (wynik ${STN(ST.VIDEOMAMA)}: baza ViTMatte do wyboru, źródło eksportu „VideoMaMa”)">▶ Policz VideoMaMa</button></div>
@@ -3674,9 +3826,11 @@
     S.vmmPv = null;
     if (window.MD_BANDPTS && window.MD_BANDPTS.ready) { window.MD_BANDPTS.dirty(); window.MD_BANDPTS.onFrame(); }
     await fillBandSources('vm');
-    for (const [id, v] of [['vmSide', s.max_side], ['vmBatch', s.batch], ['vmOverlap', s.overlap]]) {
+    const au = d.auto || {};   // what auto means on this card
+    for (const [id, v, a] of [['vmSide', s.max_side, au.max_side && `${au.max_side} px`], ['vmBatch', s.batch, au.batch], ['vmOverlap', s.overlap, au.overlap]]) {
       const sel = $(id);
-      if (![...sel.options].some((o) => +o.value === +v)) sel.appendChild(el(`<option value="${v}">${v}</option>`));
+      sel.options[0].textContent = a ? `auto (${a})` : 'auto';
+      if (![...sel.options].some((o) => o.value === String(v))) sel.appendChild(el(`<option value="${v}">${v}</option>`));
       sel.value = String(v);
     }
     const miss = d.missing_models || [];
@@ -3684,9 +3838,7 @@
       ? `<span class="err">Brak wag VideoMaMa (${miss.length} plików, ${d.missing_gb} GB)</span> – Doktor → „Zainstaluj VideoMaMa”`
       : (d.missing_nodes === null ? 'Wagi VideoMaMa: OK · ComfyUI nie odpowiada (węzły nie sprawdzone)'
         : (d.missing_nodes.length ? `<span class="err">Comfy bez węzłów: ${d.missing_nodes.map(esc).join(', ')}</span> – Doktor → „Zainstaluj VideoMaMa”, restart ComfyUI` : 'Wagi VideoMaMa i węzły Comfy: OK'));
-    const st = stageState('videomama');
-    $('vmInfo').textContent = d.run ? `Wynik etapu: ${d.run} ${d.valid ? '✔ aktualny' : `↻ nieaktualny – ${d.why || 'przelicz'}`}`
-      : (st.state === 'locked' ? (st.why || '') : 'Brak wyniku – „▶ Policz VideoMaMa”');
+    renderStageInfo();
   }
   async function vmmSetting(body) {
     if (!S.obj) return;
@@ -3824,9 +3976,9 @@
       <label id="e6FtNukeL" style="display:none"><span class="lbl-row">Final Touch w Nuke'u${tipBtn('md-export-ftnuke', 'Final Touch w Nuke’u', `Jak korekty Final Touch trafiają do skryptu Nuke'a. Wpalony = alfa eksportu już z kreskami i wykończeniem. Grade jako węzły = kreski wpalone, czerń / biel / gamma, erode i blur jako węzły Grade / Dilate / Blur. + RotoPaint = także kreski pędzla jako RotoPaint (każda kreska tylko na swojej klatce). Alfa w programie się nie zmienia; kanał obiektu w multi-EXR zostaje wpalony`)}</span><select id="e6FtNuke" class="form-input" title="wpalony / Grade jako węzły / Grade + pędzel jako RotoPaint – działa przy eksporcie ze źródła Final Touch">
         <option value="bake">wpalony w alfę</option><option value="grade">Grade jako węzły (kreski wpalone)</option><option value="paint">Grade + pędzel jako RotoPaint</option></select></label>
       <div class="muted pp-hint" id="e6FtNukeWhy"></div>
-      <div class="muted pp-hint">Alpha / Comp pokazują maskę tego źródła (bez odejmowania obiektów z przodu – to robi eksport).</div>
+      <div class="muted pp-hint">Alpha / Comp pokazują maskę tego źródła – dokładnie tak trafi do pliku.</div>
       </div>
-      <div class="muted lbl-row">Pliki eksportu${tipBtn('md-export-files', 'Pliki eksportu', `Pełne klatki z wycinków: <code>mattes/&lt;obiekt&gt;/</code> (alpha: EXR albo PNG 8-bit – wg formatu) + przy EXR multi-EXR ujęcia (<code>&lt;obiekt&gt;.alpha</code>, <code>union.alpha</code>) i <code>outputs.json</code>. Obiekty z przodu są odejmowane od tych z tyłu (z tego samego źródła, a gdy go nie mają – z niższego etapu).`)}</div>
+      <div class="muted lbl-row">Pliki eksportu${tipBtn('md-export-files', 'Pliki eksportu', `Pełne klatki z wycinków: <code>mattes/&lt;obiekt&gt;/</code> (alpha: EXR albo PNG 8-bit – wg formatu) + przy EXR multi-EXR ujęcia (<code>&lt;obiekt&gt;.alpha</code>, <code>union.alpha</code>) i <code>outputs.json</code>. Każda maska jest cała, dokładnie jak w podglądzie: obiekty z przodu nie są od niej odejmowane.`)}</div>
       <div id="e6Main2">
       <div class="row"><label class="chk" title="Jeden plik EXR na klatkę z kanałami wszystkich obiektów"><input type="checkbox" id="e5Multi" checked> multi-EXR</label><label class="chk" title="Dodaj też rdzeń SAM 3.1 (twarda maska) do eksportu"><input type="checkbox" id="e5Core"> rdzeń</label><label class="chk" title="Dodaj kanał głębi"><input type="checkbox" id="e5Depth"> głębia</label></div>
       <label title="Format masek (project.json → export_format; manifest bez zmian). Auto: PNG 8-bit dla źródeł 8-bit (MP4 / PNG / JPG), EXR dla EXR. Multi-EXR tylko przy EXR">Format masek<select id="e5Format" class="form-input"><option value="auto">auto</option><option value="png">PNG 8-bit</option><option value="exr">EXR (half)</option></select></label>
@@ -3834,7 +3986,7 @@
       <div class="row"><button class="btn btn-secondary btn-sm" id="e5DirPick" title="Wybierz katalog eksportu">📁 Wybierz…</button><button class="btn btn-ghost btn-sm" id="e5DirDefault" title="Przywróć domyślny katalog &lt;work&gt;/matte_desk/export">domyślny</button><button class="btn btn-ghost btn-sm" id="e5NkOnly" title="Skrypt istniejącego eksportu (backdrop MASKI, anchory + stampy, węzły Final Touch) – do schowka albo jako plik .nk, bez ponownego zapisu EXR">⇪ Export .nk</button></div>
       <label><span class="lbl-row">Zakres eksportu${tipBtn('md-export-scope', 'Zakres eksportu', `Które klatki eksportować. „całość” wymaga wyniku na całym ujęciu – inaczej okno z listą brakujących klatek (nic nie zapisuje się z dziurami). Zakres pracy = znaczniki [ ] na osi czasu (Shift+B / Shift+N, Alt+X = całe ujęcie)`)}</span><select id="e5Scope" class="form-input" title="całość = całe ujęcie (wymaga wyniku na wszystkich klatkach); work area = tylko zakres pracy z osi czasu"><option value="all">całość (całe ujęcie)</option><option value="work_area">work area (zakres pracy)</option></select></label>
       <label class="chk" id="e5MembersL" style="display:none" title="Przy eksporcie grupy zapisz też osobno maski jej członków włączonych w palecie Obiekty (checkbox przy członku)"><input type="checkbox" id="e5Members" title="Zapisz też osobno maski włączonych członków grupy"> + osobno członkowie grupy (włączeni)</label>
-      <div class="md-run-pair"><button class="btn btn-secondary" id="st5Export" title="Eksport maski wybranego obiektu albo grupy z wybranego źródła (liczony w kontekście wszystkich obiektów: z przodu odejmowane od tych z tyłu)">⇪ Eksport</button></div>
+      <div class="md-run-pair"><button class="btn btn-secondary" id="st5Export" title="Eksport maski wybranego obiektu albo grupy z wybranego źródła – cała, dokładnie jak w podglądzie">⇪ Eksport</button></div>
       </div>
       <div class="pane-section">
         <div class="sec-title">Biblioteka i kolejka</div>
@@ -3862,11 +4014,13 @@
   // stage MatAnyone / ViTMatte: which version is the result of the stage, is it current
   function renderStageInfo() {
     const runs = (S.info && S.info.stage_runs) || {};
-    const ma = $('st3MaInfo');
-    if (ma) {
-      const st = stageState('matanyone');
-      ma.textContent = runs.matanyone ? `Wynik etapu: ${runs.matanyone} ${st.state === 'done' ? '✔ aktualny' : `↻ nieaktualny – ${st.why || 'przelicz'}`}`
-        : (st.state === 'locked' ? (st.why || '') : 'Brak wyniku – „▶ Przelicz MatAnyone2”');
+    // with every loadStages (2026-12-21: VideoMaMa / LTX-2.5 wrote it only when the stage was opened, so after „Krawędź z:
+    // Beauty” the panel still said „ustawione Backlit”)
+    for (const [stage, el, none] of [['matanyone', 'st3MaInfo', 'Brak wyniku – „▶ Przelicz MatAnyone2”'],
+      ['videomama', 'vmInfo', 'Brak wyniku – „▶ Policz VideoMaMa”'], ['ltx', 'lx6Info', 'Brak wyniku – „▶ Policz LTX-2.5”']]) {
+      const st = stageState(stage), box = $(el);
+      if (box) box.textContent = runs[stage] ? `Wynik etapu: ${runs[stage]} ${st.state === 'done' ? '✔ aktualny' : `↻ nieaktualny – ${st.why || 'przelicz'}`}`
+        : (st.state === 'locked' ? (st.why || '') : none);
     }
     // the base selector lives at the top of the floating palette „Strefa” (user request 2026-10-16: what ViTMatte computes
     // from matters most) – moved once into its slot, ids and handlers unchanged
@@ -3906,7 +4060,7 @@
   const runLabel = (r) => `${r.run}${r.active ? ' ★' : ''} · ${r.stage === 'vitmatte' ? `ViTMatte na ${baseName(r.base)}`
     : r.stage === 'videomama' ? `VideoMaMa na ${r.base === 'matanyone' ? 'MatAnyone2' : 'rdzeniu + poprawkach'}`
     : r.stage === 'matanyone' ? 'MatAnyone2' : r.stage === 'core' ? 'Rdzeń + poprawki' : r.stage === 'ltx' ? 'LTX-2.5 Alpha-Gen'
-    : r.stage === 'experiment' ? `eksperyment z ${r.base_run || '?'}` : (r.edge_mode || '')}${r.motion_blur ? ` + motion blur ×${r.motion_blur.strength}` : ''}`;
+    : r.stage === 'experiment' ? `eksperyment z ${r.base_run || '?'}` : (r.edge_mode || '')}${r.picture === 'backlit' ? ' · Backlit' : ''}${r.motion_blur ? ` + motion blur ×${r.motion_blur.strength}` : ''}`;
   // one comparison block for the stages 3 / 4 / 5 / 6 / 7 (user decision 2026-10-26): the list = versions of THIS stage
   // (click = A, 🗑 only here), B = any version, grouped this stage first; A / B / D keys, the same key again = active ★
   const CMP_RUN_STAGE = () => ({ [ST.MATANYONE]: 'matanyone', [ST.VIDEOMAMA]: 'videomama', [ST.VITMATTE]: 'vitmatte', [ST.LTX]: 'ltx' });
@@ -4204,9 +4358,7 @@
       ? `<span class="err">Brak modeli LTX-2.5: ${miss.map(esc).join(', ')} (${d.missing_gb} GB)</span> – Doktor → „Zainstaluj LTX-2.5” (wymaga logowania do Hugging Face i akceptacji licencji LTX-2.x)`
       : (d.missing_nodes === null ? 'Modele LTX-2.5: OK · ComfyUI nie odpowiada (węzły nie sprawdzone)'
         : (d.missing_nodes.length ? `<span class="err">Comfy bez węzłów: ${d.missing_nodes.map(esc).join(', ')}</span>` : 'Modele LTX-2.5 i węzły Comfy: OK'));
-    const st = stageState('ltx');
-    $('lx6Info').textContent = d.run ? `Wynik etapu: ${d.run} ${d.valid ? '✔ aktualny' : `↻ nieaktualny – ${d.why || 'przelicz'}`}`
-      : (st.state === 'locked' ? (st.why || '') : 'Brak wyniku – „▶ Policz LTX-2.5”');
+    renderStageInfo();
   }
   async function ltxSetting(body) {
     if (!S.obj) return;
@@ -4216,7 +4368,9 @@
 
   async function run(btnId, fn) {
     const b = $(btnId); if (b) b.disabled = true;
-    try { await fn(); } catch (e) { status(`Błąd: ${e.message}`, 'err'); if (!rangeErrorDialog(e, () => run(btnId, fn))) toast(`Błąd: ${e.message}`, 5000); }
+    try { await fn(); } catch (e) {
+      if (e.cancelled) { status(e.message, 'warn'); return; }     // the user's own „Anuluj” is no error
+      status(`Błąd: ${e.message}`, 'err'); if (!rangeErrorDialog(e, () => run(btnId, fn))) toast(`Błąd: ${e.message}`, 5000); }
     finally { if (b) b.disabled = false; loadStages().catch(() => {}); }
   }
   const curPts = () => { const pts = S.points[V().currentFrame] || []; return { positive: pts.filter((p) => p[2] > 0).map((p) => [p[0], p[1]]), negative: pts.filter((p) => p[2] < 0).map((p) => [p[0], p[1]]) }; };
@@ -4462,9 +4616,10 @@
     }
     $('vmBandClear').addEventListener('click', () => { if (window.MD_BANDPTS) window.MD_BANDPTS.deleteKeyAt(V().currentFrame); });
     $('vmBandCopy').addEventListener('click', () => { const sel = $('vmBandSrc'); if (sel.value && window.MD_BANDPTS) window.MD_BANDPTS.copyFrom(sel.value, sel.options[sel.selectedIndex].textContent); });
-    $('vmSide').addEventListener('change', (e) => vmmSave({ max_side: +e.target.value }));
-    $('vmBatch').addEventListener('change', (e) => vmmSave({ batch: +e.target.value }));
-    $('vmOverlap').addEventListener('change', (e) => vmmSave({ overlap: +e.target.value }));
+    const numOrAuto = (v) => (v === 'auto' ? v : +v);
+    $('vmSide').addEventListener('change', (e) => vmmSave({ max_side: numOrAuto(e.target.value) }));
+    $('vmBatch').addEventListener('change', (e) => vmmSave({ batch: numOrAuto(e.target.value) }));
+    $('vmOverlap').addEventListener('change', (e) => vmmSave({ overlap: numOrAuto(e.target.value) }));
     $('vmPvBand').addEventListener('change', (e) => { vmmPvSet('band', e.target.checked); V().render(); });
     $('vmPvAlpha').addEventListener('change', (e) => { vmmPvSet('alpha', e.target.checked); V().render(); });
     $('vmRun').addEventListener('click', () => run('vmRun', async () => {
@@ -4475,7 +4630,9 @@
       clearOverlays(); await loadStages(); await loadRuns().catch(() => {});
       showRun(d.run);
       const grp = d.group ? ` · grupa liczona jako całość: ${d.group.join(' + ')}` : '';
-      status(`Wersja ${d.run} (VideoMaMa, F${d.frames[0]}–${d.frames[1]}): ${(d.batches || []).length} paczek, ${d.seconds}s${grp}`, 'ok');
+      const ran = (d.batches || []).filter((b) => b.frames);      // without the notes about a lowered resolution
+      const px = ran.length ? ` · ${Math.max(...ran.map((b) => b.side))} px` : '';
+      status(`Wersja ${d.run} (VideoMaMa, F${d.frames[0]}–${d.frames[1]}): ${ran.length} paczek, ${d.seconds}s${px}${grp}`, 'ok');
       await loadVmm(); renderVmmPalette();
       toast(`Gotowe – wersja ${d.run} (VideoMaMa). Porównaj z MatAnyone2; dalej: ViTMatte (baza „VideoMaMa”) albo eksport`, 6000);
     }));
@@ -4620,7 +4777,7 @@
     // view tabs
     document.querySelectorAll('#viewModeTabs .tab-btn').forEach((b) => b.addEventListener('click', () => {
       if (b.disabled) { toast(b.title); return; }
-      setView(b.dataset.view);
+      pickView(b.dataset.view);
     }));
 
     // keys navigation
@@ -4773,11 +4930,12 @@
           return;
         }
         const hit = hitPoint(e);
-        if (hit >= 0) { S.points[f].splice(hit, 1); }
+        if (hit >= 0) { rememberPoints(f); S.points[f].splice(hit, 1); }
         else {
           const p = canvasToPlate(e); if (!p) return;
           const ps = plateSize(); if (ps && (p[0] < 0 || p[1] < 0 || p[0] >= ps[0] || p[1] >= ps[1])) { toast('Klik poza kadrem – punkt pominięty'); return; }
           const neg = (S.tool === 'pt_remove') !== (c.alt || c.b === 2);
+          rememberPoints(f);
           (S.points[f] = S.points[f] || []).push([p[0], p[1], neg ? -1 : 1]);
         }
         markPoints(f);
@@ -4804,7 +4962,7 @@
       else if (e.code === 'Escape' && S.tool !== 'none' && !S.poly) setTool(S.tool);   // Esc = tool off (only panning) – Z6: every tool
       else if ((e.code === 'Delete' || e.code === 'Backspace') && !e.ctrlKey && !e.metaKey) {   // Z6
         e.preventDefault();
-        if (sam3 && (S.points[f] || []).length) { S.points[f].pop(); markPoints(f); status(`F${f}: usunięto ostatni punkt (${S.points[f].length} zostało) – „▶ Przelicz” zapisze klucz`); }
+        if (sam3 && (S.points[f] || []).length) { rememberPoints(f); S.points[f].pop(); markPoints(f); status(`F${f}: usunięto ostatni punkt (${S.points[f].length} zostało) – „▶ Przelicz” zapisze klucz`); }
         else if (S.stage === ST.BRUSH && window.MD_BRUSH && window.MD_BRUSH.ready) window.MD_BRUSH.deleteKeysAt(f);
         else if (S.stage === ST.FINAL_TOUCH && window.MD_FT && window.MD_FT.ready) window.MD_FT.deleteKeysAt(f);
         else if (sam3 || [ST.VITMATTE, ...BAND_STAGES()].includes(S.stage)) run('btnDelKey', () => deleteStageKey(f));
@@ -4825,7 +4983,7 @@
       }
       else if (e.code === 'KeyA' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && cmpStage()) cmpKey('a');
       else if (e.code === 'KeyD' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && cmpStage()) cmpKey('diff');
-      else if (e.code === 'KeyV' && plain && viewAllowed('comp')) { const n = nextCompBg(); if (S.view !== 'comp') setView('comp', false); toast(`Tło compu: ${n}`); V().render(); }
+      else if (e.code === 'KeyV' && plain && viewAllowed('comp')) { const n = nextCompBg(); if (S.view !== 'comp' || viewCovered()) pickView('comp', false); toast(`Tło compu: ${n}`); V().render(); }
       else if (drawStage() && e.code === 'BracketLeft') setRadius(S.radius / 1.25);
       else if (drawStage() && e.code === 'BracketRight') setRadius(S.radius * 1.25 + 1);
       else if ((e.code === 'KeyC' || e.code === 'KeyV') && (e.ctrlKey || e.metaKey) && !e.altKey && !(window.getSelection && String(window.getSelection()))) {
@@ -4838,6 +4996,7 @@
         if (su && su.wants(e.shiftKey) && (e.shiftKey ? su.redo() : su.undo())) return;
         if (!e.shiftKey && (S.strokes[f] || []).length) { S.strokes[f].pop(); V().render(); return; }
         if (!e.shiftKey && (S.polys[f] || []).length) { S.polys[f].pop(); V().render(); return; }
+        if (S.stage === ST.SAM3 && undoPoints(f, e.shiftKey)) return;   // SAM 3.1: the last point, not the whole key
         if (!e.shiftKey && S.stage === ST.VITMATTE && window.MD_ZONES && window.MD_ZONES.ready && await window.MD_ZONES.undo(f)) return;
         if (!e.shiftKey && BAND_STAGES().includes(S.stage) && window.MD_BANDPTS && window.MD_BANDPTS.ready && await window.MD_BANDPTS.undo(f)) return;
         if (!e.shiftKey && S.stage === ST.BRUSH && window.MD_BRUSH && window.MD_BRUSH.ready && await window.MD_BRUSH.undo(f)) return;
@@ -4853,7 +5012,8 @@
     window.addEventListener('md-frame', (e) => { renderKeysLane(); updatePointsBox(); const d = e.detail || {}; preloadOverlays(d.frame ?? V().currentFrame, d.dir || 0); });
     window.addEventListener('md-frame-loaded', () => renderLoadBar());   // plate frame arrived (app.js)
     window.addEventListener('resize', () => renderLoadBar());
-    window.addEventListener('md-plate', (e) => setAuxMode(e.detail.plate !== 'beauty'));
+    // the backlit of an object set to it („Rdzeń z” / „Krawędź z”, static/picture.js) is a working plate like the beauty
+    window.addEventListener('md-plate', (e) => setAuxMode(auxPlate(e.detail.plate)));
     window.addEventListener('md-work-area', () => { const o = $('e5Scope') && $('e5Scope').querySelector('option[value="work_area"]'); if (o) o.textContent = `work area (${window.MD_WA.label()})`; loadStages().catch(() => {}); });
     // cut-out on a background (user request 2026-10-17): band / alpha previews off when entering it (they look like an
     // error over the cut-out), what the user ticks there is shown; leaving the view restores the previous state
@@ -4871,7 +5031,7 @@
       if (window.MD_ZONES && window.MD_ZONES.compareMode) window.MD_ZONES.compareMode(e.detail.covers);
       renderEdgePalette(); renderVmmPalette(); renderLtxPalette(); renderExpPalette(); if (V()) V().render();
     });
-    window.addEventListener('md-project', () => { S.projectGen = (S.projectGen || 0) + 1; clearOverlays(); S.obj = null; S.objects = []; refreshList().then(() => { setAuxMode((V().activePlate || 'beauty') !== 'beauty'); }); });
+    window.addEventListener('md-project', () => { S.projectGen = (S.projectGen || 0) + 1; clearOverlays(); closeNewObject(); S.obj = null; S.objects = []; Object.assign(S, { points: {}, pointsDirty: {}, pointsFailed: {}, pointsBusy: {}, ptsUndo: {}, ptsRedo: {}, ptsObj: null, ptsStash: {} }); refreshList().then(() => { setAuxMode(auxPlate(V().activePlate || 'beauty')); }); });
     window.addEventListener('matte-job-finished', (e) => {
       if (!S.obj) return;
       if (pendingPointFrames().length) setTimeout(() => flushPendingPoints().catch(() => {}), 300);
@@ -4880,6 +5040,8 @@
     });
   }
 
+  // a plate the object tools do not work on: any but the beauty and the plate the shown object is computed from
+  const auxPlate = (p) => !(window.MD_PICTURE ? window.MD_PICTURE.isPicture(p) : p === 'beauty');
   function setAuxMode(on) {
     S.auxMode = on;
     if (on) { if (S.stage !== ST.PLATES) S.lastObjStage = S.stage; setStage(ST.PLATES); }
@@ -4892,7 +5054,7 @@
     S, ST, STAGES, api, el, esc, toast, setStage, setView, restoreUserView, loadStages, refreshList, renderStageBar,
     renderOthersPanel: () => renderOthersPanel(), selectObject: (n) => selectObject(n),
     objColor: (n) => objColor(n),   // the object's palette colour (Cleanup „Złożenie” → Ochrona, 2026-11-15)
-    makeFloating: (...a) => makeFloating(...a), placeFloating: (...a) => placeFloating(...a),
+    makeFloating: (...a) => makeFloating(...a), placeFloating: (...a) => placeFloating(...a), wireAdv: (root) => wireAdv(root),
     registerPane(n, pane) { pane.el.style.display = 'none'; $('stagePanel').appendChild(pane.el); PANES[n] = pane; },
     get stage() { return S.stage; }, get auxMode() { return S.auxMode; },
     updateDelKey: () => updateDelKeyBtn(),
@@ -4919,7 +5081,7 @@
     wire();
     wireOverlayStyle();
     const hooks = { S, ST, api, el, esc, toast, status, run, invalidateFrame, clearOverlays, overlayFor, tintCanvas, putComp, compCanvas,
-                    drawVarStroke, plateSize, loadStages, loadQA, setView, restoreUserView, ensurePointsSaved, tileOverlays,
+                    drawVarStroke, plateSize, loadStages, loadRuns, loadQA, setView, restoreUserView, ensurePointsSaved, tileOverlays,
                     makeFloating, placeFloating, setTool, stageState, canvasToPlate, renderKeysLane, loadOverlay,
                     reloadStageBand: async () => {   // a band edit / mode change: every band palette again (the shared band, 2026-10-24)
                       await loadStages();

@@ -19,6 +19,8 @@ crossfaded – without the overlap every batch start jumps (CLIP2_A: hard-edge f
 24 / overlap 8 -> +4 %).
 Measured on SH050 (RTX 4090, Comfy 0.40): full 1280 x 720 frames, batches of 24 = 0.73 s / frame (with overlap 8:
 1.14 s), 16.2 GB VRAM peak (whole GPU); a 448 px crop: 0.16 s / frame, 8.1 GB.
+Resolution, batch and overlap default to "auto" (user 2026-12-15, `resolve_auto`): the resolution follows the GPU's
+memory; the batch does not, because the peak does not depend on it (engine/vram_table.json: 12 = 24 frames).
 """
 
 from __future__ import annotations
@@ -26,13 +28,14 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 
-from engine.ltx_alpha import batches, crossfade_weight, decode_matte, sdf_px
+from engine.ltx_alpha import batches, crossfade_weight, sdf_px
 
 NODE_PACK = "ComfyUI-VideoMaMa"
 NODE_REPO = "https://github.com/okdalto/ComfyUI-VideoMaMa"
@@ -68,9 +71,9 @@ VMM_DEFAULTS: Dict[str, Any] = {
     "band_points": [],
     "band_ref_out": None,
     "band_ref_in": None,
-    "max_side": 1280,         # long side VideoMaMa works at (the crop is scaled DOWN only; multiples of 8)
-    "batch": 24,              # frames per UNet pass
-    "overlap": 8,             # frames shared by neighbouring batches (linear crossfade)
+    "max_side": "auto",       # long side VideoMaMa works at (the crop is scaled DOWN only; multiples of 8) | auto
+    "batch": "auto",          # frames per UNet pass | auto
+    "overlap": "auto",        # frames shared by neighbouring batches (linear crossfade) | auto
     "seed": 42,
     "offload": "auto",        # model CPU offload: auto = on when the Comfy GPU has < 20 GB (16 GB peak at 1280 px)
 }
@@ -79,6 +82,10 @@ from engine.bandsys import BAND_DEFAULTS as _BD  # noqa: E402
 VMM_DEFAULTS.update(reach_px=_BD["out_px"], inset_px=_BD["in_px"], feather_px=_BD["inset_feather_px"],
                     outer_feather_px=_BD["outer_feather_px"])
 SETTING_KEYS = tuple(VMM_DEFAULTS)
+AUTO_KEYS = ("max_side", "batch", "overlap")
+AUTO_FULL = {"max_side": 1280, "batch": 24, "overlap": 8}   # auto on a card where everything fits = the fixed defaults until 2026-12-15
+AUTO_MIN_SIDE = 320       # auto never goes lower (a smaller card: the forecast window warns)
+AUTO_HOLD_GB = 0.2        # the card's own auto side is kept while its peak still fits next to the other programs
 
 
 def vmm_settings(obj: Optional[Dict[str, Any]] = None, defaults: Optional[Dict[str, Any]] = None,
@@ -99,9 +106,13 @@ def vmm_settings(obj: Optional[Dict[str, Any]] = None, defaults: Optional[Dict[s
     s["outer_feather_px"] = float(min(200.0, max(0.0, float(s["outer_feather_px"] or 0.0))))
     from engine.bandmap import band_points
     s["band_points"] = band_points({"band_points": s.get("band_points")}) if s.get("band_points") else []
-    s["max_side"] = int(min(2048, max(256, int(s["max_side"]) // 8 * 8)))
-    s["batch"] = int(min(64, max(4, int(s["batch"]))))
-    s["overlap"] = int(max(0, min(int(s["overlap"]), s["batch"] // 2)))
+    if s["max_side"] != "auto":
+        s["max_side"] = int(min(2048, max(256, int(s["max_side"]) // 8 * 8)))
+    if s["batch"] != "auto":
+        s["batch"] = int(min(64, max(4, int(s["batch"]))))
+    if s["overlap"] != "auto":
+        nb = AUTO_FULL["batch"] if s["batch"] == "auto" else s["batch"]
+        s["overlap"] = int(max(0, min(int(s["overlap"]), nb // 2)))
     s["seed"] = int(s["seed"])
     from engine.objband import band_for   # the one band settings model (2026-10-24)
     b = band_for(obj, "videomama", own=s, overrides=overrides)
@@ -117,6 +128,46 @@ def object_settings(obj: Optional[Dict[str, Any]] = None, overrides: Optional[Di
     except (OSError, ValueError):
         d = None
     return vmm_settings(obj, d or {}, overrides)
+
+
+def resolve_auto(s: Dict[str, Any], card: Optional[float] = None, others_gb: Optional[float] = None,
+                 offload: bool = False, table: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """`s` with numbers in place of "auto" (user 2026-12-15: "dopasowywaly do kompa"). Numbers chosen by hand stay.
+      max_side – the largest side (64 px steps, at most 1280 = the measured range) whose forecast peak
+                 (engine/vram_forecast) fits the card; `others_gb` = what other programs hold now (None = not known:
+                 the desktop's usual share). Unknown card = 1280.
+      batch    – 24 on every card: the peak does not depend on it, a shorter batch only adds flicker at the seams.
+      overlap  – a third of the batch (24 -> 8, 12 -> 4)."""
+    out = dict(s)
+    if s["max_side"] == "auto":
+        out["max_side"] = AUTO_FULL["max_side"]
+        if card:
+            from engine import vram_forecast as vf
+            from engine.vram_fit import DESKTOP_GB
+            var = "offload" if offload else "default"
+
+            def largest(budget):
+                return vf.side_for("videomama", 0, budget, var, table, lo=AUTO_MIN_SIDE, hi=AUTO_FULL["max_side"]) or AUTO_MIN_SIDE
+            if vf.fit(vf.points("videomama", var, table)) is not None:
+                side = largest(card - vf.MARGIN_GB - DESKTOP_GB)
+                if others_gb is not None and vf.predict("videomama", vf.mpx(side, side), var, table) > card - others_gb - AUTO_HOLD_GB:
+                    side = min(side, largest(card - vf.MARGIN_GB - others_gb))
+                out["max_side"] = side
+    if s["batch"] == "auto":
+        out["batch"] = AUTO_FULL["batch"]
+    if s["overlap"] == "auto":
+        out["overlap"] = out["batch"] // 3
+    return out
+
+
+def sig_matches(fn: Callable[[Dict[str, Any]], str], s: Dict[str, Any], recorded: Optional[str]) -> bool:
+    """Is a version's recorded signature (`fn` = model_sig | settings_sig) the one of the settings `s`? "auto" is signed
+    as auto, so a result does not go stale when the GPU memory changes; versions computed before 2026-12-15 carry the
+    fixed defaults of that time, which the same settings now call auto."""
+    if recorded == fn(s):
+        return True
+    auto = [k for k in AUTO_KEYS if s.get(k) == "auto"]
+    return bool(auto) and recorded == fn({**s, **{k: AUTO_FULL[k] for k in auto}})
 
 
 def model_sig(s: Dict[str, Any]) -> str:
@@ -238,7 +289,7 @@ def vmm_graph(img_pattern: str, mask_pattern: str, n_frames: int, max_res: int, 
 # ----------------------------------------------------------------------------- the ComfyUI side, at the model's size
 # Until 2026-11-30 the graph got the whole crop (float32 EXR, a 6880 px group crop = 2 x 570 MB per frame) and the node
 # itself shrank it to max_resolution and blew its matte back up to the crop (16-bit PNG of the crop): ~45 s of ComfyUI
-# I/O and ~2 min of MatteDesk writing / reading per segment around a 17 s model pass (SD160_170 pajak_grupa). Now the
+# I/O and ~2 min of MatteDesk writing / reading per segment around a 17 s model pass (SH160_170 pajak_grupa). Now the
 # node's own resampling is done here, step for step (ComfyUI-VideoMaMa nodes.py VideoMaMaSampler, read 2026-11-30):
 #   in:  (x * 255).astype(uint8) per frame, PIL LANCZOS to the target size (long side = max_resolution, multiples of 8);
 #        the mask the same way from its red channel (0 / 255);
@@ -342,7 +393,6 @@ class VideoMaMa:
                  progress: Optional[Callable[[str, int, int], None]] = None):
         self.client = client
         self.io = Path(io_dir)
-        self.s = settings
         self.root = str(models_root(models_dir) or "")
         self.progress = progress or (lambda *a: None)
         self.log: List[Dict[str, Any]] = []
@@ -351,6 +401,10 @@ class VideoMaMa:
         except Exception:
             stats = None
         self.offload = offload_on(settings, stats)
+        self.auto_side = settings["max_side"] == "auto"
+        from engine import vram_forecast as vf
+        card = vf.card_gb(stats)      # None (ComfyUI not answering) = the full defaults
+        self.s = resolve_auto(settings, card, vf.others_gb(stats, card) if card and self.auto_side else None, self.offload)
 
     def _run(self, g: Dict[str, Any]) -> Dict[str, Any]:
         busy = self.client.busy_error()
@@ -385,11 +439,27 @@ class VideoMaMa:
             return node_image_u8(get(images[i]), tw, th), node_mask_u8(get(masks[i]), tw, th)
         with ThreadPoolExecutor(max_workers=max(1, min(self.PREP_WORKERS, n))) as ex:
             pairs = list(ex.map(one, range(n)))
-        return {"n": n, "W": W, "H": H, "res": res, "tw": tw, "th": th,
+        return {"src": (images, masks), "n": n, "W": W, "H": H, "res": res, "tw": tw, "th": th,
                 "img": [p[0] for p in pairs], "msk": [p[1] for p in pairs]}
 
     def run_prepared(self, tag: str, prep: Dict[str, Any]) -> List[List[Tuple[np.ndarray, float]]]:
-        """The ComfyUI prompts (batches crossfaded over the overlap) -> per frame [(model levels uint8, weight), …]."""
+        """The ComfyUI prompts (batches crossfaded over the overlap) -> per frame [(model levels uint8, weight), …].
+        Resolution auto: out of GPU memory (after the client's own free + retry) -> this segment again at a quarter less,
+        and so the next ones."""
+        while True:
+            if prep["res"] > self.s["max_side"]:      # prepared ahead, before the resolution went down
+                prep = self.prepare(*prep["src"], size=(prep["W"], prep["H"]))
+            try:
+                return self._run_batches(tag, prep)
+            except RuntimeError as e:
+                lower = max(AUTO_MIN_SIDE, int(prep["res"] * 0.75) // 64 * 64)
+                if not self.auto_side or "Brak pamięci GPU" not in str(e) or lower >= prep["res"]:
+                    raise
+                self.log.append({"oom_at": prep["res"], "side": lower})
+                self.progress(f"VideoMaMa: brak pamięci GPU przy {prep['res']} px – liczę w {lower} px", 0, 1)
+                self.s["max_side"] = lower
+
+    def _run_batches(self, tag: str, prep: Dict[str, Any]) -> List[List[Tuple[np.ndarray, float]]]:
         import time
         from engine.comfy_io import write_input_exr
         n, res, tw, th = prep["n"], prep["res"], prep["tw"], prep["th"]
@@ -405,7 +475,10 @@ class VideoMaMa:
                 write_input_exr(job / f"m_{i:04d}.exr", np.dstack([m, m, m]))
             self.progress(f"VideoMaMa: paczka {bi + 1}/{len(bl)} ({nb} kl., {res} px)", bi, len(bl))
             t0 = time.time()
-            prefix = f"matte_desk_vmm/{tag}_{bi:02d}_{int(t0)}"
+            # under output/matte_desk/<run id>/: ComfyClient.discard_output deletes each result once downloaded
+            # (2026-12-14: output/matte_desk_ltx + _vmm were never cleaned, 2.8 GB); the id also keeps Comfy from
+            # replaying a cached identical graph's file names
+            prefix = f"matte_desk/vmm_{uuid.uuid4().hex[:8]}/{tag}_{bi:02d}"
             r = self._run(vmm_graph(str(job / "g_####.exr").replace("\\", "/"), str(job / "m_####.exr").replace("\\", "/"),
                                     nb, res, prefix, self.root, self.s["seed"], self.offload))
             files = sorted(r.get("outputs", {}).get("7", {}).get("images", []), key=lambda i: i["filename"])

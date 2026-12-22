@@ -465,6 +465,13 @@
   [
    "POST"
   ],
+  "/api/project/proxy_background",
+  "proxy_background"
+ ],
+ [
+  [
+   "POST"
+  ],
   "/api/object/{name}/preview_frame",
   "preview_frame"
  ],
@@ -950,6 +957,13 @@
   ],
   "/api/object/{name}/band_whole",
   "put_band_whole"
+ ],
+ [
+  [
+   "PUT"
+  ],
+  "/api/object/{name}/clear_fix",
+  "put_clear_fix"
  ],
  [
   [
@@ -1524,6 +1538,34 @@
   ],
   "/api/project/color_profile",
   "put_color_profile"
+ ],
+ [
+  [
+   "GET"
+  ],
+  "/api/project/exposure",
+  "get_exposure"
+ ],
+ [
+  [
+   "PUT"
+  ],
+  "/api/project/exposure",
+  "put_exposure"
+ ],
+ [
+  [
+   "GET"
+  ],
+  "/api/object/{name}/picture",
+  "get_picture"
+ ],
+ [
+  [
+   "PUT"
+  ],
+  "/api/object/{name}/picture",
+  "put_picture"
  ],
  [
   [
@@ -2168,6 +2210,13 @@
   ],
   "/api/project/shutter",
   "forget_shutter"
+ ],
+ [
+  [
+   "GET"
+  ],
+  "/api/gpu/users",
+  "gpu_users"
  ],
  [
   [

@@ -23,7 +23,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")   # must precede the first `import cv2` (EXR alpha / plates)
 import cv2
@@ -132,6 +132,13 @@ async def _lifespan(_app: FastAPI):
             threading.Thread(target=_comfy_handover_loop, daemon=True, name="comfy-handover").start()
     except Exception as e:  # never block the MatteDesk start
         logging.getLogger("matte_desk").warning("autostart ComfyUI: %s", e)
+    # other programs on the GPU while a job computes (engine/gpu_users, 2026-12-14); off in tests (MD_GPU_USERS=0)
+    if os.environ.get("MD_GPU_USERS", "1") != "0":
+        try:
+            from engine import gpu_users
+            gpu_users.start_watch()
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("matte_desk").warning("gpu users watch: %s", e)
     # the slow ComfyUI-Python checks of the Doctor, in the background: the first „Doktor” then opens in ~1–3 s
     if os.environ.get("MD_DOCTOR_PREWARM", "1") != "0":
         threading.Thread(target=lambda: _quiet(lambda: EnvironmentDoctor().prewarm_python_checks()), daemon=True,
@@ -448,9 +455,11 @@ def when_idle(what: str):
 @app.get("/api/jobs")
 def list_jobs():
     """What is being computed now (status bar) + who holds / waits for the GPU (engine/gpu_manager: a job waiting
-    has `gpu_wait`; background work without a job – band tracking – is only in `gpu.waiting` / `gpu.holder`)."""
+    has `gpu_wait`; background work without a job – band tracking – is only in `gpu.waiting` / `gpu.holder`).
+    `proxy` = proxies being rendered in the background (engine/proxy_background), null = none."""
     from engine.gpu_manager import GPU
-    return {"jobs": JOBS.snapshot(), "gpu": GPU.snapshot()}
+    from engine.proxy_background import PROXY_BG
+    return {"jobs": JOBS.snapshot(), "gpu": GPU.snapshot(), "proxy": PROXY_BG.snapshot()}
 
 
 _DETAILS = None
@@ -611,6 +620,7 @@ def _activate_project(data: Dict[str, Any]) -> Dict[str, Any]:
     STATE["frame_mapper"] = FrameMapper(project["first_frame"], project["last_frame"])
     STATE["coord_transformer"] = CoordTransformer(project["plate_w"], project["plate_h"])
     STATE["comfy_client"] = ComfyClient.from_config()
+    STATE.pop("linear_cache", None)
     STATE.pop("display_cache", None)   # Z8 tiles: full-frame display images of the previous project are stale
     STATE["open_id"] = uuid.uuid4().hex   # one open = one id: the page applies its response + WS event once (audit #15)
     try:   # legacy parts (part_of) -> group entities, once, on open (PLAN_GROUP_COMPOSE step 6); never fails the open
@@ -1428,11 +1438,18 @@ async def generate_proxies(plate: str = "beauty", max_side: int = 1920):
             output_dir=proxy_dir,
             colorspace=colorspace,
             max_side=max_side,
-            progress_cb=on_progress
+            progress_cb=on_progress,
+            exposure=_exposure_of(plate)
         )
     )
 
     return {"success": True, "rendered_count": len(proxies), "proxy_dir": str(proxy_dir)}
+
+
+def _exposure_of(plate: str) -> Tuple[float, float]:
+    """(EV, gamma) of a plate of the open project (engine/exposure.py)."""
+    from engine.exposure import get
+    return get(STATE.get("manifest"), plate)
 
 
 def _is_aux_plate(name: str) -> bool:
@@ -1521,14 +1538,13 @@ def get_project_plates():
 
 
 class PlateContentRequest(BaseModel):
-    action: str                          # remeasure | override | clear_override
+    action: str                          # remeasure
 
 
 @app.post("/api/project/plate/{name}/content")
 def plate_content_action(name: str, req: PlateContentRequest):
     """Stage 0, the content check of a backlit / clear plate (NEXT_STEPS 5): „↻ zmierz ponownie” drops the stored result
-    (measured again in the background), „użyj mimo to” makes a plate flagged „inne ujęcie” usable by the stages again
-    (and back). Written to <work>/matte_desk/plate_match.json – never the shot manifest."""
+    (measured again in the background). The result is a warning only – the plate is always used. Written to <work>/matte_desk/plate_match.json – never the shot manifest."""
     from engine import plate_match as pm
     m = STATE.get("manifest")
     if not m or not STATE.get("work_dir"):
@@ -1540,10 +1556,8 @@ def plate_content_action(name: str, req: PlateContentRequest):
     work = Path(STATE["work_dir"])
     if req.action == "remeasure":
         pm.forget(work, pattern)
-    elif req.action in ("override", "clear_override"):
-        pm.set_override(work, pattern, req.action == "override")
     else:
-        raise HTTPException(status_code=400, detail="action: remeasure | override | clear_override")
+        raise HTTPException(status_code=400, detail="action: remeasure")
     return {"success": True, **_plate_content(name, pattern, plates.get("beauty") or "", str(work))}
 
 
@@ -1621,7 +1635,8 @@ async def update_project_plate(req: UpdatePlateRequest):
                 first_frame=first_f,
                 last_frame=last_f,
                 output_dir=proxy_dir,
-                colorspace=colorspace
+                colorspace=colorspace,
+                exposure=_exposure_of(plate_name)
             )
         )
         rendered_proxies = len(proxies)
@@ -1718,15 +1733,29 @@ def _fresh_proxy(plate: str, frame_num: int) -> Optional[Path]:
     """The cached proxy JPEG of a plate frame, rendered again when its source frame is newer (2026-11-10: a new Cleanup
     run points the plate „cleaned” at another version / rewrites it, and the view kept showing the first run's proxies).
     A proxy whose source is gone is kept. None = no proxy and no source."""
-    proxy_file = Path(STATE["work_dir"]) / "proxy" / plate / f"p_{frame_num:04d}.jpg"
-    manifest = STATE.get("manifest") or {}
+    return _fresh_proxy_of(Path(STATE["work_dir"]), STATE.get("manifest") or {}, plate, frame_num)
+
+
+_PROXY_LOCKS = [threading.Lock() for _ in range(64)]   # by frame: the view and the background pass never write one file twice
+
+
+def _fresh_proxy_of(work_dir: Path, manifest: Dict[str, Any], plate: str, frame_num: int) -> Optional[Path]:
+    """_fresh_proxy for a given project (the background pass keeps its project when another one is opened)."""
+    with _PROXY_LOCKS[frame_num % len(_PROXY_LOCKS)]:
+        return _fresh_proxy_locked(work_dir, manifest, plate, frame_num)
+
+
+def _fresh_proxy_locked(work_dir: Path, manifest: Dict[str, Any], plate: str, frame_num: int) -> Optional[Path]:
+    proxy_file = work_dir / "proxy" / plate / f"p_{frame_num:04d}.jpg"
     pattern = manifest.get("plates", {}).get(plate, "")
     src = ProxyGenerator.resolve_frame_path(pattern, frame_num) if pattern else None
     src_ok = bool(src) and src.exists()
+    from engine.exposure import NEUTRAL, get as get_exposure
+    exposure = get_exposure(manifest, plate)
     # 2026-11-11: "newer than the source" was not enough – switching back to an OLDER version (v002 after v004) kept
     # the newer version's proxies. A sidecar names the source file (path + mtime) the proxy was made from.
     side = proxy_file.with_suffix(".src")
-    ident = f"{Path(src).resolve()}|{src.stat().st_mtime_ns}" if src_ok else ""
+    ident = ProxyGenerator.proxy_ident(src, exposure) if src_ok else ""
     if proxy_file.exists():
         if not src_ok:
             return proxy_file
@@ -1734,15 +1763,11 @@ def _fresh_proxy(plate: str, frame_num: int) -> Optional[Path]:
             made = side.read_text(encoding="utf-8")
         except OSError:
             made = None
-        if made == ident or (made is None and proxy_file.stat().st_mtime >= src.stat().st_mtime):
+        if made == ident or (made is None and exposure == NEUTRAL and proxy_file.stat().st_mtime >= src.stat().st_mtime):
             return proxy_file
     if src_ok:
         ProxyGenerator.render_proxy_file(source_frame_path=src, dest_proxy_path=proxy_file,
-                                         colorspace=manifest.get("colorspace", "ACES2065-1"))
-        try:
-            side.write_text(ident, encoding="utf-8")
-        except OSError:
-            pass
+                                         colorspace=manifest.get("colorspace", "ACES2065-1"), exposure=exposure)   # + sidecar
     return proxy_file if proxy_file.exists() else None
 
 
@@ -1756,12 +1781,13 @@ def _aligned_proxy_path(plate: str, frame_num: int) -> Path:
         raise HTTPException(status_code=404, detail=f"Brak pomiaru dopasowania dla '{plate}' – najpierw „Zmierz dopasowanie”")
     out_dir = work_dir / "proxy" / f"{plate}_aligned_preview"
     out = out_dir / f"p_{frame_num:04d}.jpg"
-    if out.exists() and out.stat().st_mtime >= json_path.stat().st_mtime:
+    src_path = _proxy_path(plate, frame_num)      # made again after an exposure change: the preview follows it
+    if out.exists() and out.stat().st_mtime >= max(json_path.stat().st_mtime, src_path.stat().st_mtime):
         return out
     from engine.align import AlignmentReport, PlateWarper
     report = AlignmentReport.from_dict(json.loads(json_path.read_text(encoding="utf-8")))
     fres = next((f for f in report.frames if f.frame == frame_num), None)
-    src = cv2.imread(str(_proxy_path(plate, frame_num)), cv2.IMREAD_COLOR)
+    src = cv2.imread(str(src_path), cv2.IMREAD_COLOR)
     if src is None:
         raise HTTPException(status_code=404, detail="Brak proxy")
     if fres is None:
@@ -1830,8 +1856,44 @@ def _view_proxy_path(plate: str, frame_num: int, view: str) -> Path:
     return out
 
 
+def _live_exposure(plate: str, frame_num: int, ev: float, gamma: float):
+    """JPEG of a frame with an EV / gamma not applied yet. The scene-linear frame is kept at proxy size (3 frames), so a
+    slider step is one table lookup, not another EXR decode; after „Zastosuj” the real proxy replaces it."""
+    from engine import exposure as ex
+    from engine.exr_io import display_half_u8_rgb, read_half_rgb
+    from fastapi.responses import Response
+    _plate_name_or_400(plate)
+    manifest = STATE.get("manifest") or {}
+    pattern = (manifest.get("plates") or {}).get(plate, "")
+    src = ProxyGenerator.resolve_frame_path(pattern, frame_num) if pattern else None
+    if not src or not src.exists():
+        raise HTTPException(status_code=404, detail=f"Brak klatki {frame_num} plate'u '{plate}'")
+    if ex.group_of(plate) is None or not ex.source_ok(str(src), manifest.get("colorspace", "ACES2065-1")):
+        raise HTTPException(status_code=400, detail="Ekspozycja działa tylko na plate'ach EXR (scene-linear)")
+    try:
+        ev, gamma = ex.clean(ev, gamma)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    cache = STATE.setdefault("linear_cache", LockedLRU(DISPLAY_CACHE_FRAMES))
+    key = (str(src), src.stat().st_mtime_ns)
+    small = cache.get(key)
+    if small is None:
+        img = read_half_rgb(src)
+        if img is None:
+            img = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)[..., :3]
+        h, w = img.shape[:2]
+        s = min(1.0, 1920.0 / max(w, h))
+        small = cv2.resize(img.astype(np.float32), (max(1, round(w * s)), max(1, round(h * s))),
+                           interpolation=cv2.INTER_AREA).astype(np.float16)
+        cache.put(key, small)
+    rgb = display_half_u8_rgb(small, ex.white(ev), gamma)
+    ok, buf = cv2.imencode(".jpg", np.ascontiguousarray(rgb[..., ::-1]), [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    return Response(content=buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/frame/{frame_num}")
-def get_proxy_frame(frame_num: int, plate: str = "beauty", aligned: int = 0, view: str = ""):
+def get_proxy_frame(frame_num: int, plate: str = "beauty", aligned: int = 0, view: str = "",
+                    ev: Optional[float] = None, gamma: Optional[float] = None):
     """Proxy JPEG of a frame. aligned=1 (auxiliary plates only): warped by the alignment report = preview of the
     result of 'Skoryguj plate' without writing anything to the plate folders. view=<curve id> (2026-11-20): the
     frame through a colour profile curve – view only, the models keep the PlateToDisplay image."""
@@ -1839,6 +1901,8 @@ def get_proxy_frame(frame_num: int, plate: str = "beauty", aligned: int = 0, vie
         raise HTTPException(status_code=400, detail="No project loaded")
     # no-cache = the browser asks again (cheap 304 by ETag) instead of reusing a proxy a new Cleanup run has replaced
     nc = {"Cache-Control": "no-cache"}
+    if ev is not None or gamma is not None:   # the EV / gamma sliders being moved: nothing is stored
+        return _live_exposure(plate, frame_num, ev or 0.0, 1.0 if gamma is None else gamma)
     if aligned:
         return FileResponse(_aligned_proxy_path(plate, frame_num), media_type="image/jpeg", headers=nc)
     if view and plate != "bg":
@@ -1860,14 +1924,15 @@ def _full_display_u8(plate: str, frame_num: int, view: str = "") -> np.ndarray:
     src = ProxyGenerator.resolve_frame_path(pattern, frame_num) if pattern else None
     if not src or not src.exists():
         raise HTTPException(status_code=404, detail=f"Brak klatki {frame_num} plate'u '{plate}'")
-    key = (plate, int(frame_num), str(src), src.stat().st_mtime_ns, view)   # a new / rewritten source = a new entry
+    exposure = _exposure_of(plate)
+    key = (plate, int(frame_num), str(src), src.stat().st_mtime_ns, view, exposure)   # a new / rewritten source = a new entry
     img = cache.get(key)
     if img is None and view:
         from engine.profile_view import view_rgb
         img = np.ascontiguousarray(view_rgb(src, manifest.get("colorspace", "ACES2065-1"), _view_curve_or_400(view))[..., ::-1])
         cache.put(key, img)
     if img is None:
-        rgb = ProxyGenerator.load_frame_rgb(src, colorspace=manifest.get("colorspace", "ACES2065-1"))
+        rgb = ProxyGenerator.load_frame_rgb(src, colorspace=manifest.get("colorspace", "ACES2065-1"), exposure=exposure)
         img = np.ascontiguousarray(rgb[..., ::-1])
         cache.put(key, img)
     return img
@@ -1912,7 +1977,7 @@ def project_stages():
     any plate), camera 2D, depth. Nothing here blocks the object stages – it is information."""
     if not STATE.get("manifest") or not STATE.get("work_dir"):
         raise HTTPException(status_code=400, detail="Brak otwartego projektu")
-    from engine.align import stale_report_reason
+    from engine.align import PLATE_REPLACED, stale_report_reason
     manifest = STATE["manifest"]
     work_dir = Path(STATE["work_dir"])
     plates = {k: v for k, v in (manifest.get("plates") or {}).items() if v}
@@ -1942,6 +2007,9 @@ def project_stages():
             continue
         jp = work_dir / "align" / f"Align_{name}.json"
         entry: Dict[str, Any] = {"measured": jp.exists(), "applied": f"{name}_align" in plates}
+        if entry["applied"]:     # saved from an earlier measurement than the current one (unknown = may be saved again)
+            from engine.align_state import align_signature
+            entry["applied_old"] = (STATE["shot_project"].data.get("align_applied") or {}).get(name) != align_signature(work_dir, name)
         if jp.exists():
             try:
                 d = json.loads(jp.read_text(encoding="utf-8"))
@@ -1956,6 +2024,7 @@ def project_stages():
                               "exclusions": d.get("exclusions") or {}, "camera_lock": d.get("camera_lock") or {},
                               "checks": d.get("checks") or {}, "global_only": bool(d.get("global_only")),
                               "stale": stale_report_reason(d, work_dir)})
+                entry["replaced"] = entry["stale"] == PLATE_REPLACED
             except (OSError, ValueError):
                 entry["measured"] = False
         align[name] = entry
@@ -2002,7 +2071,7 @@ async def websocket_events(websocket: WebSocket):
     await ws_manager.connect(websocket)
     try:
         while True:
-            data = await websocket.receive_text()
+            await websocket.receive_text()
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket)
 
@@ -2039,6 +2108,11 @@ del _r, _x
 from api.plate_chain import make as _make_plate_chain
 _r, _x = _make_plate_chain(STATE=STATE, long_job=lambda *a, **k: long_job(*a, **k),
                            project_stages=lambda: project_stages(), app_routes=lambda: app.routes)
+app.include_router(_r)
+
+# ---- the rest of a new project's proxies in the background, after SAM 3.1 on the first frame (user 2026-12-15)
+from api.proxy_background import make as _make_proxy_background   # noqa: E402
+_r, _x = _make_proxy_background(STATE=STATE, fresh_proxy=lambda *a: _fresh_proxy_of(*a))
 app.include_router(_r)
 del _r, _x
 
@@ -2122,6 +2196,26 @@ _plate_display.elementwise = True   # Z30: per-pixel formula (crop-first reading
 _plate_display.lut_white = 1.0
 
 
+def _picture_plate(name: str, phase: str) -> str:
+    """The plate key the models of the object look at (engine/picture.py: „Rdzeń z” / „Krawędź z”); 409 without a backlit."""
+    from engine.pipeline import aux_plate_mismatch
+    from engine.picture import source_of
+    if source_of(_objects().get(name), phase) != "backlit":
+        return "beauty"
+    plates = (STATE.get("manifest") or {}).get("plates") or {}
+    key = "backlit_align" if plates.get("backlit_align") else "backlit"
+    if not plates.get(key) or aux_plate_mismatch(plates[key], *_plate_size()):
+        raise HTTPException(status_code=409, detail=f"„{name}” ma ustawiony Backlit, ale nie ma go w projekcie albo nie "
+                                                    "pasuje do beauty – wczytaj backlit albo przełącz na Beauty")
+    return key
+
+
+def _beauty_display():
+    """The models' picture of the beauty with the project's EV + gamma (engine/exposure.py); neutral = _plate_display."""
+    from engine.exposure import display_for
+    return display_for(_exposure_of("beauty"), _plate_display)
+
+
 class PreviewFrameRequest(BaseModel):
     frame: int
     prompt: Optional[str] = None
@@ -2159,57 +2253,98 @@ def _sam3_preview_mask(name: str, frame: int, prompt: Optional[str], positive: L
                 side = max(max(xs) - min(xs), max(ys) - min(ys), 64)
                 crop, pad = square_crop((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, side, w, h)
                 seg = CropSegment("preview", frame, frame, 0, 0, crop, pad, round(1008 / crop[2], 4))
+
+    def points_seg(pts: List[List[float]]) -> CropSegment:
+        """A square around the points with context – points alone say little about the object's extent."""
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        side = max(max(xs) - min(xs), max(ys) - min(ys), 64)
+        side = max(side * 2.5, min(w, h) * 0.35)
+        crop, pad = square_crop((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, side, w, h)
+        return CropSegment("preview", frame, frame, 0, 0, crop, pad, round(1008 / crop[2], 4))
+
+    pts_all = list(positive or []) + list(negative or [])
+    pseg = None   # the crop of the point calls when it differs from the prompt's
     if seg is None:  # no crops (yet): the whole frame for a prompt, else a square around the points / the start key
-        pts = list(positive or []) + list(negative or [])
         keys = store.keys(name)
         eff_prompt = prompt if prompt is not None else (obj.get("detect", {}).get("prompts") or [None])[0]
         if (eff_prompt or "").strip():
-            bb = (0, 0, w, h)
-            pts = []
-        elif pts:
-            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-            bb = (min(xs), min(ys), max(xs), max(ys))
-        elif keys:
-            kf = min(keys, key=lambda k: abs(k - frame))
-            ys, xs = np.where(store.key_mask(name, kf))
-            bb = (xs.min(), ys.min(), xs.max(), ys.max())
+            seg = CropSegment("preview", frame, frame, 0, 0, *square_crop(w / 2, h / 2, max(w, h), w, h),
+                              round(1008 / max(w, h), 4))
+            # user report 2026-12-14 (SH180 F70): the point calls got the whole 4096 px frame shrunk to SAM's ~1008 px,
+            # thin legs under + points vanished; without the prompt (a crop around the points) the same points worked
+            pseg = points_seg(pts_all) if pts_all else None
+            if pseg is not None and pseg.side >= seg.side:   # spread points: their square is no closer than the frame
+                pseg = None
+        elif pts_all:
+            seg = points_seg(pts_all)
         else:
-            bb = (0, 0, w, h)
-        side = max(bb[2] - bb[0], bb[3] - bb[1], 64)
-        if pts:   # points alone say little about the object's extent: give SAM3 context around them
-            side = max(side * 2.5, min(w, h) * 0.35)
-        crop, pad = square_crop((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2, side, w, h)
-        seg = CropSegment("preview", frame, frame, 0, 0, crop, pad, round(1008 / crop[2], 4))
-    pattern = STATE["manifest"]["plates"].get("beauty")
-    img = PlateCropLoader(pattern, _plate_display).crop(frame, seg)
-    x0, y0 = seg.crop[0], seg.crop[1]
-    shift = lambda pts: [(x - x0, y - y0) for x, y in pts] or None
-    from engine.sam3 import combine_prompt_points
+            if keys:
+                kf = min(keys, key=lambda k: abs(k - frame))
+                ys, xs = np.where(store.key_mask(name, kf))
+                bb = (xs.min(), ys.min(), xs.max(), ys.max())
+            else:
+                bb = (0, 0, w, h)
+            crop, pad = square_crop((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2, max(bb[2] - bb[0], bb[3] - bb[1], 64), w, h)
+            seg = CropSegment("preview", frame, frame, 0, 0, crop, pad, round(1008 / crop[2], 4))
+    from engine.exposure import display_for
+    plate = _picture_plate(name, "core")
+    loader = PlateCropLoader(STATE["manifest"]["plates"].get(plate), display_for(_exposure_of(plate), _plate_display))
+    img = loader.crop(frame, seg)
+    pseg = pseg or seg
+    pimg = img if pseg is seg else loader.crop(frame, pseg)
+    from engine.sam3 import combine_prompt_points, cover_positive_points
     if prompt is None:   # None = the object's prompt; "" = explicitly no prompt (field cleared in the palette)
         prompt = (obj.get("detect", {}).get("prompts") or [None])[0]
     prompt = (prompt or "").strip() or None
     runner = _sam3_runner()
     info: Dict[str, Any] = {"mode": "points" if (positive or negative) else "prompt"}
+    first = lambda ms: ms[0] if ms else None
+    tofull = lambda m, sg: paste_crop(m, sg, w, h) if m is not None else None   # every mask in plate px
+    px0, py0, pside = pseg.crop[0], pseg.crop[1], pseg.crop[2]
+    inside = lambda pts: [p for p in pts if px0 <= p[0] < px0 + pside and py0 <= p[1] < py0 + pside]
+    pshift = lambda pts: [(x - px0, y - py0) for x, y in inside(pts)] or None
+
+    def detect_pts(pos, neg):   # one point call on the points' crop -> plate px
+        return tofull(first(runner.detect(pimg, positive=pshift(pos), negative=pshift(neg or []), individual=False)), pseg)
+
     try:
+        minus = None
         if prompt and (positive or negative):
             info["mode"] = "prompt+points"
-            first = lambda ms: ms[0] if ms else None
-            base = first(runner.detect(img, prompt=prompt, individual=False))
-            plus = first(runner.detect(img, positive=shift(positive), negative=shift(negative or []),
-                                       individual=False)) if positive else None
-            minus = first(runner.detect(img, positive=shift(negative), negative=shift(positive or []),
-                                        individual=False)) if negative else None
+            base = tofull(first(runner.detect(img, prompt=prompt, individual=False)), seg)
+            plus = detect_pts(positive, negative) if positive else None
+            minus = detect_pts(negative, positive) if negative else None
             if base is None and plus is None and minus is None:
-                base = np.zeros((seg.side, seg.side), np.float32)
-            m, counts = combine_prompt_points(base, plus, minus)
+                base = np.zeros((h, w), np.float32)
+            cur, counts = combine_prompt_points(base, plus, minus)
             info.update(counts)
-            masks = [m.astype(np.float32)]
+        elif prompt:
+            cur = tofull(first(runner.detect(img, prompt=prompt, individual=False)), seg)
         else:
-            masks = runner.detect(img, prompt=prompt, positive=shift(positive or []),
-                                  negative=shift(negative or []), individual=False)
+            cur = detect_pts(positive or [], negative or [])
+        cur = cur if cur is not None else np.zeros((h, w), np.float32)
+        if positive:   # every + point ends up in the mask (user report 2026-12-14)
+            from engine.correct import seed_points
+            lside = max(512.0, 0.3 * min(w, h))   # ~800 px on 4096×2731: SAM 3.1 sees the point at about native size
+
+            def detect_one(pt, cur_mask, neg):
+                crop, pad = square_crop(pt[0], pt[1], lside, w, h)
+                lseg = CropSegment("preview", frame, frame, 0, 0, crop, pad, round(1008 / crop[2], 4))
+                lx, ly, ls = crop[0], crop[1], crop[2]
+                sub = np.zeros((ls, ls), bool)   # the current mask in the local square (pad = outside the plate)
+                ya, yb, xa, xb = max(0, ly), min(h, ly + ls), max(0, lx), min(w, lx + ls)
+                sub[ya - ly:yb - ly, xa - lx:xb - lx] = cur_mask[ya:yb, xa:xb]
+                pos = [(sx, sy) for sx, sy in seed_points(sub)] + [(pt[0] - lx, pt[1] - ly)]
+                ng = [(nx - lx, ny - ly) for nx, ny in neg if 0 <= nx - lx < ls and 0 <= ny - ly < ls] or None
+                return tofull(first(runner.detect(loader.crop(frame, lseg), positive=pos, negative=ng,
+                                                  individual=False)), lseg)
+            cur, cinfo = cover_positive_points(cur, positive, negative or [], detect_one, minus)
+            info.update(cover_px=cinfo["cover_px"], missed=cinfo["missed"])
+            if "plus_px" in info:
+                info["plus_px"] += cinfo["cover_px"]
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
-    full = paste_crop(masks[0] if masks else np.zeros((seg.side, seg.side), np.float32), seg, w, h) > 0.5
+    full = cur > 0.5
     out = store.dir(name) / "preview" / f"p_{frame:04d}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(out), full.astype(np.uint8) * 255)
@@ -2277,19 +2412,90 @@ def set_points(name: str, frame: int, req: PointsRequest):
                                               if r["mode"] == "prompt" else
                                               "SAM 3.1 nie znalazł obiektu przy tych punktach – dodaj punkt + wyraźnie na obiekcie")}
     if existing and existing.get("kind") not in (None, "points", "mask") and existing.get("author") == "user":
-        # a brush / polygon correction exists in this frame: keep it, store the points only
-        store.update(name, tool={"final_valid": False, "stale_from": frame})
-        return {"success": True, "frame": frame, "kept": existing.get("kind"), "seconds": r["seconds"],
-                "detail": f"klatka {frame} ma klucz „{existing.get('kind')}” – punkty nie nadpisują go"}
-    key = KeyHistory(store, name).save_key(frame, r["mask"], author="user", kind="points",
-                                           positive=req.positive, negative=req.negative,
-                                           prompt=r["prompt"] if r["mode"] in ("prompt+points", "prompt") else None)
+        # a ⊕/⊖ correction or brush / polygon key exists in this frame (user report 2026-12-14: the points were dropped and
+        # vanished from the screen): the new points give the new selection, the frame's corrections are laid on it again
+        return _points_under_corrections(name, frame, existing, r, req.positive, req.negative)
+    KeyHistory(store, name).save_key(frame, r["mask"], author="user", kind="points",
+                                     positive=req.positive, negative=req.negative,
+                                     prompt=r["prompt"] if r["mode"] in ("prompt+points", "prompt") else None)
     if store.get(name).get("tool", {}).get("start_frame") not in store.keys(name):
         store.update(name, tool={"start_frame": frame})   # no start key yet, or its key was deleted -> this key
     store.update(name, tool={"final_valid": False, "stale_from": frame, "status": "klucze z punktów"})
     return {"success": True, "frame": frame, "key": {"frame": frame, "author": "user", "kind": "points"},
             "seconds": r["seconds"], "crop": r["crop"], "mode": r["mode"], "prompt": r["prompt"],
-            "prompt_px": r.get("prompt_px"), "plus_px": r.get("plus_px"), "minus_px": r.get("minus_px")}
+            "prompt_px": r.get("prompt_px"), "plus_px": r.get("plus_px"), "minus_px": r.get("minus_px"),
+            "cover_px": r.get("cover_px", 0), "missed": r.get("missed") or []}
+
+
+def _points_under_corrections(name: str, frame: int, existing: Dict[str, Any], r: Dict[str, Any],
+                              positive: List[List[float]], negative: List[List[float]]) -> Dict[str, Any]:
+    """New SAM 3.1 points in a frame whose key is a ⊕/⊖ correction (`kind: correction`) or the key brush
+    (`brush` / `polygon`): the points' mask is the new base, the stored corrections are replayed on it in order
+    (each ⊕/⊖ click = one SAM 3.1 local correction again, strokes / polygons drawn again). The key keeps its kind and
+    gets the new points; one save = one Ctrl+Z."""
+    from engine.correct_region import delta_path, save_delta
+    from engine.keys import KeyHistory, apply_strokes
+    store = _objects()
+    kind = existing.get("kind")
+    mask = r["mask"] > 0.5
+    seconds = float(r.get("seconds") or 0)
+    extra: Dict[str, Any] = {}
+    replayed = skipped = 0
+    if kind == "correction":
+        corr, deltas = [], []
+        for c in existing.get("corrections") or []:
+            pt = c.get("point") or []
+            if c.get("mode") not in ("add", "remove") or len(pt) != 2 or not mask.any():
+                skipped += 1
+                continue
+            new, comp, sec = _local_correction_step(name, frame, mask, c["mode"], float(pt[0]), float(pt[1]))
+            seconds += sec
+            n = int(comp.sum())
+            if n == 0:
+                skipped += 1
+                continue
+            mask = new
+            corr.append({**c, "px": n})
+            deltas.append(comp)
+            replayed += 1
+        extra["corrections"] = corr
+        dp = delta_path(store.dir(name), frame)
+        if dp.exists():
+            dp.unlink()
+        for comp in deltas:
+            save_delta(store.dir(name), frame, comp)
+    else:
+        strokes, polygons = existing.get("strokes") or [], existing.get("polygons") or []
+        mask = apply_strokes(mask, strokes, polygons)
+        extra.update(strokes=strokes, polygons=polygons)
+        replayed = len(strokes) + len(polygons)
+    if not mask.any():
+        raise HTTPException(status_code=400, detail="Po nałożeniu korekt maska klatki jest pusta – zmień punkty")
+    KeyHistory(store, name).save_key(frame, mask, author="user", kind=kind, positive=positive, negative=negative,
+                                     prompt=r["prompt"] if r["mode"] in ("prompt+points", "prompt") else None, **extra)
+    store.update(name, tool={"final_valid": False, "stale_from": frame, "status": "klucze z punktów"})
+    what = "korekt ⊕/⊖" if kind == "correction" else "kresek pędzla"
+    return {"success": True, "frame": frame, "key": {"frame": frame, "author": "user", "kind": kind},
+            "seconds": round(seconds, 2), "crop": r["crop"], "mode": r["mode"], "prompt": r["prompt"],
+            "prompt_px": r.get("prompt_px"), "plus_px": r.get("plus_px"), "minus_px": r.get("minus_px"),
+            "replayed": replayed, "skipped": skipped, "missed": r.get("missed") or [],
+            "detail": f"Klucz F{frame}: nowe punkty + {replayed} {what} nałożonych ponownie"
+                      + (f" ({skipped} bez zmian – pominięte)" if skipped else "")}
+
+
+def _local_correction_step(name: str, frame: int, base: np.ndarray, mode: str, x: float, y: float):
+    """One ⊕/⊖ local correction of `base` at (x, y): SAM 3.1 from seed points of the mask + the click, only the connected
+    region under the click changes. -> (new mask, changed region, seconds)."""
+    from engine.correct import local_correction, seed_points
+    ys, xs = np.nonzero(base)
+    diag = float(np.hypot(xs.max() - xs.min(), ys.max() - ys.min()))
+    if mode == "add":
+        pos, neg = seed_points(base) + [[x, y]], []
+    else:
+        pos, neg = seed_points(base, exclude=(x, y), exclude_r=max(40.0, 0.12 * diag)), [[x, y]]
+    r = _sam3_preview_mask(name, frame, None, pos, neg)
+    new, comp = local_correction(base, r["mask"], (x, y), mode)
+    return new, comp, float(r.get("seconds") or 0)
 
 
 def _ltx_workflow() -> Optional[Dict[str, Any]]:
@@ -2471,7 +2677,7 @@ def get_object_life(name: str):
     `hidden_keys` = keys outside the life (ignored by the computation)."""
     if not STATE.get("work_dir"):
         raise HTTPException(status_code=400, detail="Brak otwartego projektu")
-    from engine.workarea import is_visible, object_life
+    from engine.workarea import is_visible
     o = _objects()
     try:
         obj = o.get(name)
@@ -2632,7 +2838,7 @@ def _crops_needed(name: str) -> Optional[str]:
         return "brak kadrów"
     segs = load_crops(cp)
     span = _life_span(name)
-    # bug 2026-11-30 (SD160_170 pajak_noga): crops computed before the life range was set stayed on the whole shot (34
+    # bug 2026-11-30 (SH160_170 pajak_noga): crops computed before the life range was set stayed on the whole shot (34
     # segments chasing other objects) and every stage ran in all of them -> crops reaching outside the life are redone
     # (the same check locks the stages after the core: engine.stages.crops_outside_life)
     from engine.stages import crops_outside_life
@@ -2653,7 +2859,7 @@ CROP_REFIT_RATIO = 1.5    # a segment this many times wider than its core needs 
 
 
 def _refit_crops_from_core(name: str) -> Optional[str]:
-    """After the core (user decision 2026-11-30, SD160_170 pajak_noga: 6880-px crops for a ~3000-px object): when a crop
+    """After the core (user decision 2026-11-30, SH160_170 pajak_noga: 6880-px crops for a ~3000-px object): when a crop
     segment is >= CROP_REFIT_RATIO × the square its frames' core masks need, the crops are planned again from the core
     boxes (the same plan_segments rule, no SAM run) inside the object's life span. Manual crops and imported cores are
     left alone. Returns why the crops were redone, None when they fit."""
@@ -2663,7 +2869,8 @@ def _refit_crops_from_core(name: str) -> Optional[str]:
     od = store.dir(name)
     obj = store.get(name)
     cp = od / "crops.json"
-    if core_source(od) or not cp.exists():
+    from engine.invert import inverted
+    if core_source(od) or inverted(obj) or not cp.exists():     # inverted: the crops belong to the selection
         return None
     segs = load_crops(cp)
     if not segs or any(s.manual for s in segs):
@@ -2757,7 +2964,7 @@ async def _auto_mask12(pipe, name: str) -> Optional[str]:
     """Stage 1 done: the mask 1+2 (stabilised core) on every frame the core covers -> core_fix/ (objects without brush
     corrections; 2026-10-22: stage 3 band lines read it instead of recomputing ~0.5 s per frame). Never fails the core:
     an error comes back as the reason (the endpoint returns it as `mask12_error`, the UI shows it). „Przerwij” is NOT
-    swallowed (2026-11-20, SD160_020 „tlo”: the job said done, nothing was written and the export stabilised all
+    swallowed (2026-11-20, SH160_020 „tlo”: the job said done, nothing was written and the export stabilised all
     148 frames again) – the job ends cancelled."""
     from engine.workarea import core_coverage
     try:
@@ -2825,12 +3032,18 @@ async def core_import_object(name: str, req: CoreImportRequest):
     obj = store.get(name)
     w, h = _plate_size()
     cb = _ws_progress("object_progress", name)
+    from engine.core_import import core_source
+    from engine.invert import flip_imported_core
+    keep = bool(obj.get("core_invert")) and core_source(store.dir(name)) is not None     # „Wczytaj ponownie” keeps the switch
     try:
         info = await asyncio.get_running_loop().run_in_executor(None, lambda: import_core(
             store, name, req.path, _shot_frames(), w, h, threshold=req.threshold,
             crop_cfg=load_defaults().get("crop", {}), thin_parts="thin_parts" in obj.get("flags", []),
             for_ltx=obj.get("edge_mode") == "ltx", key_history=KeyHistory(store, name), progress_cb=cb,
             cancel_check=JOBS.check))
+        store.update(name, core_invert=keep)      # a mask loaded over a SAM 3.1 core starts as it is in the file
+        if keep:
+            flip_imported_core(store.dir(name), True)
     except (ValueError, FileNotFoundError) as e:
         raise HTTPException(status_code=409, detail=str(e))
     return {"success": True, **info}
@@ -3069,9 +3282,9 @@ class VmmSettingsRequest(BaseModel):
     band_points: Optional[List[Dict[str, Any]]] = None   # Ctrl+Z of the band points (static/bandpoints.js): the points
     band_ref_out: Optional[float] = None                 # as they were, with the sliders' reference (None = none)
     band_ref_in: Optional[float] = None
-    max_side: Optional[int] = None
-    batch: Optional[int] = None
-    overlap: Optional[int] = None
+    max_side: Optional[Union[Literal["auto"], int]] = None   # auto = by the GPU memory (videomama.resolve_auto)
+    batch: Optional[Union[Literal["auto"], int]] = None
+    overlap: Optional[Union[Literal["auto"], int]] = None
     seed: Optional[int] = None
     offload: Optional[str] = None        # auto | on | off
 
@@ -3097,10 +3310,16 @@ def vmm_info(name: str):
     """Stage „VideoMaMa” (2026-10-16): the object's settings (defaults.json "videomama" <- object `videomama`), the
     stage result, weights / nodes."""
     from engine.stages import stage_run
-    from engine.videomama import BASES, object_settings
+    from engine.videomama import AUTO_KEYS, BASES, object_settings, offload_on, resolve_auto
+    from engine.vram_fit import card_gb
     store = _objects()
     run, ok, why = stage_run(store, name, "videomama")
-    return {"settings": object_settings(store.get(name)), "bases": list(BASES), "run": run, "valid": ok, "why": why,
+    s, card = object_settings(store.get(name)), card_gb()
+    auto = resolve_auto({**s, "max_side": "auto", "overlap": "auto"}, card,
+                        offload=offload_on(s, {"devices": [{"vram_total": (card or 0) * 2 ** 30}]}))
+    auto["batch"] = resolve_auto({**s, "batch": "auto"})["batch"]
+    # `auto` = what "auto" means on this card (the run may go lower when other programs hold its memory)
+    return {"settings": s, "auto": {k: auto[k] for k in AUTO_KEYS}, "card_gb": card, "bases": list(BASES), "run": run, "valid": ok, "why": why,
             **_vmm_status()}
 
 
@@ -3450,7 +3669,7 @@ def edge_pieces_frame(name: str, frame: int, v: Optional[str] = None):
 
 
 def _export_context(store) -> List[Dict[str, Any]]:
-    """Objects with a valid final result = the context of an export (front objects subtracted, parts split)."""
+    """Objects with a valid final result = the objects an export can write."""
     from engine.stages import blocked_for_export
     every = store.list()
     bad = set(blocked_for_export(store, [o["name"] for o in every], Path(STATE["work_dir"]), _mask_plate_denoise()))
@@ -3459,8 +3678,8 @@ def _export_context(store) -> List[Dict[str, Any]]:
 
 def _object_alpha_full(name: str, frame: int, run: Optional[str], export: bool) -> Optional[np.ndarray]:
     """Full-frame alpha of the object's version in `frame`, assembled exactly like the export (crop segments pasted,
-    overlaps crossfaded). `export=True`: the matte as `export_objects` writes it – objects in front (with a valid
-    final result) subtracted, parts of a whole split – for the active version only. None without a result."""
+    overlaps crossfaded). `export=True`: the matte as `export_objects` writes it (whole, nothing subtracted;
+    empty outside the object's life range) – for the active version only. None without a result."""
     from engine.export import FrameAlphas, run_alpha_loader
     store = _objects()
     obj = store.get(name)
@@ -3469,8 +3688,8 @@ def _object_alpha_full(name: str, frame: int, run: Optional[str], export: bool) 
     if not run or not (store.dir(name) / "runs" / run / "run.json").exists():
         return None
     if export and run == obj["tool"].get("active_run"):
-        ctx = _export_context(store)
-        if any(o["name"] == name for o in ctx):
+        ctx = [o for o in _export_context(store) if o["name"] == name]
+        if ctx:
             return _export_quantize(FrameAlphas(Path(STATE["work_dir"]), ctx, w, h).frame(frame)[name])
     return _export_quantize(run_alpha_loader(store.dir(name), run, w, h)(frame))
 
@@ -3493,7 +3712,7 @@ def object_frame(name: str, frame: int, view: str = "overlay", v: Optional[str] 
                  v2: Optional[str] = None, src: str = "alpha"):
     """Proxy-size PNG of the object in a frame: view=core | alpha | overlay (contour on the plate proxy).
     view=alpha is the faithful preview (plan step 7): the version's alpha assembled like the export (INTER_AREA to the
-    proxy); export=1 = the matte as exported (front objects subtracted, parts split) when the object can be exported.
+    proxy); export=1 = the matte as exported when the object can be exported.
     Z9: view=flicker = the version's flicker map (runs/v###/flicker_map.png, INFERNO, QA bbox) as a BGRA PNG (alpha =
     brightness, so it overlays only where the edge flickers). Z10: view=cand&cand=i = mask of SAM 3.1 candidate i."""
     store = _objects()
@@ -3561,7 +3780,8 @@ def object_frame(name: str, frame: int, view: str = "overlay", v: Optional[str] 
         m = cv2.imread(str(pp), cv2.IMREAD_GRAYSCALE)
         if m is None:
             raise HTTPException(status_code=404, detail="Brak podglądu tej klatki")
-        alpha = m.astype(np.float32) / 255.0
+        from engine.invert import to_object
+        alpha = to_object(obj, m.astype(np.float32) / 255.0)
     if view in ("delta_add", "delta_remove", "zone_add", "zone_remove", "zone_alpha", "zone_trimap", "zone_raw", "zone_area"):
         # delta_*: region changed by the last local correction (stage 3 overlay); zone_*: what the previewed zone
         # adds / removes on the core (stage 4 "Podgląd (ta klatka)"); zone_alpha / zone_trimap: `matte` zone preview
@@ -3597,7 +3817,8 @@ def object_frame(name: str, frame: int, view: str = "overlay", v: Optional[str] 
         m = cv2.imread(str(store.dir(name) / "keys" / f"k_{frame:04d}_mask.png"), cv2.IMREAD_GRAYSCALE)
         if m is None:
             raise HTTPException(status_code=404, detail="Brak klucza w tej klatce")
-        alpha = m.astype(np.float32) / 255.0
+        from engine.invert import to_object
+        alpha = to_object(obj, m.astype(np.float32) / 255.0)
     if alpha is None and obj.get("kind") == "group" and view in ("core", "core_fix", "overlay"):
         # a group entity has no core of its own: stages 1 + 2 = its composition (PLAN_GROUP_COMPOSE)
         from engine.groups import group_alpha_loader
@@ -3658,6 +3879,9 @@ def object_frame_tile(name: str, frame: int, x: int, y: int, w: int, h: int, vie
         raise HTTPException(status_code=404, detail={"core": "Brak rdzenia w tej klatce", "key": "Brak klucza w tej klatce",
                                                      "zone_alpha": "Brak podglądu strefy w tej klatce",
                                                      "core_fix": "Brak rdzenia + poprawek w tej klatce"}[view])
+    if view == "key":
+        from engine.invert import to_object
+        m = to_object(store.get(name), m)
     if m.shape != (ph, pw):   # a mask in another resolution (never expected): bring it to plate px first
         m = cv2.resize(m, (pw, ph), interpolation=cv2.INTER_LINEAR)
     return _png_response(np.ascontiguousarray(m[y:y + h, x:x + w]))
@@ -3675,8 +3899,11 @@ class KeySaveRequest(BaseModel):
 @object_edit
 def save_key(name: str, frame: int, req: KeySaveRequest):
     """User key (SPEC 7.1): base (current core / SAM 3.1 preview) +/- brush strokes and polygons -> hard mask."""
+    from engine.invert import drawn_in_selection, to_object
     from engine.keys import KeyHistory, apply_strokes
     store = _objects()
+    obj = store.get(name)
+    req.strokes, req.polygons = drawn_in_selection(obj, req.strokes), drawn_in_selection(obj, req.polygons)
     w, h = _plate_size()
     base = np.zeros((h, w), bool)
     if req.source in ("core", "preview"):
@@ -3686,6 +3913,8 @@ def save_key(name: str, frame: int, req: KeySaveRequest):
             m = store.key_mask(name, frame).astype(np.uint8) * 255
         else:
             m = cv2.imread(str(store.dir(name) / d / fn), cv2.IMREAD_GRAYSCALE)
+            if m is not None and d == "core":       # the core is the object, a key the selection
+                m = to_object(obj, m)
         if m is None and frame in store.keys(name):
             m = store.key_mask(name, frame).astype(np.uint8) * 255
         if m is None:
@@ -3742,7 +3971,7 @@ def correct_frame(name: str, frame: int, req: CorrectRequest):
     mask (its key, else the SAM 3.1 core). SAM3_Detect from seed points of the current mask + the click; the connected
     region under the click is added / removed, every other pixel stays identical. Saved at once as a key
     `correction` (undo in history.json); the changed region -> preview/da_####.png | dr_####.png for the overlay."""
-    from engine.correct import local_correction, seed_points
+    from engine.invert import mode_in_selection, to_object
     from engine.keys import KeyHistory
     if req.mode not in ("add", "remove") or len(req.point) != 2:
         raise HTTPException(status_code=400, detail="mode: add | remove, point: [x, y]")
@@ -3758,17 +3987,12 @@ def correct_frame(name: str, frame: int, req: CorrectRequest):
         m = cv2.imread(str(store.dir(name) / "core" / f"c_{frame:04d}.png"), cv2.IMREAD_GRAYSCALE)
         if m is None:
             raise HTTPException(status_code=400, detail="Brak rdzenia w tej klatce – najpierw „▶▶ Przelicz nieaktualne”")
-        base = m > 127
+        base = to_object(store.get(name), m > 127)
     if not base.any():
         raise HTTPException(status_code=400, detail="Maska tej klatki jest pusta – postaw punkty obiektu w etapie 1")
-    ys, xs = np.nonzero(base)
-    diag = float(np.hypot(xs.max() - xs.min(), ys.max() - ys.min()))
-    if req.mode == "add":
-        pos, neg = seed_points(base) + [[x, y]], []
-    else:
-        pos, neg = seed_points(base, exclude=(x, y), exclude_r=max(40.0, 0.12 * diag)), [[x, y]]
-    r = _sam3_preview_mask(name, frame, None, pos, neg)
-    new, comp = local_correction(base, r["mask"], (x, y), req.mode)
+    mode = mode_in_selection(store.get(name), req.mode)     # ⊕ / ⊖ mean the shown mask, the key holds the selection
+    new, comp, sec = _local_correction_step(name, frame, base, mode, x, y)
+    r = {"seconds": sec}
     n = int(comp.sum())
     if n == 0:
         what = "nic nowego do dodania" if req.mode == "add" else "nic do usunięcia"
@@ -3776,7 +4000,7 @@ def correct_frame(name: str, frame: int, req: CorrectRequest):
                 "detail": f"SAM 3.1: {what} przy tym punkcie – kliknij bliżej brzegu albo użyj pędzla "
                           f"({'G' if req.mode == 'add' else 'R'})"}
     old = keys.get(frame) or {}
-    corr = list(old.get("corrections") or []) + [{"mode": req.mode, "point": [x, y], "px": n}]
+    corr = list(old.get("corrections") or []) + [{"mode": mode, "point": [x, y], "px": n}]
     key = KeyHistory(store, name).save_key(frame, new, author="user", kind="correction", corrections=corr,
                                            positive=old.get("positive") or [], negative=old.get("negative") or [])
     pdir = store.dir(name) / "preview"
@@ -4097,7 +4321,7 @@ def save_zone_ep(name: str, zone_id: str, req: ZoneRequest, preview_frame: Optio
         from engine.pipeline import PlateCropLoader
         from engine.zones import zone_median_lab
         try:
-            z.color_lab = zone_median_lab(z, PlateCropLoader(STATE["manifest"]["plates"]["beauty"], _plate_display).frame(z.frame))
+            z.color_lab = zone_median_lab(z, PlateCropLoader(STATE["manifest"]["plates"]["beauty"], _beauty_display()).frame(z.frame))
         except (FileNotFoundError, KeyError):
             z.color_lab = None
         if not z.color_lab:
@@ -4129,7 +4353,7 @@ def save_zone_ep(name: str, zone_id: str, req: ZoneRequest, preview_frame: Optio
         core = cv2.imread(str(cp), cv2.IMREAD_GRAYSCALE)
         if core is not None:
             from engine.pipeline import PlateCropLoader
-            loader = PlateCropLoader(STATE["manifest"]["plates"]["beauty"], _plate_display)
+            loader = PlateCropLoader(STATE["manifest"]["plates"]["beauty"], _beauty_display())
             c = {preview_frame: core > 127}
             r = apply_zones([preview_frame], c, loader.frame, [z],
                             {zid: {preview_frame: np.eye(2, 3, dtype=np.float32)}})
@@ -4205,6 +4429,10 @@ def _matte_preview(name: str, d: Path, z, frame: int) -> Optional[Dict[str, Any]
                                                      "(POST /api/project/cleanplate_auto) albo wczytaj clean plate w etapie 0",
                                                      "cleanplate": "brak"})
     cp = clean_fn(frame) if clean_fn else None
+    try:
+        pic = pipe.picture(name, "edge")      # beauty or backlit („Krawędź z”)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     eng = z.matting
     note = None
     if eng == "matanyone":   # the sequence engine runs at "Przelicz finalnie" / "Zastosuj"; the preview shows its key hint
@@ -4222,7 +4450,7 @@ def _matte_preview(name: str, d: Path, z, frame: int) -> Optional[Dict[str, Any]
         force_pv = zone_force_core(kz, cb, region, fpx)
         bgm = zone_bg_mask_at(kz, cb.shape)
         pipe.release_comfy_gpu("podgląd ViTMatte")      # Comfy's models off the GPU first (idle queue only)
-        al, tris, st = vitmatte_zone(kz, [frame], {frame: cb}, {frame: region}, lambda f: pipe.loader.frame(f),
+        al, tris, st = vitmatte_zone(kz, [frame], {frame: cb}, {frame: region}, pic.frame,
                                      edge_model_runner((kz.params or {}).get("vitmatte_model")),
                                      holdout=(lambda f: hold_m), bg=(lambda f: bgm),
                                      fg_erode_px=int((kz.params or {}).get("fg_erode_px", 2)),
@@ -4238,7 +4466,7 @@ def _matte_preview(name: str, d: Path, z, frame: int) -> Optional[Dict[str, Any]
                                engines={"vitmatte": a}, stats={**st, "seconds": st.get("seconds", 0.0)})
         note = "podgląd = ViTMatte na kadrze strefy (bez wygładzenia czasowego; params.temporal działa przy liczeniu)"
     else:
-        res = local_matte(pipe.loader.frame(frame), cb, region, bg_mask=zone_bg_mask_at(kz, cb.shape),
+        res = local_matte(pic.frame(frame), cb, region, bg_mask=zone_bg_mask_at(kz, cb.shape),
                           holdout=hold_fn(frame) if z.holdout else None, engine=eng, preset=z.preset,
                           params=z.params or None, hints=zone_hints(kz),
                           clean=cp[0] if cp else None, clean_conf=cp[1] if cp else None)
@@ -4441,7 +4669,7 @@ def _band_frames(name: str, frame: int) -> List[int]:
     d = _objects().dir(name)
     if (_objects().get(name) or {}).get("kind") == "group":
         # a group has no core/ of its own (its outline = the members' composition): the span was [frame], so the points
-        # were never tracked in the preview while the run tracked them (SD160_150, 2026-11-24)
+        # were never tracked in the preview while the run tracked them (SH160_150, 2026-11-24)
         return _active_run_frames(name) or [frame]
     return [x for x in _active_run_frames(name) if (d / "core" / f"c_{x:04d}.png").exists()] or [frame]
 
@@ -4878,6 +5106,11 @@ def _band_active(obj: Dict[str, Any], key: str) -> bool:
     return True
 
 
+def _has_clear_plate() -> bool:
+    plates = (STATE.get("manifest") or {}).get("plates") or {}
+    return bool(plates.get("cleanplate_align") or plates.get("cleanplate"))
+
+
 @app.get("/api/object/{name}/band")
 def get_object_band(name: str):
     """The shared band of the object (its group): points, keys, reference and the mode of every band owner
@@ -4910,7 +5143,9 @@ def get_object_band(name: str):
     return {"object": root, "points": len(pts), "keys": sorted({int(k) for p in pts for k in p["keys"]}),
             "band_ref_out": b["band_ref_out"], "band_ref_in": b["band_ref_in"], "owners": owners,
             "sliders": sl,   # the shared sliders (2026-10-24; None = the object is not migrated yet)
-            "whole_core": bool((store.get(root).get("band") or {}).get("whole_core"))}
+            "whole_core": bool((store.get(root).get("band") or {}).get("whole_core")),
+            # „Popraw clear plate'em”: shown only with a clear plate loaded (user decision 2026-12-14)
+            "clear_plate": _has_clear_plate(), "clear_fix": store.get(root).get("clear_fix") or {}}
 
 
 class BandWholeRequest(BaseModel):
@@ -4931,6 +5166,31 @@ def put_band_whole(name: str, req: BandWholeRequest):
     zone = _load_zone_or_404(name, key[5:]) if key.startswith("zone:") else None
     m = save_whole(_objects(), name, key, req.on, zone=zone)
     return {"success": True, "mode": m, "whole_core": bool(req.on)}
+
+
+class ClearFixRequest(BaseModel):
+    stage: str      # matanyone | videomama | ltx | zone:<id> (= stage 5) – the palette the switch was used in
+    on: bool
+
+
+@app.put("/api/object/{name}/clear_fix")
+@long_job("Popraw clear plate'em: {name}")
+async def put_clear_fix(name: str, req: ClearFixRequest):
+    """„Popraw clear plate'em” (user decision 2026-12-14, engine/clearfix.py): the present result of the stage corrected
+    with the clear plate (a version of its own), or back to the model's version; saved per stage, so every later run of
+    it does the same. No model run. 409 without a clear plate."""
+    from engine.clearfix import STAGES as CF_STAGES, switch
+    stage = "vitmatte" if req.stage.startswith("zone:") else req.stage
+    if stage not in CF_STAGES:
+        raise HTTPException(status_code=400, detail="stage: matanyone | videomama | ltx | zone:<id>")
+    _objects().get(name)
+    pipe = _pipeline()
+    try:
+        res = await asyncio.get_running_loop().run_in_executor(None, lambda: switch(pipe, name, stage, req.on))
+    except (RuntimeError, FileNotFoundError, ValueError) as e:
+        raise HTTPException(status_code=409, detail=f"Popraw clear plate'em: {e}")
+    from engine.export import mark_dependents
+    return {"success": True, "stage": stage, **res, "dependents_to_recompute": mark_dependents(_objects(), name)}
 
 
 @app.get("/api/object/{name}/band/params")
@@ -5128,7 +5388,8 @@ def _zone_band_lines(name: str, zone_id: str, frame: int) -> Dict[str, Any]:
 
 def _STATE_PLATE_KEY() -> Any:
     m = STATE.get("manifest") or {}
-    return [(m.get("plates") or {}).get("beauty_clean") or (m.get("plates") or {}).get("beauty"), _mask_plate_denoise()]
+    return [(m.get("plates") or {}).get("beauty_clean") or (m.get("plates") or {}).get("beauty"), _mask_plate_denoise(),
+            list(_exposure_of("beauty"))]
 
 
 @app.get("/api/object/{name}/mask12_status")
@@ -5167,7 +5428,7 @@ def stage_band_lines(name: str, stage: str, frame: int, outer_feather_px: Option
         raise HTTPException(status_code=404, detail=str(e))
     # the points as the run places them: tracked (CoTracker3) over the same span as the points' own state (_band_state_o),
     # never waited for here – a single-frame span had no keys inside, so the lines showed the core-motion positions
-    # while the run used the tracks (SD160_150 F24, 2026-11-24: the preview looked right, the result cut the edge)
+    # while the run used the tracks (SH160_150 F24, 2026-11-24: the preview looked right, the result cut the edge)
     pf = pipe.band_points_fn(ow.name, b, _band_frames(ow.name, frame), only=[frame])
     out, _inn, fi, fo = b.sliders
     inn = b.in_w   # inf with „cały rdzeń” (the band covers the whole core)
@@ -5225,7 +5486,7 @@ def zone_color_pick(name: str, frame: int, x: float, y: float):
         raise HTTPException(status_code=400, detail="Punkt poza kadrem")
     xi, yi = int(x), int(y)
     y0, y1, x0, x1 = max(0, yi - 2), min(h, yi + 3), max(0, xi - 2), min(w, xi + 3)
-    loader = PlateCropLoader(STATE["manifest"]["plates"]["beauty"], _plate_display)
+    loader = PlateCropLoader(STATE["manifest"]["plates"]["beauty"], _beauty_display())
     try:
         patch = loader._rows(frame, y0, y1, x0, x1)
     except FileNotFoundError:
@@ -5285,6 +5546,7 @@ def object_runs(name: str):
                     "n_flags": sum(1 for v in flags.values() if v),   # frames with at least one flag
                     "edge_corrected": (qa.get("edge") or {}).get("corrected"), "active": d.name == active,
                     "zones": zones, "applied_from": rj.get("applied_from"), "applied_zone": rj.get("applied_zone"),
+                    "picture": "backlit" if str(rj.get("exposure") or "").startswith("backlit") else "beauty",   # engine/picture.py
                     "stage": rj.get("stage"),         # matanyone / vitmatte / core (stage 3 / 4 result, base 1+2) or None
                     "edge_engine": edge_engine,       # stage 5 versions: vitmatte | birefnet
                     "base": rj.get("base"),           # vitmatte: core | matanyone
@@ -5369,8 +5631,9 @@ class ObjectSettingsRequest(BaseModel):
     depth_order: Optional[int] = None
     flags: Optional[List[str]] = None
     prompts: Optional[List[str]] = None  # SAM3 text prompt(s); changing it does not touch user keys (SPEC 7.1)
-    ma_scale_mode: Optional[str] = None  # MatAnyone scale in 'Przelicz finalnie': auto (VRAM probe) | 1.0 | 0.75 | 0.5
+    ma_scale_mode: Optional[str] = None  # MatAnyone scale in 'Przelicz finalnie': auto (VRAM probe) | 1.0 | 0.75 | 0.5 | 0.35 | 0.25
     core_stabilize: Optional[bool] = None  # temporal stabilisation of the SAM3 core before the edge mode / zones (engine/corestab)
+    core_invert: Optional[bool] = None  # „Odwróć”: SAM 3.1 selects the background, the object = the rest (engine/invert.py)
     core_soft_start: Optional[bool] = None  # MatAnyone edge band starts from the SAM3 probabilities (CoreCombine core_mode=soft)
     key_band_same: Optional[bool] = None  # key frames get the same edge band as the other frames (not the spec's +-3 px)
     correction_region_only: Optional[bool] = None  # Z21: recompute after a correction changes the core only in its tracked region
@@ -5471,10 +5734,19 @@ def object_settings(name: str, req: ObjectSettingsRequest):
         m = str(req.ma_scale_mode).strip()
         m = {"1": "1.0", "0.50": "0.5"}.get(m, m)
         if m not in MA_SCALE_MODES:
-            raise HTTPException(status_code=400, detail="skala MatAnyone2: auto | 1.0 | 0.75 | 0.5")
+            raise HTTPException(status_code=400, detail="skala MatAnyone2: auto | 1.0 | 0.75 | 0.5 | 0.35 | 0.25")
         upd["ma_scale_mode"] = m
     if req.core_stabilize is not None:
         upd["core_stabilize"] = bool(req.core_stabilize)
+    if req.core_invert is not None:
+        from engine.core_import import core_source
+        if _objects().get(name).get("kind") == "group":
+            raise HTTPException(status_code=409, detail="Grupa nie ma własnego rdzenia – odwróć maskę w jej obiekcie")
+        od = _objects().dir(name)
+        if core_source(od):       # the user's mask: no SAM 3.1 run would do it
+            from engine.invert import flip_imported_core
+            flip_imported_core(od, bool(req.core_invert))
+        upd["core_invert"] = bool(req.core_invert)
     if req.core_soft_start is not None:
         upd["core_soft_start"] = bool(req.core_soft_start)
     if req.key_band_same is not None:
@@ -5737,7 +6009,8 @@ def _group_coverage(group: str, frames: List[int]) -> List[List[int]]:
     ok = set(int(f) for f in frames)
     for m in group_members_of(store, group):
         r = member_run(store, m)
-        if r["run"] == "core":
+        run = ft_base_run(r["run"]) if r["run"] else r["run"]   # "ft:v002" covers what its base v002 covers
+        if run == "core":
             try:
                 cov = json.loads((store.dir(m) / "core_fix" / "core_fix.json").read_text(encoding="utf-8")).get("coverage")
             except (OSError, ValueError):
@@ -5746,7 +6019,7 @@ def _group_coverage(group: str, frames: List[int]) -> List[List[int]]:
                 from engine.workarea import core_coverage
                 cov = core_coverage(store.dir(m)) or []
         else:
-            cov = run_coverage(store.dir(m), r["run"]) or [] if r["run"] else []
+            cov = run_coverage(store.dir(m), run) or [] if run else []
         life = object_life(store.get(m))
         ok = {f for f in ok if not is_visible(f, life) or any(a <= f <= b for a, b in cov)}
     return intervals_from_frames(sorted(ok)) if ok else []
@@ -5797,7 +6070,8 @@ def _export_source_run(name: str, source: str, run: Optional[str] = None, build_
 
 async def _export_by_source(req: "ExportRequest"):
     """Export with a chosen source (2026-10-15): every written object / group strictly from `req.source` (409 with the
-    reasons), the context objects (front subtraction) from the same source with EXPORT_FALLBACK.
+    reasons); a full export takes objects without that source from EXPORT_FALLBACK. Every matte is written whole, as the
+    preview shows it: objects in front are not subtracted (user decision 2026-12-21).
     The plain export (source "active", no version, no group named): objects only, any object without a current final
     result among those it writes = 409 „Przelicz finalnie”, a full export too."""
     from engine.export import core_fix_warning, export_objects
@@ -5834,7 +6108,9 @@ async def _export_by_source(req: "ExportRequest"):
     runs, bad, fell = {}, {}, {}
     for o in every:
         n = o["name"]
-        strict = want is not None and n in needed
+        if n not in needed:   # not written = not looked at (no matte depends on another one)
+            continue
+        strict = want is not None
         chain = [req.source] if strict else EXPORT_FALLBACK[req.source]
         if n in gnames and "core" not in chain and not whole_results(store, n):
             chain = chain + ["core"]   # a group with nothing computed on the whole: its composition (user 2026-10-29)
@@ -5882,22 +6158,14 @@ async def _export_by_source(req: "ExportRequest"):
             except (OSError, ValueError):
                 return []
         return run_coverage(store.dir(n), ft_base_run(runs[n])) or []
-    relevant = set(needed)
-    if want is not None:
-        back = max((o.get("depth_order", 0) for o in every if o["name"] in needed), default=0)
-        relevant |= {o["name"] for o in objs if o.get("depth_order", 0) < back}
     holes = {}
-    for n in sorted(relevant & set(runs)):
+    for n in sorted(runs):
         miss = need_missing((frames[0], frames[-1]), coverage(n), life_of(store, n))   # a group: members' union
         if miss:
             holes[n] = miss
     if holes:
         lbl = "całym ujęciu" if req.scope == "all" else f"zakresie pracy F{frames[0]}–{frames[-1]}"
         raise HTTPException(status_code=409, detail=missing_detail("Wynik finalny" if plain else EXPORT_SOURCE_LABEL[req.source], lbl, holes))
-    missing_front = []
-    if want is not None:
-        first = min((o.get("depth_order", 0) for o in every if o["name"] in needed), default=0)
-        missing_front = [o["name"] for o in every if o["name"] not in runs and o.get("depth_order", 0) < first]
     m = STATE["manifest"]
     w, h = _plate_size()
     depth = None
@@ -5916,8 +6184,6 @@ async def _export_by_source(req: "ExportRequest"):
         merge_plate=_merge_plate()))
     from engine.contract import validate
     warn = []
-    if missing_front:
-        warn.append(f"Obiekty z przodu bez aktualnego wyniku nie zostały odjęte: {', '.join(missing_front)}")
     if fell:
         warn.append("Inne źródło (brak wyniku „" + EXPORT_SOURCE_LABEL[req.source] + "”): " +
                     ", ".join(f"{n} → {s}" for n, s in sorted(fell.items())))
@@ -5934,11 +6200,10 @@ async def _export_by_source(req: "ExportRequest"):
 @app.post("/api/export")
 @long_job("Eksport mattów")
 async def export_mattes(req: ExportRequest = ExportRequest()):
-    """Export (SPEC 9): full-frame alpha per object (front-to-back subtraction), multi-EXR, outputs.json.
+    """Export (SPEC 9): full-frame alpha per object (whole, as in the preview), multi-EXR, outputs.json.
     `objects` empty = every object (+ multi-EXR); otherwise only these mattes – object and group names (a group: its
     whole result / Final Touch / composition, PLAN_GROUP_COMPOSE; `selection` = the selected object / group (+ members), with the
-    multi-EXR). Mattes are always computed in the context of all objects with a result, so a single export equals that
-    object in a full export.
+    multi-EXR). Objects in front are not subtracted, so a single export equals that object in a full export.
     `source` / `run` (2026-10-15): mattes from the mask 1+2, the stage-3 / stage-4 result or a chosen version;
     the default "active" is the export of the final results of objects (_export_by_source)."""
     return await _export_by_source(req)
@@ -6809,7 +7074,7 @@ def detect_object(name: str, req: ObjectDetectRequest):
     prompt = req.prompt or (obj.get("detect", {}).get("prompts") or [None])[0]
     s = _proxy_scale()
     try:
-        cands = choose_instance(_sam3_runner(), _load_proxy_display(req.frame), prompt=prompt,
+        cands = choose_instance(_sam3_runner(), _load_proxy_display(req.frame, _picture_plate(name, "core")), prompt=prompt,
                                 positive=[(x * s, y * s) for x, y in req.positive] or None,
                                 negative=[(x * s, y * s) for x, y in req.negative] or None)
     except RuntimeError as e:
@@ -6905,9 +7170,10 @@ def _compute_crops(name: str) -> Dict[str, Any]:
                                     interpolation=cv2.INTER_AREA)
     key_masks = {f: to_proxy(store.key_mask(name, f)) > 0.5 for f, k in keys.items() if k.get("author") == "user"}
     defaults = load_defaults()
+    pic = _picture_plate(name, "core")
     try:
         res = run_crop_engine(
-            _sam3_runner(), _load_proxy_display, frames, start, to_proxy(store.key_mask(name, start)), s, w, h,
+            _sam3_runner(), lambda f: _load_proxy_display(f, pic), frames, start, to_proxy(store.key_mask(name, start)), s, w, h,
             cfg=defaults.get("crop", {}), thin_parts="thin_parts" in obj.get("flags", []),
             key_masks_proxy=key_masks, for_ltx=obj.get("edge_mode") == "ltx")
     except RuntimeError as e:
@@ -6971,6 +7237,18 @@ from api.color_profile import make as _make_color_profile   # noqa: E402
 _r, _x = _make_color_profile(STATE=STATE)
 app.include_router(_r)
 _color_profile_curve = _x["_project_curve"]
+
+# EV + gamma of the picture shown and given to the models (user 2026-12-21): engine/exposure.py
+from api.exposure import make as _make_exposure   # noqa: E402
+_r, _x = _make_exposure(STATE=STATE, when_idle=when_idle, refresh_manifest=lambda: _refresh_manifest_view(),
+                        objects=lambda: _objects())
+app.include_router(_r)
+del _r, _x
+
+# „Rdzeń z” / „Krawędź z”: beauty or backlit per object and phase (user 2026-12-21): engine/picture.py
+from api.picture import make as _make_picture   # noqa: E402
+_r, _x = _make_picture(STATE=STATE, object_edit=object_edit, objects=lambda: _objects(), plate_size=lambda: _plate_size())
+app.include_router(_r)
 del _r, _x
 
 # GPU memory forecast before a stage (2026-11-06, engine/vram_forecast.py): VideoMaMa run / frame preview vs the card
@@ -7012,6 +7290,12 @@ del _r, _x
 from api.shutter import make as _make_shutter   # noqa: E402
 _r, _x = _make_shutter(STATE=STATE, pipeline=lambda: _pipeline(), shot_frames=lambda: _shot_frames(),
                        long_job=lambda *a, **k: long_job(*a, **k))
+app.include_router(_r)
+del _r, _x
+
+# Other programs on the GPU (2026-12-14, engine/gpu_users.py): the progress window and the Doctor
+from api.gpu_users import make as _make_gpu_users   # noqa: E402
+_r, _x = _make_gpu_users(users=None)
 app.include_router(_r)
 del _r, _x
 

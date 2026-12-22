@@ -367,7 +367,7 @@ def test_refresh_cycle_2026_11_02():
     """loadStages renders each panel once (a whole line was doubled, every render ran twice); loadObject asks in parallel;
     a change of the compared plate is md-compare-ref, md-plate is the plate itself."""
     obj = (STATIC / "objects.js").read_text(encoding="utf-8")
-    body = obj[obj.index("async function loadStages()"):]
+    body = obj[obj.index("function loadStages()"):]
     body = body[:body.index("window.dispatchEvent(new CustomEvent('md-object-stages'")]
     for fn in ("renderStageBar", "updateViewTabs", "updateStageButtons", "renderSegsLane", "renderPointsPalette", "renderStageInfo",
                "renderExportSource", "renderEdgePalette", "renderLtxPalette", "renderVmmPalette", "renderExpPalette"):
@@ -434,7 +434,7 @@ def test_other_objects_layers_wired():
 
 
 def test_new_and_delete_object_dialogs_wired():
-    """New object = dialog in the middle (name + optional prompt), delete = 🗑 on the objects list / next to "+" with a
+    """New object = floating palette (name + optional prompt), delete = 🗑 on the objects list / next to "+" with a
     confirmation listing what is deleted for good (UI.confirmDelete); Enter never deletes."""
     src = (STATIC / "objects.js").read_text(encoding="utf-8")
     assert "$('objNewBtn').addEventListener('click', () => newObjectDialog());" in src
@@ -457,7 +457,7 @@ def test_kadruj_is_automatic_przelicz_calosc():
     assert "compute_all" in src and "run('st1All', computeAll)" not in src and "run('ppAll', computeAll)" in src
     # 2026-10-26: the plate in stages SAM 3.1 / CoTracker3 shows the core like the Rdzeń view (not only the key frames)
     assert "const coreView = () => plateLayers() && S.layers.core > 0;" in src   # UI v5: the Core layer on Plate in every stage
-    assert src.count("if (coreView()) return 'core';") == 2 and "return 'key';" not in src
+    assert src.count("if (coreView()) return 'core';") == 1 and "return 'key';" not in src
 
 
 def test_stage_layout_2026_10_15():
@@ -542,11 +542,20 @@ def test_points_palette_layout_v2():
 
 def test_next_button_goes_to_the_next_stage():
     """„Dalej” goes to the next stage of STAGES (no hidden Kadruj any more, 2026-10-15); UI v4 (2026-12-04): the next
-    VISIBLE stage (Eksperymenty off = skipped), named with its phase when it is in the next phase."""
+    VISIBLE stage (Eksperymenty off = skipped), named with its phase when it is in the next phase – the phase only
+    (2026-12-14: „Poprawki: Final Touch” stayed Polish in the English UI)."""
     src = (STATIC / "objects.js").read_text(encoding="utf-8")
     assert "for (let k = n + 1; k < STAGES.length; k++) if (!stageHidden(k)) return STAGES[k];" in src
-    assert "const nx = nextVisible(st.n);" in src and "`Dalej → ${ph.d}. ${ph.label}${ph.label === nx.label ? '' : `: ${tabLabel(nx)}`}`" in src
+    assert "const nx = nextVisible(st.n);" in src and "? `Dalej → ${ph.d}. ${ph.label}` : `Dalej → ${tabLabel(nx)}`" in src
     assert "addEventListener('click', () => { const nx = nextVisible(st.n); if (nx) setStage(nx.n); })" in src
+
+
+def test_object_reload_brings_its_versions_2026_12_14():
+    """After a job the object reloads (matte-job-finished → refreshList → loadObject) and empties S.runs: it must load
+    them again, or the comparison of the stage says „brak wersji” next to the version just computed."""
+    src = (STATIC / "objects.js").read_text(encoding="utf-8")
+    body = src[src.index("async function loadObject()"):src.index("function fillObjectForm()")]
+    assert "S.runs = [];" in body and "await loadRuns()" in body
 
 
 def test_work_area_timeline_and_shortcuts():
@@ -889,7 +898,7 @@ def test_plate_color_profile_in_stage0_2026_11_03():
     with its reason) or a curve id – read / written through /api/project/color_profile (project.json only), and the
     MergeMatte palette reloads its „z profilu plate'u” entry on the 'md-color-profile' event."""
     js = (STATIC / "stage0.js").read_text(encoding="utf-8")
-    assert 'id="p0ColorProfile"' in js and 'id="p0ColorProfileInfo"' in js
+    assert 'id="p0ColorProfile"' in js and "I('rp.profile'" in js   # „Teraz: …” with its reason is behind (i) (2026-12-14)
     assert "window.MD.api('GET', '/api/project/color_profile')" in js
     assert "window.MD.api('PUT', '/api/project/color_profile', { color_profile: sel.value })" in js
     assert "new CustomEvent('md-color-profile'" in js and "loadColorProfile();" in js[js.index("async function refresh()"):]
@@ -928,10 +937,10 @@ def test_camera_lock_switch_described_2026_11_04():
         assert f'<option value="{v}">{label}</option>' in sel
     assert ">Kamera<select id=\"p0Lock\"" in js
     assert "CAŁEGO mierzonego zakresu" in sel and "ujęcie mieszane" in sel
-    assert 'id="p0LockHelp"' in js and "const LOCK_HELP = {" in js
+    assert "const LOCK_HELP = {" in js   # the descriptions are behind (i) next to the list (user 2026-12-14)
+    assert "infoBtn('pv.lock'" in js and "I('pv.lock', { title: 'Kamera', html: () => Object.values(LOCK_HELP)" in js
     for k in ("auto:", "on:", "off:"):
         assert k in js[js.index("const LOCK_HELP = {"):js.index("};", js.index("const LOCK_HELP = {"))]
-    assert "lockHelp();" in js[js.index("function wire()"):]
     assert "body.camera_lock = $('p0Lock').value || 'auto';" in js
     en = json.loads((STATIC / "i18n/en.json").read_text(encoding="utf-8"))["strings"]
     for label in ("Kamera", "nieruchoma", "ruchoma"):
@@ -1155,3 +1164,29 @@ def test_view_layers_core_edge_2026_12_05():
     assert src.count('<label class="chk" hidden title="Zielona alfa etapu') == 3
     app = (STATIC.parent / "app.py").read_text(encoding="utf-8")
     assert 'if view == "chosen":' in app and "cleanup_masks.resolve(store, obj)" in app
+
+
+def test_a_new_alignment_measurement_drops_the_cached_preview_2026_12_15():
+    js = (STATIC / "stage0.js").read_text(encoding="utf-8")
+    measure = js[js.index("$('p0Measure').addEventListener('click'"):js.index("$('p0Apply').addEventListener('click'")]
+    assert measure.index("V().bumpPlate(aux)") < measure.index("setAlignedPreview(true)")
+
+
+def test_whole_timeline_scrubs_but_not_from_keys():
+    """User 2026-12-16: a grab on the keys / life lane moves the playhead; keys and brackets keep their own mouse."""
+    src = (STATIC / "app.js").read_text(encoding="utf-8")
+    own = src[src.index("const OWN = '"):].split("\n")[0]
+    for sel in (".wa-handle", ".life-handle:not(.readonly)", ".key-mark", ".zone-key", ".band-key", ".seg", ".c3-tl"):
+        assert sel in own, sel
+    assert "area.addEventListener('pointerdown'" in src and "closest(OWN)) return;" in src
+
+
+def test_view_tab_beats_the_background_comparison_2026_12_21():
+    """User report: „Alpha” clicked with the comparison „Na tle” on = lit, but the cut-out still covered the view. A click on
+    a view tab ends a comparison that covers it; the tabs are lit only for what is on the screen; the HUD names the new colour."""
+    obj = (STATIC / "objects.js").read_text(encoding="utf-8")
+    pick = obj[obj.index("function pickView("):]
+    assert "if (viewCovered()) V().setCompare('none')" in pick[:pick.index("const markViewTabs")]
+    assert "pickView(b.dataset.view);" in obj and "addEventListener('md-compare', markViewTabs)" in obj
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "saveBg(); this.syncCompareUi(); this.updateHudMode();" in app

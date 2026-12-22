@@ -16,6 +16,8 @@ values for 8/16-bit sources):
   reported (`shift_px`, full-resolution px) and flagged when it deviates from the neighbours' trend by > `shift_px`
   -> `image_jump`. A real camera move (SH010 X1 F4) moves t-1 -> t+1 as well -> no alarm;
 - duplicate: the frame equals its previous neighbour (max |diff| < `dup_eps` on the small image) -> `duplicate`.
+A plate that is ONE file for the whole shot (a still clear plate, no frame number in the pattern; user 2026-12-14) is
+read once and checked as a picture only – nothing to compare it with, every frame being "the same" is how it is meant.
 Thresholds: defaults.json -> "plate_qa". Report: {frames: {f: {...}}, flagged: [...], thresholds, pattern}; the UI /
 CLI decide per flagged frame (repair / keep) – engine/plate_fix.py applies the repair.
 """
@@ -46,6 +48,11 @@ FLAGS = ("missing", "unreadable", "nan", "size", "exposure_jump", "image_jump", 
 def frame_path(pattern: str, f: int) -> Path:
     from engine.ingest import ProxyGenerator
     return ProxyGenerator.resolve_frame_path(pattern, f)
+
+
+def is_still(pattern: Optional[str]) -> bool:
+    """One file used on the whole timeline: the pattern gives the same path for every frame."""
+    return bool(pattern) and frame_path(pattern, 1) == frame_path(pattern, 2)
 
 
 def read_frame_linear(path: Path) -> Optional[np.ndarray]:
@@ -199,8 +206,14 @@ def analyze_frames(frames: Sequence[int], load: Callable[[int], Optional[np.ndar
 
 def analyze_plate(pattern: str, frames: Sequence[int], thresholds: Optional[Dict[str, float]] = None,
                   progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, Any]:
+    still = is_still(pattern)
+    n_shot = len(list(frames))
+    if still:
+        frames = list(frames)[:1]
     rep = analyze_frames(frames, lambda f: read_frame_linear(frame_path(pattern, f)), thresholds, progress)
     rep["pattern"] = pattern
+    if still:
+        rep["still"], rep["n_shot"] = True, n_shot
     return rep
 
 
@@ -221,7 +234,22 @@ def load_report(work: Path, plate: str) -> Optional[Dict[str, Any]]:
         return None
     rep = json.loads(p.read_text(encoding="utf-8"))
     rep["frames"] = {int(k): v for k, v in rep["frames"].items()}
+    if not rep.get("still") and is_still(rep.get("pattern")):
+        _as_still(rep)
     return rep
+
+
+def _as_still(rep: Dict[str, Any]) -> None:
+    """A report of a still plate written before 2026-12-14 (every frame a `duplicate`, the cut-out locked): keep its
+    first frame only, as analyze_plate does now."""
+    fr = sorted(rep["frames"])
+    if not fr:
+        return
+    flagged = [f for f in (rep.get("flagged") or []) if int(f) == fr[0]]
+    rep.update(still=True, n_shot=len(fr), n=1, flagged=flagged, frames={fr[0]: rep["frames"][fr[0]]})
+    for k in ("suggested", "decisions"):
+        if rep.get(k):
+            rep[k] = {f: m for f, m in rep[k].items() if int(f) == fr[0]}
 
 
 def suggest_method(rec: Dict[str, Any]) -> str:

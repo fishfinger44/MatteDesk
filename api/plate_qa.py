@@ -105,7 +105,8 @@ def make(*, STATE, _objects, _shot_frames, long_job):
         thr = load_defaults().get("plate_qa") or {}
         cb = lambda d, t: job_progress(f"Kontrola klatek: {req.plate}", d, t)
         rep = await asyncio.get_running_loop().run_in_executor(None, lambda: analyze_plate(pattern, frames, thr, cb))
-        rep["suggested"] = {str(f): suggest_method(rep["frames"][f]) for f in rep["flagged"]}
+        # a still plate has no neighbours to repair from
+        rep["suggested"] = {str(f): "keep" if rep.get("still") else suggest_method(rep["frames"][f]) for f in rep["flagged"]}
         # re-check of the source of the `_fix` in use: the written decisions are the starting point (unchanged -> "fixed")
         rec = _plate_fix_rec(req.plate)
         if req.source and rec and rec.get("source") == pattern:

@@ -44,6 +44,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from engine.frame_writer import FrameWriter
+
 SCHEMA = "matte_desk/cleanup@1.0"
 FILLS = ("auto", "cleanplate", "lama")
 # the fill model for what no clean plate covers (an old "minimax" setting reads as lama). User 2026-11-10 (step C1): LaMa
@@ -108,7 +110,7 @@ DEFAULTS: Dict[str, Any] = {
     # see-through hair fringe and the old skin showed through). False for new runs; a version saved before has no key
     # and reads as True (engine/inpaint_recompose: what that model really drew)
     "gen_holdout": False,
-    # the MODEL's mask covers the composite band too, band points included (user 2026-11-23, SD160_150 v004 F27: a band
+    # the MODEL's mask covers the composite band too, band points included (user 2026-11-23, SH160_150 v004 F27: a band
     # point's whisker reached the frame corner, the model's mask did not – the band was cut there and the plate's prop
     # stayed). True for new runs; a version saved before has no key and reads as False (inpaint_recompose: what that
     # model really drew). `gen_band_src` = the band fields the model's mask was made with (a recomposite with another
@@ -135,7 +137,7 @@ DEFAULTS: Dict[str, Any] = {
     # the patch may cover them. Per cleaned thing (PER_TARGET). Real case _fotage_testy: „Hair” / „Earrings” overlap
     # the cheek, the holdout cut the patch there and plate skin showed through.
     "holdout_off": [],
-    "fill": "auto",       # auto = clean plate where usable, the model the rest | cleanplate only | lama = the model only
+    "fill": "auto",       # auto = clean plate where usable, the model the rest (engine/cleanup_clear.clear_first) | cleanplate only | lama = the model only
     "model": "lama",       # the fill model: lama | qwen21 | void (MODELS)
     "prompt": "",          # what should be in the area (Qwen-Image-2.1 / VOID, PROMPT_MODELS; in English)
     "prompt_mode": "remove",   # remove | replace (the description = what replaces the object)
@@ -336,6 +338,7 @@ def versions(work_dir: Path) -> List[Dict[str, Any]]:
                     "anchors": list(rj.get("anchors") or []), "seed": st.get("seed"),
                     "upscaled_from": rj.get("upscaled_from"), "grain": rj.get("grain"),
                     # „⟲ Złóż ponownie” (2026-11-13): the model's frames kept next to the version / where it came from
+                    "clear_only": bool(rj.get("clear_only")),   # the patch is the clear plate, no model ran (2026-12-16)
                     "has_model": (d / "model").is_dir(), "recomposed_from": rj.get("recomposed_from"),
                     "input_plate": st.get("input_plate") or ""})   # made on top of this version („Wejście”, 2026-11-15)
     return out
@@ -1031,36 +1034,9 @@ FRAME_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
 WRITE_WORKERS = 2
 
 
-class _Writer:
-    """The frames' composite + PNG / EXR writing in background threads (WRITE_WORKERS), overlapped with the next
-    frames' fill (cv2.imwrite releases the GIL). At most `depth` frames wait (memory: a 4K frame's arrays ~250 MB); the
-    arrays handed over are not touched by the caller afterwards, so the files are bit-identical to writing in line.
-    An error of the writer is raised on the next `put` / on `close`."""
-
+class _Writer(FrameWriter):
     def __init__(self, fn: Callable[..., None], depth: int = 2 * WRITE_WORKERS, workers: int = WRITE_WORKERS):
-        from concurrent.futures import ThreadPoolExecutor
-        self.fn, self.depth, self.empty = fn, max(1, int(depth)), 0
-        self._ex = ThreadPoolExecutor(max_workers=max(1, int(workers)), thread_name_prefix="cleanup_write")
-        self._pending: List[Any] = []
-
-    def put(self, *args: Any) -> None:
-        while len(self._pending) >= self.depth:
-            self._pending.pop(0).result()
-        self._pending.append(self._ex.submit(self.fn, *args))
-
-    def close(self) -> None:
-        try:
-            while self._pending:
-                self._pending.pop(0).result()
-        finally:
-            self.abort()
-
-    def abort(self) -> None:
-        """Drop what has not started (an error / „Przerwij” of the fill), wait for the running write."""
-        for p in self._pending:
-            p.cancel()
-        self._pending = []
-        self._ex.shutdown(wait=True)
+        super().__init__(fn, depth, workers)
 
 
 class Cleaner:
@@ -1083,7 +1059,12 @@ class Cleaner:
                  key_fill: Optional[Callable[[int], Optional[Tuple[np.ndarray, np.ndarray]]]] = None,
                  keep_names: Optional[Sequence[str]] = None, kept_check: Optional[Dict[str, Any]] = None,
                  plate_file: Optional[Callable[[int], str]] = None,
-                 gen_mask: Optional[Callable[[int], np.ndarray]] = None):
+                 gen_mask: Optional[Callable[[int], np.ndarray]] = None, clear: Optional[Any] = None):
+        # the clear plate BEFORE the key fill, levelled and grained (engine/cleanup_clear.ClearPatch, 2026-12-16): Inpaint
+        # only – Cleanup 3D's card keys stay the first source there. It works on this run's own patch mask
+        self.clear = clear
+        if clear is not None:
+            clear.mask = self.mask
         self.s, self.w, self.h, self.linear = settings(s), w, h, linear
         # f -> the mask the video model got (`gen_mask_fn`, user decision 2026-11-13): the composite band is cut at what
         # the model drew (that mask + the fill's `drawn_px`), the levelling / grain measured beyond it. None = the
@@ -1153,7 +1134,11 @@ class Cleaner:
         """bool: what the model drew (its mask + the fill's `drawn_px`) – the composite's limit; None = no limit."""
         reach = getattr(self.key_fill, "drawn_px", None) if self.key_fill is not None else None
         g = self._gen(f) if reach is not None else None
-        return None if g is None else drawn_area(g, float(reach))
+        if g is None:
+            return None
+        lim = drawn_area(g, float(reach))
+        c = self.clear.covered(f) if self.clear is not None else None     # the clear plate needs no model there
+        return lim if c is None else lim | c
 
     def _model_area(self, f: int) -> np.ndarray:
         """bool: where the video model drew its own picture – its mask grown by `tone_gap_px` (the engine's grow + the
@@ -1163,6 +1148,8 @@ class Cleaner:
         gap = int(np.ceil(float(getattr(self.key_fill, "tone_gap_px", 0.0) or 0.0)))
         g = self._gen(f)
         base = (g if g is not None else self.mask(f)) > 0
+        if self.clear is not None and g is not None:     # the model saw the clear plate there, the plate has the object
+            base = base | (self.mask(f) > 0)
         return cv2.dilate(base.astype(np.uint8), np.ones((2 * gap + 1, 2 * gap + 1), np.uint8)) > 0
 
     def _free(self, f: int, wgt: np.ndarray, drawn: np.ndarray) -> np.ndarray:
@@ -1265,7 +1252,16 @@ class Cleaner:
     def _sources(self, f: int, need: np.ndarray, out: np.ndarray, src: np.ndarray,
                  plate: Optional[np.ndarray] = None) -> np.ndarray:
         """The key fill (when given), then the clean plate (as `fill` allows); returns the pixels still to inpaint.
-        `plate` = the frame's plate (the grain measurement; None = read it)."""
+        `plate` = the frame's plate (the grain measurement; None = read it). A `clear` patch goes before all of them."""
+        if self.clear is not None:
+            got = self.clear.at(f, plate)
+            if got is not None:
+                use = need & (got[1] > 0.5)
+                out[use] = got[0][use]
+                src[use] = SRC_CLEAN
+                need = need & ~use
+                if not need.any():
+                    return need
         if self.key_fill is not None:
             got = self.key_fill(f)
             if got is not None:
@@ -1335,6 +1331,9 @@ class Cleaner:
         if self._grain_on() and frames and self._grain_shot is None:
             self.progress("Czyszczenie: ziarno – pomiar ujęcia", 0, len(frames))
             self.measure_grain(frames)
+        if self.clear is not None and frames:
+            self.progress("Czyszczenie: clear plate – poziom i ziarno", 0, len(frames))
+            self.clear.prepare(frames)
         names = dict(SOURCE_NAMES)
         if self.key_fill is not None:
             names[SRC_KEY] = getattr(self.key_fill, "label", None) or KEY_NAME   # e.g. "VOID" (step C1)
@@ -1355,6 +1354,9 @@ class Cleaner:
             self.notes.append(f"Pas łaty sięga dalej niż obszar narysowany przez model (zapas generowania "
                               f"{self.s['gen_margin_px']:.0f} px + rozrost silnika) – ucięty na tej granicy w "
                               f"{frame_ranges(self._cut)}")
+        if self.clear is not None:
+            self.notes.extend(n for n in self.clear.notes() if n not in self.notes)
+            self.report["clear"] = {**(self.report.get("clear") or {}), **self.clear.report()}
         rj = {"schema": SCHEMA, "settings": self.s, "frames": [frames[0], frames[-1]] if frames else None,
               "n_frames": len(frames), "ext": file_ext(ext), "bits": {"exr": 32, "png16": 16}.get(ext, 8), "linear": self.linear, "backend": self.backend,
               "counts": counts, "empty_frames": empty, "notes": self.notes,
@@ -1372,6 +1374,8 @@ class Cleaner:
                 rj["grain"].update(plate=[round(float(v), 5) for v in sm["plate_sigma"]],
                                    patch=[round(float(v), 5) for v in sm["patch_sigma"]],
                                    measured=int(sm.get("frames") or 0), shot=True)
+        if self.clear is not None and not rj.get("grain"):
+            rj["grain"] = self.clear.grain_report()
         rj["comp_ext"] = self.fmt.comp_ext if self.fmt is not None else file_ext(ext)
         if self.fmt is not None:
             rj["format"] = self.fmt.describe()
@@ -1500,8 +1504,9 @@ class Cleaner:
             cv2.imwrite(str(out_dir / "source" / f"s_{f:04d}.png"), src)
             return
         if ext == "exr":
-            cv2.imwrite(str(out_dir / "comp" / f"c_{f:04d}.exr"), comp.astype(np.float32))
-            cv2.imwrite(str(out_dir / "patch" / f"p_{f:04d}.exr"), patch.astype(np.float32))
+            from engine.exr_io import write_float_exr
+            write_float_exr(out_dir / "comp" / f"c_{f:04d}.exr", comp)
+            write_float_exr(out_dir / "patch" / f"p_{f:04d}.exr", patch)
         else:                                   # png16 for deeper plates (the full frame keeps the plate's precision)
             hi, dt = (65535, np.uint16) if ext == "png16" else (255, np.uint8)
             cv2.imwrite(str(out_dir / "comp" / f"c_{f:04d}.png"), np.clip(np.rint(comp * hi), 0, hi).astype(dt))

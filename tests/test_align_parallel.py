@@ -20,7 +20,7 @@ def _square(x):
 
 
 def _write_seq(tmp_path, T=5, h=256, w=384):
-    beauty, aux, _, _ = _sequence(T, h, w, pan=0.5)
+    beauty, aux, _, _ = _sequence(T, h, w, pan=0.5, bend=1.5)
     for i in range(T):
         cv2.imwrite(str(tmp_path / f"b_{i + 1:04d}.exr"), beauty[i].astype(np.float32))
         cv2.imwrite(str(tmp_path / f"a_{i + 1:04d}.exr"), aux[i].astype(np.float32))

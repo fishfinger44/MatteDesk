@@ -1,6 +1,6 @@
 # MatteDesk – Copyright (C) 2026 Lech Gruszewski
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Export speed-up (user request 2026-11-20, SD160_020: ~2.2 s a frame on a 6K plate):
+"""Export speed-up (user request 2026-11-20, SH160_020: ~2.2 s a frame on a 6K plate):
 - read_alpha decodes the one channel it takes with OpenEXR (0.78 -> 0.05 s on a 4624 px crop) – the same values as
   cv2.imread + the channel pick, for RGB / RGBA / 1-channel files, half and float; other files still go through cv2;
 - export_objects writes the frames in a process pool – every file equal to the one-process export."""

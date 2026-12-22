@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Front-object subtraction from the core (engine/front_subtract.py).
 
-Bug SD160_170 (2026-11-25): five objects „black spike” detected the same spike; the one with the smallest depth_order
+Bug SH160_170 (2026-11-25): five objects „black spike” detected the same spike; the one with the smallest depth_order
 (`kolce`) was subtracted from every other one, whose core became an 8-px outline even in its key frame (`kolec_lot`
 F10: key 296k px, core 40k px, IoU 0.10). Contract: a full key => the core of the key frame contains the key (minus
 its edge); a front object that claims most of the core is the same object, not an occluder.

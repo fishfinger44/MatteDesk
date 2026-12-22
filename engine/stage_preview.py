@@ -55,6 +55,12 @@ def preview_sig(store: Any, name: str, stage: str) -> str:
     from engine.stages import mask_sig, settings_sig, stage_run, vitmatte_base
     obj = store.get(name)
     parts: List[Any] = [stage, mask_sig(store, name)]
+    from engine.picture import expected_tag      # EV / gamma, beauty or backlit („Krawędź z”)
+    ev = expected_tag(Path(store.root).parent, obj, "edge") if hasattr(store, "root") else ""
+    if ev:
+        parts.append(ev)
+    if (obj.get("clear_fix") or {}).get(stage):   # only when on (older previews keep their signature)
+        parts.append("clear_fix")
     if stage == "matanyone":
         parts.append(settings_sig(obj))
     elif stage == "videomama":
@@ -115,6 +121,11 @@ def run(pipe: Any, name: str, stage: str, f: int, frames: Sequence[int], models_
         full = _videomama(pipe, name, win, models_dir)
     else:
         full = _vitmatte(pipe, name, win)
+    from engine.clearfix import enabled, frame_fixer   # „Popraw clear plate'em” (2026-12-14), as the full run does
+    fix = frame_fixer(pipe, name, stage, win) if enabled(store.get(name), stage) else None
+    if fix is not None:
+        core = pipe.preview_core(name, win)
+        full = {g: fix(g, np.asarray(a, np.float32), core[g]) if g in win else a for g, a in full.items()}
     for g in win:
         if g in full:
             a = np.clip(np.asarray(full[g], np.float32), 0, 1)
@@ -142,6 +153,7 @@ def _videomama(pipe: Any, name: str, frames: List[int], models_dir: Optional[Pat
     base, _ = pipe.vmm_base(name, frames, s, core2)
     pts_at = pipe.band_points_fn(name, s["band"], frames)   # the band points, as in the full run (bug 2026-10-26)
     segs =pipe._work_segments(name, frames) if members else pipe._segments_in(name, frames)
+    pic = pipe.picture(name, "edge")
     from engine.gpu_manager import before_stage
     before_stage("comfy", pipe.client, "podgląd VideoMaMa")
     gen = VideoMaMa(pipe.client, pipe.work / "comfy_io", s, models_dir, progress=lambda t, d, n: job_progress(t, d, n))
@@ -153,7 +165,7 @@ def _videomama(pipe: Any, name: str, frames: List[int], models_dir: Optional[Pat
             if not chunk:
                 continue
             job_progress(f"Podgląd VideoMaMa: {seg.seg_id}", 0, len(chunk))
-            imgs = [pipe.loader.crop(f, seg, 1.0) for f in chunk]
+            imgs = [pic.crop(f, seg, 1.0) for f in chunk]
             guides = [extract_crop(core2[f].astype(np.float32), seg) for f in chunk]
             mattes = gen.run(f"pv_{name}_{seg.seg_id}_{chunk[0]}", imgs, guides)
             for f, m in zip(chunk, mattes):

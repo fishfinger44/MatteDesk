@@ -185,11 +185,13 @@
         <span class="stage-n">${phases.length + 1}</span><span class="stage-ic">${ICON[st]}</span><span class="stage-label">Czyszczenie 3D</span></li>`);
     }
     list.innerHTML = items.join('');
+    // the step's run button lit until its result is there (.md-run-pair, as in the cut-out stages)
+    for (const [id, step] of [['c3Solve', 'camera'], ['c3Render', 'project']]) { const b = $(id); if (b) b.classList.toggle('md-next', stepState(step) !== 'done'); }
     const tabs = $('c3Tabs');
     if (tabs) {
       tabs.style.display = C3.clean && in3d && c3steps.length ? '' : 'none';
       tabs.innerHTML = in3d ? c3steps.map((s) => { const st = stepState(s.id);
-        return `<button type="button" class="tab-btn c3-tab ${st}${C3.step === s.id ? ' active current' : ''}" data-c3step="${s.id}" title="${esc(`${window.mdT ? window.mdT(STATE_WORD[st]) : STATE_WORD[st]} – ${s.hint}`)}"><span class="c3-n">${s.n}</span> ${ICON[st]} ${esc(s.label)}</button>`; }).join('') : '';
+        return `<button type="button" class="tab-btn c3-tab ${st}${C3.step === s.id ? ' active current' : ''}" data-c3step="${s.id}" title="${esc(`${window.mdT ? window.mdT(STATE_WORD[st]) : STATE_WORD[st]} – ${s.hint}`)}"><span class="c3-n">${s.n}</span> ${ICON[st]} <span>${esc(s.label)}</span></button>`; }).join('') : '';
     }
     const hint = $('c3StepHint');
     if (hint) {
@@ -253,7 +255,7 @@
           <div id="c3Moving" class="c3-list"></div></div>
         <label class="chk" title="Jedna ogniskowa na całe ujęcie (bez zoomu) – stabilniejszy solve"><input type="checkbox" id="c3SingleFocal" checked title="Jedna ogniskowa"> jedna ogniskowa</label>
         <label class="chk" title="Użyj linii horyzontu (morze / ziemia) jako więzu, gdy jest widoczna"><input type="checkbox" id="c3Horizon" checked title="Horyzont jako więz"> horyzont jako więz</label>
-        <button type="button" class="btn btn-primary" id="c3Solve" style="width:100%" title="Policz kamerę 3D ujęcia: punkty COLMAP + ścieżki CoTracker3, wspólna optymalizacja (ogniskowa, dystorsja, poza w każdej klatce)">▶ Policz kamerę</button>
+        <div class="md-run-pair"><button type="button" class="btn btn-secondary btn-sm" id="c3Solve" title="Policz kamerę 3D ujęcia: punkty COLMAP + ścieżki CoTracker3, wspólna optymalizacja (ogniskowa, dystorsja, poza w każdej klatce)">▶ Policz kamerę</button></div>
         <button type="button" class="btn btn-secondary btn-sm" id="c3Static" style="width:100%;margin-top:4px">📌 Kamera nieruchoma (bez liczenia)</button>${tip('c3.t1')}
         <div class="muted pp-hint" id="c3CamInfo"></div></div>`,
       `<div class="pts-palette c3-palette" id="c3PalCards" style="display:none">${head('Karty', 'kolejność = kto zasłania')}
@@ -332,7 +334,7 @@
           <div class="muted pp-hint" id="c3HzInfo"></div>
           <div class="muted pp-hint" id="c3HzDrawn"></div></div>
         <label class="zone-slider" title="Miękkość samej maski usuwania z kroku C1 (px); puste = ustawienie Czyszczenia">Miękkość maski (px)<input type="number" id="c3Feather" class="form-input" min="0" max="200" step="1" placeholder="domyślne"></label>
-        <button type="button" class="btn btn-primary" id="c3Render" style="width:100%" title="Rzuć klucze wszystkich kart na klatki zakresu pracy i złóż w plate → nowa wersja v### i plate „cleaned”">▶ Policz</button>
+        <div class="md-run-pair"><button type="button" class="btn btn-secondary btn-sm" id="c3Render" title="Rzuć klucze wszystkich kart na klatki zakresu pracy i złóż w plate → nowa wersja v### i plate „cleaned”">▶ Policz</button></div>
         <div class="pp-hint" id="c3RenderWarn" style="display:none;color:#fbbf24"></div></div>`,
       `<div class="pts-palette c3-palette" id="c3PalExport" style="display:none">${head('Eksport')}
         <div class="muted pp-hint">Łata RGBA i pełny kompozyt: wersje v### w &lt;work&gt;/inpaint (jak w C1).</div>

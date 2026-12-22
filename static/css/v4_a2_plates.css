@@ -25,24 +25,55 @@
 .pr-actions { display: flex; gap: 6px; margin-top: 6px; }
 
 /* ---- „Plate'y” view (static/stage0.js, the former stage 0 pane) */
-.pv-top { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
-.pv-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.pv-tab { font-size: 12px; padding: 3px 9px; border-radius: 12px; border: 1px solid var(--border-color, #2c2c32); background: transparent;
-  color: var(--text-muted, #9a9aa0); cursor: pointer; }
-.pv-tab:hover { color: var(--text-main, #e6e6ea); }
-.pv-tab.cur { color: var(--text-main, #e6e6ea); border-color: var(--accent-primary, #f2bb66); background: rgba(242, 187, 102, 0.1); }
-.pv-tab .pv-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: #6e6e75; }
-.pv-tab .pv-dot.done { background: #4ade80; }
-.pv-tab .pv-dot.waiting, .pv-tab .pv-dot.review { background: #fbbf24; }
-.pv-tab .pv-dot.todo { background: #60a5fa; }
-.pv-tab .pv-dot.error, .pv-tab .pv-dot.blocked { background: #f87171; }
-.pv-back { margin-left: auto; }
+/* the plates on the bar under the header, where Cut-out has its phases (static/stage0.js mountPlateBar) */
+.plate-bar { display: none; }
+body.mode-repair .plate-bar { display: flex; }
+.plate-bar .plate-bar-cap { margin-left: 336px;   /* the list starts where Cut-out has „Select” */
+  color: var(--text-muted, #9a9aa0); font-size: 12px; }
+/* the view as the 🔧 Naprawa mode (2026-12-14): title + ⚙ Plate'y…, file row of the plate, then its steps numbered by
+   a counter over the visible steps only (Kontrola klatek → Deflicker / odszumianie → Dopasowanie do beauty) */
+.pv-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.repair-palette { counter-reset: pvstep; }
+.repair-palette .pv-step:not(.pv-hide) > .pp-sub::before { counter-increment: pvstep; content: counter(pvstep);
+  display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-right: 7px; border-radius: 50%;
+  background: rgba(242, 187, 102, 0.16); color: var(--accent-primary, #f2bb66); font-size: 11px; font-weight: 700; }
+.pane-section.pv-file { padding-top: 4px; }
+/* the floating palette of 🔧 Naprawa (static/stage0.js mountPalette) */
+.repair-palette { width: 290px; }   /* the same width for every plate */
+/* every step = its own card, so 1 / 2 / 3 do not run into each other (user 2026-12-14) */
+.repair-palette .pp-sec { border-top: 0; margin-top: 0; padding: 2px 8px; }
+.repair-palette .pp-sec:has(.md-run-pair):not(#p0ProxySec) { margin-top: 8px; padding: 8px; gap: 8px; border: 1px solid var(--border-subtle);
+  border-radius: 6px; background: rgba(255, 255, 255, .035); }
+.repair-palette .md-run-pair { border-top: 0; padding-top: 0; margin-top: 2px; }   /* buttons = „▶ Przelicz klatkę | ▶▶ …” of Cut-out */
+.repair-palette .md-run-pair .btn { min-width: 0; padding: 4px 6px; }
+.repair-palette .pp-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.repair-palette .pp-sub > .badge, .repair-palette .pp-sub > .pill { margin-left: auto; font-size: 10px; font-weight: 400; }
+/* a good result (Zgodny / Bez uszkodzeń / Naprawiony / Skorygowany) = a green lamp */
+.repair-palette .pp-sub > .badge-success { color: #d8ffec; font-weight: 600; border: 1px solid rgba(var(--add), .95); border-radius: 6px;
+  background: radial-gradient(120% 140% at 50% 0%, rgba(var(--add), .42) 0%, rgba(var(--add), .14) 55%, rgba(0, 0, 0, .25) 100%);
+  box-shadow: 0 0 14px 1px rgba(var(--add), .45), 0 0 3px rgba(var(--add), .9), inset 0 0 10px rgba(var(--add), .3);
+  text-shadow: 0 0 6px rgba(var(--add), .9); }
+.repair-palette .pp-sub > .badge-success::before { content: '✓ '; }
+/* the plate's row in the narrow pane: the verdict and its button wrap instead of running out of view */
+#p0Plates .plate-row { flex-wrap: wrap; justify-content: flex-start; row-gap: 5px; }
+#p0Plates .plate-row .pill { max-width: 100%; white-space: normal; }
+.pv-chain:empty { display: none; }
+.repair-palette .pp-sec label { display: flex; flex-direction: column; gap: 3px; }
+.repair-palette .pp-sec label.row { flex-direction: row; align-items: center; flex-wrap: wrap; }
+.repair-palette .pp-sec select { width: 100%; min-width: 0; }
+.p0-rec { line-height: 1.45; }
+.p0-details { margin-top: 4px; }
+.p0-details > summary { cursor: pointer; color: var(--text-muted, #9a9aa0); font-size: 11px; }
+.p0-details[open] > summary { margin-bottom: 4px; }
 .pv-chain { font-size: 12px; margin-bottom: 6px; }
 .pv-chain .pr-step { margin-right: 8px; }
-.pane-section.pv-hide { display: none !important; }   /* stage-0 pane + its floating palette */
+.pane-section.pv-hide, .repair-palette .pv-hide { display: none !important; }   /* the plates view: sections of the other plates */
 
 /* plates of the open project (project dialog, „plates” mode, 2026-12-08): status line under each plate field */
 .plate-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
 .plate-status:empty { display: none; }
 .plate-status .plate-status-actions { display: inline-flex; gap: 4px; margin-left: auto; }
 .plate-status-others { display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 6px; }
+
+/* 🔧 Naprawa = the plates view: no object / phase bar (static/cleanup.js hilite) */
+body.mode-repair #stageBar, body.mode-repair #otherLayers, body.mode-repair #overlayStyle, body.mode-repair #hudMask { display: none !important; }

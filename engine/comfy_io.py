@@ -184,7 +184,7 @@ def pipelined(items: List[Any], prepare: Callable[[Any], Any], run: Callable[[An
               finish: Optional[Callable[[Any, Any], Any]] = None,
               timings: Optional[Dict[str, float]] = None) -> List[Any]:
     """The segment loop of the stages computed in ComfyUI with the CPU work overlapped with the GPU (2026-11-30: on
-    SD160_170 the RTX 4090 stood idle ~90 % of a VideoMaMa run while MatteDesk read plates and wrote results between the
+    SH160_170 the RTX 4090 stood idle ~90 % of a VideoMaMa run while MatteDesk read plates and wrote results between the
     prompts). `prepare(item)` – the inputs (plate crops, masks, files for Comfy) – runs in a helper thread one item
     AHEAD; `run(item, prepared)` – the prompt, under its comfy_lease (engine/gpu_manager) – runs in the calling thread in
     item order; `finish(item, result)` – the outputs (resampling, band, writes) – runs in another helper thread while the

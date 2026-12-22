@@ -1,6 +1,6 @@
 # MatteDesk – Copyright (C) 2026 Lech Gruszewski
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""One display transform for the C1 pictures in the viewer (user report 2026-11-23, SD160_150 v004 F27: „exposure
+"""One display transform for the C1 pictures in the viewer (user report 2026-11-23, SH160_150 v004 F27: „exposure
 jump on the anchor frame”). Measured: the comp EXRs / plate proxies had no jump (F26 -> F27 block diff <= 1.6 / 255,
 as any held pair), but the live composite overlay (and the model picture, the anchor previews) were plain sRGB of the
 linear plate (to_display8, the models' encoding) drawn over proxies made with the PlateToDisplay curve – on an ACES

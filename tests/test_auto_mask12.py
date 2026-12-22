@@ -1,6 +1,6 @@
 # MatteDesk – Copyright (C) 2026 Lech Gruszewski
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stage 1's mask 1+2 write (app._auto_mask12). 2026-11-20, SD160_020 „tlo”: the progress callback was built inside
+"""Stage 1's mask 1+2 write (app._auto_mask12). 2026-11-20, SH160_020 „tlo”: the progress callback was built inside
 the executor lambda (no event loop in that thread) – every stage-1 write failed at once, silently, and the export
 stabilised all 148 frames again. Now: it writes (callback from the thread works), a failure is returned (endpoint
 `mask12_error`, a toast in the UI), „Przerwij” is not swallowed."""

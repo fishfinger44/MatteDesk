@@ -215,7 +215,7 @@ def test_gpu_matches_cpu_rotation(tmp_path):
 @needs_gpu
 def test_gpu_matches_cpu_local_field_and_spec_gate(tmp_path):
     T, h, w = 5, 320, 480
-    beauty, aux, ux, uy = _sequence(T, h, w, pan=0.5)
+    beauty, aux, ux, uy = _sequence(T, h, w, pan=0.5, bend=1.5)
     kw = _write(tmp_path, beauty, aux)
     cpu = AlignmentPipeline.measure_sequence(aux_plate_type="cleanplate", device="cpu", tracker=LKTracker(),
                                              grid_dir=tmp_path / "s_cpu", **kw)
@@ -258,7 +258,7 @@ def test_gpu_matches_cpu_global_shift_plus_local_field(tmp_path):
 
 @needs_gpu
 def test_gpu_cancel_in_local_stage(tmp_path):
-    beauty, aux, _, _ = _sequence(4, 256, 384, pan=0.5)
+    beauty, aux, _, _ = _sequence(4, 256, 384, pan=0.5, bend=1.5)
     kw = _write(tmp_path, beauty, aux)
 
     class Stop(RuntimeError):

@@ -76,7 +76,7 @@ class Jobs:
             self._jobs[jid] = {"id": jid, "kind": kind, "label": label, "state": "running", "step": "",
                                "done": 0, "total": 0, "started": time.time(), "updated": time.time(), "comfy": None,
                                "comfy_info": None, "obj": obj, "quiet": bool(quiet), "unit": "frames",
-                               "gpu_spill_gb": None, "gpu_wait": None}
+                               "gpu_spill_gb": None, "gpu_wait": None, "gpu": False, "gpu_foreign": None}
             return jid
 
     def current_id(self) -> Optional[int]:
@@ -90,6 +90,20 @@ class Jobs:
             if j and j["state"] == "running":
                 j["gpu_wait"] = holder
                 j["updated"] = time.time()
+
+    def mark_gpu(self, jid: int) -> None:
+        """Job `jid` took the GPU lease (engine/gpu_manager) – engine/gpu_users watches the other programs on the card."""
+        with self._lock:
+            j = self._jobs.get(jid)
+            if j and j["state"] == "running":
+                j["gpu"] = True
+
+    def set_gpu_foreign(self, jid: int, items: Optional[list]) -> None:
+        """Other programs on the GPU while job `jid` runs (engine/gpu_users.watch_tick): [{pid, name, gb, compute}]."""
+        with self._lock:
+            j = self._jobs.get(jid)
+            if j and j["state"] == "running":
+                j["gpu_foreign"] = list(items or [])
 
     def bind(self, jid: int) -> None:
         """Mark the current (worker) thread as running job `jid` (progress without an explicit id)."""

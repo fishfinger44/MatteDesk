@@ -283,12 +283,23 @@
   window.addEventListener('md-project', () => renderStart());
   window.addEventListener('md-project-dialog-done', async (e) => {
     const d = e.detail || {};
-    if (d.mode !== 'new' || !window.MD || !window.MD.openNewObject) return;
+    // the rest of the proxies waits for the first object (static/plate_repair.js) – no palette = they start now
+    const release = () => { if (window.MD_PLATE_REPAIR && window.MD_PLATE_REPAIR.releaseProxies) window.MD_PLATE_REPAIR.releaseProxies(); };
+    if (d.mode !== 'new' || !window.MD || !window.MD.openNewObject) { release(); return; }
+    // „🔧 Napraw” on at a plate of the dialog (static/plate_repair.js): the new project opens in the 🔧 Naprawa view on
+    // that plate – repair before the first object; otherwise straight to Cut-out with „＋ Nowy obiekt” (user 2026-12-14)
+    const fix = window.MD_PLATE_REPAIR && window.MD_PLATE_REPAIR.takeGoRepair ? window.MD_PLATE_REPAIR.takeGoRepair() : null;
+    if (fix && window.MD.openPlatesView) {
+      if (window.MD_CLEANUP && window.MD_CLEANUP.mode !== 'cut') window.MD_CLEANUP.setMode('cut', false);
+      setTimeout(() => window.MD.openPlatesView(fix), 150);
+      return;
+    }
     try {   // only a project without objects (a folder that already had a project just opens)
       const objs = await window.UI.api('GET', '/api/objects');
       const list = Array.isArray(objs) ? objs : [...(objs.objects || []), ...(objs.groups || [])];
       if (!list.length) setTimeout(() => window.MD.openNewObject(), 150);
-    } catch (err) { /* no list = no dialog */ }
+      else release();
+    } catch (err) { release(); /* no list = no palette */ }
   });
 
   installHook();

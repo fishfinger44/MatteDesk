@@ -129,15 +129,20 @@ def test_install_vitmatte_pip_only_when_missing():
     assert not bad["success"] and any("BŁĄD" in l for l in bad["log"])
 
 
-@pytest.mark.parametrize("state,status,action", [("ready", "ok", None), ("no_weights", "info", "install_vitmatte"),
+@pytest.mark.parametrize("state,status,action", [("ready", "ok", None), ("other_model", "ok", None),
+                                                 ("no_weights", "info", "install_vitmatte"),
                                                  ("unavailable", "info", "install_vitmatte")])
 def test_doctor_vitmatte_item(tmp_path, monkeypatch, state, status, action):
-    """User decision 2026-10-23: ViTMatte is optional in stage 5 (BiRefNet_HR-matting / Lucida is the required engine)."""
+    """User decision 2026-10-23: ViTMatte is optional in stage 5 (BiRefNet_HR-matting / Lucida is the required engine).
+    2026-12-09: the weights are found like stage 5's gate does (any ViTMatte model in models_dir / the HF cache), not by
+    the ComfyUI-Python worker, which looks only in its own default HF cache (it reported none – „not installed”)."""
     from doctor import EnvironmentDoctor
+    from engine import stage_models
     monkeypatch.setattr(vm.VitMatteRunner, "available", staticmethod(lambda: (False, "no torch")))
-    res = {"ready": (True, "cuda", [vm.DEFAULT_MODEL]), "no_weights": (True, "cuda", []),
-           "unavailable": (False, "ModuleNotFoundError: transformers", [])}[state]
+    res = {"unavailable": (False, "ModuleNotFoundError: transformers", [])}.get(state, (True, "cuda", []))
     monkeypatch.setattr(vm, "check_worker_python", lambda *a, **k: res)
+    on_disk = {"ready": [vm.DEFAULT_MODEL], "other_model": [vm.MODELS["base-distinctions"]]}.get(state, [])
+    monkeypatch.setattr(stage_models, "hf_cached", lambda m, md=None: m in on_disk)
     doc = EnvironmentDoctor(simulation={"simulate_comfy_offline": True})
     doc.config.update({"comfy_dir": str(tmp_path), "models_dir": str(tmp_path / "models")})
     it = {i.name: i for i in doc.run_all_checks().items}["Model: ViTMatte"]

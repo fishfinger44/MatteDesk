@@ -281,8 +281,8 @@ def test_member_runs_say_why_and_preview_endpoint(tmp_path, monkeypatch):
 
 
 def test_group_is_one_layer_in_the_depth_order(tmp_path):
-    """The group stands at its front-most member: an object in front is subtracted from the group, an object behind
-    is cut by the group; the group and its members never cut each other."""
+    """The group stands at its front-most member; no layer cuts another one: an object in front, the group, its members
+    and an object behind are all exported whole (user decision 2026-12-21)."""
     from engine.export import frame_alphas
     work, store, ms = _three(tmp_path)
     yy, xx = np.mgrid[0:H, 0:W]
@@ -293,10 +293,9 @@ def test_group_is_one_layer_in_the_depth_order(tmp_path):
     objs = [{**o, "tool": {**o["tool"], "active_run": CORE_RUN}} for o in store.list(groups=True)]
     al = frame_alphas(work, objs, 1, W, H)
     comp = G.alpha(work, "body", 1)
-    leaf = al["leaf"]
-    assert np.allclose(al["body"], np.clip(comp - leaf, 0, 1))                       # the leaf in front cuts the group
+    assert al["leaf"][50, 100] == 1.0 and np.array_equal(al["body"], comp)           # the leaf in front cuts nothing
     assert al["torso"][60, 100] == 1.0 and al["body"][60, 100] == 1.0                # member and group: no mutual cut
-    assert al["wall"][60, 100] == 0.0 and al["wall"][150, 50] == 1.0                 # the group cuts what is behind
+    assert al["wall"][60, 100] == 1.0 and al["wall"][150, 50] == 1.0                 # whole behind the group too
 
 
 def test_member_switched_off_leaves_the_composition(tmp_path):

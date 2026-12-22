@@ -35,6 +35,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import json
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -474,7 +475,10 @@ class AlphaGen:
                 write_input_exr(job / f"g_{i:04d}.exr", prep["img"][a + min(i, nb - 1)])
             self.progress(f"LTX-2.5: paczka {bi + 1}/{len(bl)} ({nb} kl., {side_w}×{side_h})", bi, len(bl))
             t0 = time.time()
-            prefix = f"matte_desk_ltx/{tag}_{bi:02d}_{int(t0)}"
+            # under output/matte_desk/<run id>/: ComfyClient.discard_output deletes each result once downloaded
+            # (2026-12-14: output/matte_desk_ltx + _vmm were never cleaned, 2.8 GB); the id also keeps Comfy from
+            # replaying a cached identical graph's file names
+            prefix = f"matte_desk/ltx_{uuid.uuid4().hex[:8]}/{tag}_{bi:02d}"
             cond = self.cond_path.as_posix() if self.cond_path else None
             have = bool(cond) and self.cond_path.exists()
             res = self._run(alphagen_graph(str(job / "g_####.exr").replace("\\", "/"), length, side_w, side_h,

@@ -124,7 +124,7 @@ def core_fix_sig(store: Any, name: str) -> str:
 
 def crops_outside_life(store: Any, name: str) -> Optional[str]:
     """Why the object's crops are stale against its life range (user decision 2026-11-30): crops reaching outside the
-    life span (computed before the range was set – SD160_170 pajak_noga: 34 sliding 6880-px windows chasing the spikes)
+    life span (computed before the range was set – SH160_170 pajak_noga: 34 sliding 6880-px windows chasing the spikes)
     lock the stages after the core until „▶▶ Przelicz nieaktualne” recomputes them. Cheap (crops.json only): the stage
     bar asks often; a key outside the crops already makes the core stale through the keys signature."""
     from engine.crop import load_crops
@@ -245,6 +245,15 @@ def stage_run(store: Any, name: str, stage: str, base: Optional[str] = None) -> 
         return None, False, ""
     if stage == "vitmatte" and (rj.get("base") or "matanyone") != base:   # "vitmatte" fallback made on the other base
         return None, False, ""
+    if rj.get("clearfix"):   # corrected with the clear plate (engine/clearfix.py): its alignment counts for every stage
+        why = aux_align_stale(store, rj, ("cleanplate",), " – policz etap ponownie")
+        if why:
+            return run, False, why
+    if stage != "core_base":            # the mask 1+2 written as a version is not computed from the picture
+        phase = None if stage == "ltx" else "edge"
+        why = exposure_stale(store, rj, name, phase) or _picture_repaired(store, rj, od / "runs" / run / "run.json", phase)
+        if why:
+            return run, False, why
     if stage == "ltx":
         from engine.ltx_alpha import object_settings, settings_sig as ltx_sig
         if rj.get("core_fix_sig") != mask_sig(store, name):
@@ -253,11 +262,11 @@ def stage_run(store: Any, name: str, stage: str, base: Optional[str] = None) -> 
             return run, False, "ustawienia LTX-2.5 zmienione od ostatniego liczenia"
         return run, True, ""
     if stage == "videomama":
-        from engine.videomama import object_settings as vmm_settings, settings_sig as vmm_sig
+        from engine.videomama import object_settings as vmm_settings, settings_sig as vmm_sig, sig_matches
         if rj.get("core_fix_sig") != mask_sig(store, name):
             return run, False, "rdzeń albo poprawki pędzlem zmienione od ostatniego liczenia VideoMaMa"
         s = vmm_settings(obj)
-        if rj.get("vmm_sig") != vmm_sig(s):
+        if not sig_matches(vmm_sig, s, rj.get("vmm_sig")):
             return run, False, "ustawienia VideoMaMa zmienione od tej wersji – „▶ Policz ponownie” (albo najpierw „👁 Podgląd klatek”)"
         if s["base"] == "matanyone":
             m_run, m_ok, _ = stage_run(store, name, "matanyone")
@@ -337,6 +346,36 @@ def core_denoise(od: Path) -> Optional[bool]:
         return True
 
 
+def exposure_stale(store: Any, rj: Dict[str, Any], name: str, phase: Optional[str]) -> str:
+    """Why a result (core.json / run.json) was not computed from the picture set now – another plate („Rdzeń z” /
+    „Krawędź z”, engine/picture.py) or another EV / gamma (engine/exposure.py); "" = it was. `phase`: "core" | "edge" |
+    None = a stage that always reads the beauty."""
+    if not hasattr(store, "root"):
+        return ""
+    from engine.picture import expected_tag, why_stale
+    return why_stale(rj.get("exposure"), expected_tag(Path(store.root).parent, store.get(name), phase))
+
+
+def _picture_repaired(store: Any, rj: Dict[str, Any], p: Path, phase: Optional[str]) -> str:
+    """An edge result computed from the backlit before that plate was repaired (a repaired beauty makes the core stale)."""
+    from engine.picture import split_tag
+    if phase != "edge" or split_tag(rj.get("exposure")) != "backlit" or not hasattr(store, "root"):
+        return ""
+    ch = plate_changes(Path(store.root).parent).get("backlit")
+    return "plate Backlit naprawiony po ostatnim liczeniu" if ch and (_mtime(p) or 0.0) < float(ch["at"]) else ""
+
+
+def exposure_changed(store: Any, name: str) -> bool:
+    """The object's core was computed from another picture than the one set now (an imported core never is)."""
+    from engine.core_import import core_source
+    od = store.dir(name)
+    try:
+        cj = json.loads((od / "core" / "core.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(exposure_stale(store, cj, name, "core")) and not core_source(od)
+
+
 def denoise_changed(store: Any, name: str, mplate: Optional[bool]) -> bool:
     """True when the object has a core computed with a different plate-to-mask denoise than `mplate` (None = unknown)."""
     if mplate is None:
@@ -356,9 +395,23 @@ def plate_changes(work_dir: Path) -> Dict[str, Dict[str, Any]]:
     return {k: v for k, v in (d.get("plate_changed") or {}).items() if isinstance(v, dict) and v.get("at")}
 
 
+def _core_json(od: Path) -> Dict[str, Any]:
+    try:
+        return json.loads((Path(od) / "core" / "core.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def core_plate(od: Path) -> str:
+    """The plate the core on disk was computed from: "beauty" | "backlit"."""
+    from engine.picture import split_tag
+    return split_tag(_core_json(od).get("exposure"))
+
+
 def _beauty_change_after(od: Path, work_dir: Path) -> Optional[Dict[str, Any]]:
-    """The beauty repair newer than the object's core (None = the core is not older than it / no core)."""
-    ch = plate_changes(work_dir).get("beauty")
+    """The repair of the core's plate (the beauty, or the backlit: engine/picture.py) newer than the core (None = the
+    core is not older than it / no core)."""
+    ch = plate_changes(work_dir).get(core_plate(od))
     core_t = _mtime(Path(od) / "core" / "core.json")
     return ch if (ch and core_t is not None and core_t < float(ch["at"])) else None
 
@@ -371,8 +424,10 @@ def plate_stale_objects(store: Any, work_dir: Path, plate: str) -> List[str]:
     out = []
     for o in store.list():
         od = store.dir(o["name"])
-        if plate == "beauty":
+        if plate == core_plate(od):
             t = _mtime(od / "core" / "core.json")
+        elif plate == "beauty":
+            t = None
         else:
             run = (o.get("tool") or {}).get("active_run")
             t = _mtime(od / "runs" / run / "run.json") if run else None
@@ -413,7 +468,8 @@ def stale_intervals(store: Any, name: str, frame_range: Optional[Tuple[int, int]
     cj = od / "core" / "core.json"
     if not cj.exists():
         return [[lo, hi]] if keys or frame_range else []
-    if (_mtime(od / "crops.json") or 0.0) > (_mtime(cj) or 0.0) or denoise_changed(store, name, mplate):
+    if (_mtime(od / "crops.json") or 0.0) > (_mtime(cj) or 0.0) or denoise_changed(store, name, mplate) \
+            or exposure_changed(store, name):
         return [[lo, hi]]
     try:
         old = json.loads(cj.read_text(encoding="utf-8")).get("keys_sig")
@@ -490,9 +546,13 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
         core_ok = True if not keys else ((sig == keys_signature(store, name)) if sig is not None else core_t >= key_t)
     life_diff = life_changed(store, name, frame_range) if core_t else []
     core_ok = core_ok and not life_diff
+    from engine.invert import inverted
+    flipped = bool(core_t) and obj.get("kind") != "group" and bool(_core_json(od).get("invert")) != inverted(obj)
+    core_ok = core_ok and not flipped
     from engine.core_import import core_source
     imported = core_source(od)      # the user's external mask (2026-11-20): not computed from the plate
     dn_changed = denoise_changed(store, name, mplate) and not imported
+    ev_changed = exposure_changed(store, name)
     plate_ch = None if imported else _beauty_change_after(od, Path(work_dir))   # Z26: beauty repaired after this core
     core_ok = core_ok and not plate_ch
     crops_bad = None if (imported or obj.get("kind") == "group") else crops_outside_life(store, name)
@@ -500,16 +560,18 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
     need = tuple(work_range) if work_range else (tuple(frame_range) if frame_range else None)
     core_cov = core_coverage(od) if core_t else None
     core_miss = need_missing(need, core_cov, life) if (need and core_cov is not None) else []
-    st["core"] = "done" if core_ok and not dn_changed and not core_miss else ("stale" if core_t else "todo")
+    st["core"] = "done" if core_ok and not dn_changed and not ev_changed and not core_miss else ("stale" if core_t else "todo")
     if st["core"] == "stale":
-        why["core"] = (f"plate beauty naprawiony w etapie 0 po ostatnim liczeniu rdzenia (klatki "
+        why["core"] = (f"plate {core_plate(od)} naprawiony w etapie 0 po ostatnim liczeniu rdzenia (klatki "
                        f"{', '.join(str(f) for f in (plate_ch.get('frames') or [])[:8])}) – „Przelicz zmienione przedziały”"
                        if plate_ch else
+                       f"{exposure_stale(store, _core_json(od), name, 'core')} – przelicz rdzeń" if ev_changed else
                        "odszumianie plate'u do maskowania zmienione w etapie 0 (rdzeń liczony z "
                        f"{'wł.' if not mplate else 'wył.'}) – przelicz rdzeń" if dn_changed else
                        f"zakres życia obiektu zmieniony po ostatnim liczeniu ({fmt_intervals(life_diff)}) – „Przelicz zmienione "
                        "przedziały”" if life_diff else
                        f"{crops_bad} – „▶▶ Przelicz nieaktualne” przelicza kadry i rdzeń" if crops_bad else
+                       "maska odwrócona po ostatnim liczeniu – „▶▶ Przelicz nieaktualne”" if flipped else
                        "klucze lub kadry zmienione po ostatnim liczeniu – „Przelicz zmienione przedziały”" if not core_ok else
                        f"rdzeń nie obejmuje zakresu pracy – brak {fmt_intervals(core_miss)}: „▶▶ Przelicz nieaktualne”")
         if imported:

@@ -119,7 +119,6 @@ def feather_weights(weights: Dict[str, np.ndarray], unknown: np.ndarray, feather
     sig = max(16.0, float(feather_px)) / 2.0
     um = unknown.astype(np.float32)
     out = {k: cv2.GaussianBlur(v, (0, 0), sig) for k, v in weights.items()}
-    norm = cv2.GaussianBlur(um, (0, 0), sig)
     tot = sum(out.values())
     tot = np.where(tot > 1e-6, tot, 1.0)
     return {k: (v / tot * um).astype(np.float32) for k, v in out.items()}

@@ -116,13 +116,8 @@ def write_depth(path: Union[str, Path], disp: np.ndarray, meta: Dict[str, str]) 
     hdr["compression"] = Imath.Compression(Imath.Compression.ZIP_COMPRESSION)
     for k, v in meta.items():
         hdr[f"matteDesk/{k}"] = str(v).encode()
-    buf = np.ascontiguousarray(disp, dtype=np.float32).tobytes()
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    o = OpenEXR.OutputFile(str(path), hdr)
-    try:
-        o.writePixels({"depth.disparity": buf, "R": buf})
-    finally:
-        o.close()
+    from engine import exr_io
+    exr_io.save(path, hdr, {"depth.disparity": disp, "R": disp})
 
 
 def _small(img: np.ndarray, aw: int) -> np.ndarray:

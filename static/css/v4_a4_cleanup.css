@@ -11,14 +11,10 @@ body.mode-clean #stageTabs { display: none !important; }
 .c3-tabs .c3-tab.done:not(.active) { color: var(--accent-success); }
 .c3-tabs .c3-tab.stale:not(.active) { color: var(--accent-warning); }
 
-/* right panel: one section per phase; the „where are the tools” line under it */
-#cleanupPanel .cu-ph-next { margin-top: 8px; }
-#cleanupPanel .cu-ph .cu-sec-h { margin-top: 10px; }
-#cleanupPanel .cu-grain { display: flex; flex-direction: column; gap: 4px; }
 
 /* the (i) inside titles, section heads and next to buttons */
 #cleanupPanel .stage-title .md-info, .c3-pane .stage-title .md-info { margin-left: 6px; vertical-align: middle; }
-.cu-pal .md-info, .cu-comp-pal .md-info, .cu-anc-pal .md-info, .c3-palette .md-info { margin: 0 3px; flex: 0 0 auto; }
+.cu-pal .md-info, .cu-anc-pal .md-info, .c3-palette .md-info { margin: 0 3px; flex: 0 0 auto; }
 
 /* the (i) popups: the model comparison and the step descriptions */
 .md-info-pop .cu-models { max-width: 400px; }

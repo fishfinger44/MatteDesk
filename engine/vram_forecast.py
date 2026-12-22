@@ -130,6 +130,24 @@ def card_gb(system_stats: Optional[Dict[str, Any]] = None, gpus: Optional[List[D
     return None
 
 
+def others_gb(stats: Optional[Dict[str, Any]], card: Optional[float] = None) -> Optional[float]:
+    """GPU memory other programs hold now: nvidia-smi used minus what Comfy's torch reserved (a stage frees Comfy's
+    models before it starts, engine/gpu_manager.before_stage). None = not known – no nvidia-smi, or its card is not
+    Comfy's one (`card` GB; ComfyUI on another machine)."""
+    from engine.sysinfo import gpu_info
+    g = gpu_info() or []
+    if not g or g[0].get("mem_used_mb") is None:
+        return None
+    total = g[0].get("mem_total_mb")
+    if card and total and abs(float(total) / 1024 - card) > 1.0:
+        return None
+    try:
+        comfy = float(((stats or {}).get("devices") or [{}])[0].get("torch_vram_total") or 0) / 2 ** 30
+    except (TypeError, ValueError, IndexError):
+        comfy = 0.0
+    return max(0.0, float(g[0]["mem_used_mb"]) / 1024 - comfy - 0.5)   # 0.5 GB: Comfy's own CUDA context
+
+
 def check(model: str, passes: Sequence[Tuple[int, int]], card: Optional[float], variant: str = "default",
           others_gb: float = 0.0, table: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Forecast of the worst pass against the card. Returns {state: ok | over | unknown, peak_gb, card_gb, budget_gb,

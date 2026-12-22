@@ -245,7 +245,7 @@ def test_points_are_tracked_from_inside_the_object(tmp_path):
 
 
 def test_tracked_point_keeps_its_key_offset_not_the_inset_query(tmp_path):
-    """SD160_150 F24 (2026-11-24): the raw track of an inset query lies inside the object; snapped to the nearest outline
+    """SH160_150 F24 (2026-11-24): the raw track of an inset query lies inside the object; snapped to the nearest outline
     it landed on another part of it (a concave side) and the band cut VideoMaMa's soft edge in that one frame. The
     point = its key position moved by the track's displacement from the query."""
     from types import SimpleNamespace

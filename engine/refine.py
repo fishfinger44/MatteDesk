@@ -10,7 +10,8 @@ This module does (4)-(5) and the bookkeeping:
   limited to the edge band (outside: core) -> temporal median with motion_limit;
 - core: antialiased SAM 3.1 core (no MatAnyone2 -> no flicker);
 - crop-segment overlaps: linear alpha crossfade over the 8 frames;
-- ma_scale: object option ma_scale_mode auto | 1.0 | 0.75 | 0.5. auto = 9-frame test batch at 1.0 (crop > 2048 px:
+- ma_scale: object option ma_scale_mode auto | 1.0 | 0.75 | 0.5 | 0.35 | 0.25. auto = the largest scale
+  the memory estimate of the full pass fits into (ma_fit_scale), then a 9-frame test batch from there (crop > 2048 px:
   0.75, > 2600 px: 0.5), VRAM from /system_stats + GPU memory spilled to system RAM (Windows counter); > 11 GB or
   > 0.5 GB spilled -> next scale (logged); a fixed value skips the probe (VRAM still logged per segment);
   Comfy down / OOM on a MatAnyone2 crop -> the error names the crop size and the scale to set;
@@ -25,6 +26,7 @@ SaveImage (8-bit alpha PNG, downloaded). Backlit (scene-linear plate) and LTX-2.
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 import time
@@ -50,10 +52,22 @@ BAND_AHEAD: Optional[int] = None   # stage-3 band geometry: frames computed ahea
 VRAM_LIMIT_GB = 11.0
 SPILL_LIMIT_GB = 0.5   # GPU memory moved to system RAM during the probe (Windows WDDM) above this = scale too big
 TEST_BATCH = 9
-PROBE_SCALES = (1.0, 0.75, 0.5)
+PROBE_SCALES = (1.0, 0.75, 0.5, 0.35, 0.25)   # 0.35 / 0.25 (2026-12-14): SH180 monster, 4128 px crop – 0.5 jammed the card
 # auto probe start by crop side (sh060 2026-10-18: a 2784 px crop probed at 1.0 aborted the whole Comfy process)
 PROBE_START_BY_SIDE = ((2600, 0.5), (2048, 0.75))
-MA_SCALE_MODES = ("auto", "1.0", "0.75", "0.5")
+PROBE_FLOOR = 0.5
+MA_SCALE_MODES = ("auto", "1.0", "0.75", "0.5", "0.35", "0.25")
+# MatAnyone2 memory estimate (node vram.py): the memory readout keeps an affinity HW x HW per memory frame
+# (HW = (side / 16)^2 key tokens, fp32, ~3 copies). Memory frames = working (max_mem_frames, >= 5) + the start key + up to
+# 3 more permanent keys + the query frame. SH180 monster 2026-12-14: 2064 px, 4 keys -> ~33 GB estimated; the 9-frame
+# probe (1 key, memory not yet full) passed at 2 GB, the full pass filled the 24 GB card and stood still for 45 min
+# (100 % "util", 0 % memory load, 105 W). The probe starts at the largest scale the estimate fits into.
+MA_TOKEN_STRIDE = 16
+MA_AFFINITY_COPIES = 3
+MA_PERMANENT_KEYS = 3
+MA_MEM_FRAMES_MIN = 5
+MA_FIXED_GB = 2.0        # backbone / decoder activations, fragmentation (node vram.py FIXED_RESERVE)
+MA_BUDGET_FRAC = 0.75    # of the card (node vram.py SAFETY)
 MA_NODE_DEFAULTS = {"vram_release_frac": 0.85, "max_mem_frames": 0,   # defaults.json "matanyone" overrides
                     # node >= 1.2.0 (2026-10-16): soft re-anchoring on the non-start key frames (were as hard as SAM3)
                     "keyframe_anchor": "soft", "keyframe_edge_px": 6}
@@ -131,9 +145,27 @@ def probe_start_scale(side: int) -> float:
     return 1.0
 
 
+def ma_memory_gb(side: int, mem_frames: int = MA_MEM_FRAMES_MIN, n_keys: int = 1) -> float:
+    """Estimated peak GPU memory (GB) of MatAnyone2 on a `side` px square input with `n_keys` key frames."""
+    hw = math.ceil(side / MA_TOKEN_STRIDE) ** 2
+    frames = max(MA_MEM_FRAMES_MIN, int(mem_frames or 0)) + 1 + min(MA_PERMANENT_KEYS, max(0, int(n_keys) - 1)) + 1
+    return hw * hw * 4 * MA_AFFINITY_COPIES * frames / 2 ** 30 + MA_FIXED_GB
+
+
+def ma_fit_scale(side: int, card_gb: Optional[float], mem_frames: int = MA_MEM_FRAMES_MIN, n_keys: int = 1) -> float:
+    """Largest PROBE_SCALES value whose estimate fits MA_BUDGET_FRAC of the card (card unknown -> 1.0, none fits -> the
+    smallest)."""
+    if not card_gb:
+        return PROBE_SCALES[0]
+    for s in PROBE_SCALES:
+        if ma_memory_gb(max(16, int(round(side * s))), mem_frames, n_keys) <= MA_BUDGET_FRAC * float(card_gb):
+            return s
+    return PROBE_SCALES[-1]
+
+
 def comfy_failure_hint(err: str, side: int, scale: float) -> str:
     """What to change when Comfy died / ran out of memory on a MatAnyone2 crop of `side` px ('' = nothing to add)."""
-    if not any(t in err for t in ("nie odpowiada", "pamięci GPU", "pamięci RAM", "zadanie utracone")):
+    if not any(t in err for t in ("nie odpowiada", "pamięci GPU", "pamięci RAM", "zadanie utracone", "karta zapchana")):
         return ""
     lower = [s for s in PROBE_SCALES if s < scale]
     if not lower:
@@ -767,7 +799,7 @@ def write_alpha_exr(path: Path, a: np.ndarray) -> None:
 def _read_alpha_exr(path: Path) -> Optional[np.ndarray]:
     """The channel read_alpha takes (A of RGBA, R of RGB, the only one of a 1-channel file), decoded alone by
     OpenEXR – the same values as cv2.imread + the channel pick, ~15x faster (0.78 -> 0.05 s on a 4624 px crop,
-    SD160_020 2026-11-20: cv2 decodes all three channels to float32). None = a layout it does not mirror (cv2 then)."""
+    SH160_020 2026-11-20: cv2 decodes all three channels to float32). None = a layout it does not mirror (cv2 then)."""
     import Imath
     import OpenEXR
     from engine.exr_io import _simple_layout
@@ -862,6 +894,16 @@ def _vram_device_gb(client: Any) -> Optional[float]:
 
 
 PEAK_SAMPLE_S = 0.5   # how often the device memory is read during a MatAnyone2 prompt
+
+
+def _card_gb(client: Any) -> Optional[float]:
+    """Total memory of the card (/system_stats vram_total, else Comfy's torch share), GB; None = unknown."""
+    try:
+        dev = ((client.get_system_stats() or {}).get("devices") or [{}])[0]
+        tot = dev.get("vram_total") or dev.get("torch_vram_total")
+        return float(tot) / 2 ** 30 if tot else None
+    except Exception:
+        return None
 
 
 def vram_peak_sampler(client: Any):
@@ -1012,7 +1054,8 @@ class Finalizer:
         # "Stabilizacja rdzenia 5/5") stayed on the bar for the whole model run (NEXT_STEPS 2026-10-17 pt 5)
         job_progress(label, 0, 0)
         t = time.perf_counter()
-        with comfy_lease(self.client, "MatAnyone2"):
+        from engine import gpu_stall
+        with comfy_lease(self.client, "MatAnyone2"), gpu_stall.watching():   # jammed card -> fail, not wait 2 h
             sub = self.client.queue_prompt(g)
             if not sub.get("success"):
                 raise RuntimeError(f"Comfy odrzucił graf MatAnyone2: {sub.get('error')}")
@@ -1188,13 +1231,31 @@ class Finalizer:
         first = probe_start_scale(seg.side)
         if first < 1.0:
             rep.vram_log.append(f"kadr {seg.side} px: próba od ma_scale {first}")
+        # the 9-frame probe never fills MatAnyone2's memory (working frames + permanent keys): its peak says nothing
+        # about the full pass -> start no higher than the memory estimate of the full pass allows
+        anchors = set(getattr(self, "extra_anchors", None) or {})
+        n_keys = len({f for f in (set(keys) | anchors | {start}) if seg.first <= f <= seg.last})
+        try:
+            mem = int((self.ma_extra() or {}).get("max_mem_frames") or 0)
+        except Exception:
+            mem = 0
+        card = _card_gb(self.client)
+        fit = ma_fit_scale(seg.side, card, mem, n_keys)
+        if fit < first:
+            est = ma_memory_gb(max(16, int(round(seg.side * first))), mem, n_keys)
+            rep.vram_log.append(f"kadr {seg.side} px, {n_keys} kl. kluczowych: MatAnyone2 przy ma_scale {first} ~{est:.0f} GB "
+                                f"(karta {card:.0f} GB) – próba od ma_scale {fit}")
+            first = fit
         idle = None
         if self.shared_gb is not None:   # read once: what an earlier trial left in shared memory is not idle
             try:
                 idle = self.shared_gb()
             except Exception:
                 idle = None
-        for scale in [s for s in PROBE_SCALES if s <= first]:
+        # the measured limits step down to PROBE_FLOOR at most (another program holding the card would otherwise push every
+        # shot to 0.25); below it only when the estimate of the full pass asks for it
+        scales = [s for s in PROBE_SCALES if s <= first and (s >= PROBE_FLOOR or first < PROBE_FLOOR)]
+        for scale in scales:
             t0 = time.time()
             sampler = SpillSampler(self.shared_gb, base=idle) if self.shared_gb is not None else None
             if sampler is not None:
@@ -1216,7 +1277,7 @@ class Finalizer:
             if (used is None or used <= VRAM_LIMIT_GB) and (spill is None or spill <= SPILL_LIMIT_GB):
                 rep.vram_gb = used
                 return scale
-        return PROBE_SCALES[-1]
+        return scales[-1]
 
     def finalize(self, obj: Dict[str, Any], segs: Sequence[CropSegment], frames: Sequence[int],
                  core: Dict[int, np.ndarray], keys: Dict[int, np.ndarray], start: int, run_dir: Path,

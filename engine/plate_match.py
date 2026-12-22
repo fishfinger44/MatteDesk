@@ -10,8 +10,14 @@ in the same places). A few frames spread over the common range; the median decid
 
     state  ok       same scene, shift <= SHIFT_OK_PX
            shifted  same scene, shifted by more  (→ „Dopasuj” = the existing alignment)
-           other    low score: another shot – not used by the stages (like a wrong resolution)
+           other    low score: looks like another shot – a WARNING only, the plate is used (user 2026-12-14: who loads a
+                    clear plate means it; only a wrong resolution keeps a plate out)
            unknown  no common frame / unreadable
+
+A low score alone does not reject a plate: an object that fills the frame over a defocused set leaves no common edges
+(SH180 2026-12-14: a perfect clear plate scored -0.11). Then the picture itself is compared in place (`background_match`):
+the part of the frame with the same brightness (one exposure offset for the frame) must be large, structured and gone
+when the plate is mirrored. A backlit (other light) is not rescued by it – as before.
 
 Also the frame range against the beauty (missing frames = a note). BG (the comp target) and depth are not checked
 (another image by design). Thresholds: `SCORE_OTHER`, `SHIFT_OK_PX` – calibrated on SH010 (tools/plate_match_calib.py).
@@ -32,6 +38,10 @@ WORK_SIDE = 768          # long side of the compared gradient images
 N_FRAMES = 3             # frames compared (spread over the common range)
 SCORE_OTHER = 0.40       # median score below: another shot. SH010 2026-11-06: same scene 0.60–0.73, another shot 0.05–0.15, a mirrored beauty 0.16–0.29
 SHIFT_OK_PX = 4.0        # full-plate px; above = shifted
+BG_SIDE = 512            # long side of the in-place brightness compare
+BG_TOL_EV = 0.15         # a pixel "agrees" within this after the frame's exposure offset
+BG_MIN_FRAC = 0.40       # SH180 2026-12-14: the right clear plate 0.57, another shot 0.10-0.12, the plate mirrored 0.22-0.24
+BG_MIN_RANGE_EV = 2.0    # the agreeing pixels must span this much (two flat black frames agree and prove nothing)
 CHECKED = ("backlit", "cleanplate", "clean_plate")
 
 
@@ -39,15 +49,35 @@ def is_checked(name: str) -> bool:
     return name.startswith(CHECKED)
 
 
+_TOKEN = re.compile(r"#+|%0?(\d*)d")
+
+
+def is_still(pattern: str) -> bool:
+    """A single image (no #### / %04d frame token), e.g. a one-frame clean plate held over the whole shot."""
+    return not _TOKEN.search(Path(pattern).name)
+
+
 def frames_of(pattern: str) -> Dict[int, str]:
-    """frame number -> file of a #### / %04d sequence."""
-    rx = re.escape(pattern).replace(re.escape("####"), r"(\d{4})").replace(re.escape("%04d"), r"(\d{4})")
+    """frame number -> file of a #### / %04d sequence ({} for a still: no frame numbers – see `is_still`)."""
+    m = _TOKEN.search(pattern)
+    if not m or is_still(pattern):
+        return {}
+    n = len(m.group(0)) if m.group(0).startswith("#") else max(1, int(m.group(1) or 1))
+    head, tail = pattern[:m.start()], pattern[m.end():]
+    rx = re.escape(head) + r"(\d{%d,})" % n + re.escape(tail)
     out = {}
-    for f in glob.glob(pattern.replace("####", "[0-9]" * 4).replace("%04d", "[0-9]" * 4)):
-        m = re.fullmatch(rx, f.replace("\\", "/")) or re.fullmatch(rx, f)
-        if m:
-            out[int(m.group(1))] = f
+    for f in glob.glob(glob.escape(head) + "[0-9]" * n + "*" + glob.escape(tail)):
+        mm = re.fullmatch(rx, f.replace("\\", "/")) or re.fullmatch(rx, f)
+        if mm:
+            out[int(mm.group(1))] = f
     return out
+
+
+def plate_frames(beauty: Dict[int, str], plate_pattern: str) -> Dict[int, str]:
+    """The plate's frames; a still stands for every beauty frame (when the file exists)."""
+    if is_still(plate_pattern):
+        return {f: plate_pattern for f in beauty} if os.path.isfile(plate_pattern) else {}
+    return frames_of(plate_pattern)
 
 
 def _lum(path: str) -> Optional[np.ndarray]:
@@ -94,6 +124,30 @@ def compare(a: np.ndarray, b: np.ndarray) -> Tuple[Tuple[float, float], float]:
     return (float(dx), float(dy)), float((aa * bc).mean())
 
 
+def background_match(lum_a: np.ndarray, lum_b: np.ndarray) -> Dict[str, Any]:
+    """Same picture outside the object? {frac, range_ev, mirror, ok}: the part of the frame whose log2 luminance agrees
+    in place, the brightness span of that part, the same part against the mirrored plate (chance agreement)."""
+    def lg(x: np.ndarray) -> np.ndarray:
+        s = min(1.0, BG_SIDE / max(x.shape))
+        x = cv2.resize(x, (max(8, round(x.shape[1] * s)), max(8, round(x.shape[0] * s))), interpolation=cv2.INTER_AREA)
+        return np.log2(np.clip(np.nan_to_num(x), 0, None) + 1e-3)
+
+    def agree(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        d = a - b
+        h, e = np.histogram(d, bins=np.arange(-8.0, 8.05, 0.1))
+        g = float(e[int(h.argmax())]) + 0.05                       # exposure offset = the most common difference
+        near = np.abs(d - g) < 0.2
+        g = float(np.median(d[near])) if near.any() else g
+        return np.abs(d - g) < BG_TOL_EV
+    a, b = lg(lum_a), lg(lum_b)
+    ok = agree(a, b)
+    frac = float(ok.mean())
+    rng = float(np.percentile(b[ok], 95) - np.percentile(b[ok], 5)) if ok.any() else 0.0
+    mirror = float(agree(a, b[:, ::-1]).mean())
+    return {"frac": round(frac, 3), "range_ev": round(rng, 2), "mirror": round(mirror, 3),
+            "ok": bool(frac >= BG_MIN_FRAC and rng >= BG_MIN_RANGE_EV and mirror < 0.7 * frac)}
+
+
 def pick_frames(common: Sequence[int], n: int = N_FRAMES) -> List[int]:
     c = sorted(common)
     if len(c) <= n:
@@ -103,7 +157,8 @@ def pick_frames(common: Sequence[int], n: int = N_FRAMES) -> List[int]:
 
 def check(beauty_pattern: str, plate_pattern: str, n: int = N_FRAMES) -> Dict[str, Any]:
     """Content check of a backlit / clear plate against the beauty (module docstring)."""
-    bf, pf = frames_of(beauty_pattern), frames_of(plate_pattern)
+    bf = frames_of(beauty_pattern)
+    pf = plate_frames(bf, plate_pattern)
     out: Dict[str, Any] = {"plate_frames": [min(pf), max(pf)] if pf else None, "plate_count": len(pf),
                            "beauty_frames": [min(bf), max(bf)] if bf else None}
     missing = sorted(set(bf) - set(pf))
@@ -113,7 +168,7 @@ def check(beauty_pattern: str, plate_pattern: str, n: int = N_FRAMES) -> Dict[st
     common = sorted(set(bf) & set(pf))
     if not common:
         return {**out, "state": "unknown", "why": "brak wspólnych numerów klatek z beauty"}
-    rows = []
+    rows, bgs = [], []
     for f in pick_frames(common, n):
         la, lb = _lum(bf[f]), _lum(pf[f])
         if la is None or lb is None or la.shape != lb.shape:
@@ -121,6 +176,7 @@ def check(beauty_pattern: str, plate_pattern: str, n: int = N_FRAMES) -> Dict[st
         ga, k = grad_image(la)
         gb, _ = grad_image(lb)
         (dx, dy), score = compare(ga, gb)
+        bgs.append(background_match(la, lb))
         rows.append({"frame": f, "dx": round(dx * k, 1), "dy": round(dy * k, 1), "score": round(score, 3)})
     if not rows:
         return {**out, "state": "unknown", "why": "nie udało się odczytać klatek (inna rozdzielczość?)"}
@@ -131,6 +187,11 @@ def check(beauty_pattern: str, plate_pattern: str, n: int = N_FRAMES) -> Dict[st
     out.update(frames=rows, score=round(score, 3), dx=round(dx, 1), dy=round(dy, 1), shift_px=round(shift, 1))
     if score < SCORE_OTHER:
         state = "other"
+        good = [b for b in bgs if b["ok"]]
+        out["bg"] = {"frac": round(float(np.median([b["frac"] for b in bgs])), 3), "ok": 2 * len(good) > len(bgs)}
+        if out["bg"]["ok"]:          # the shift of unrelated edges means nothing here – „Zmierz” checks the alignment
+            state = "ok"
+            out.update(dx=0.0, dy=0.0, shift_px=0.0)
     elif shift > SHIFT_OK_PX:
         state = "shifted"
     else:
@@ -144,12 +205,12 @@ def describe(r: Optional[Dict[str, Any]]) -> Optional[str]:
         return None
     st = r.get("state")
     miss = f"; brak {r['missing']} klatek z zakresu beauty" if r.get("missing") else ""
-    if st == "other" and r.get("override"):
-        return f"⚠ inne ujęcie? (podobieństwo {r['score']:.2f}) – używany mimo to (Twoja decyzja){miss}"
     if st == "other":
-        return f"✗ inne ujęcie? (podobieństwo {r['score']:.2f}) – nie używany w etapach{miss}"
+        return f"⚠ wygląda na inne ujęcie – sprawdź, czy to dobry plik (plate jest używany){miss}"
     if st == "shifted":
         return f"⚠ przesunięty o {r['shift_px']:.0f} px względem beauty – „Dopasuj” (wyrównanie){miss}"
+    if st == "ok" and (r.get("bg") or {}).get("ok"):
+        return f"✓ ta sama scena (tło zgodne w {100 * r['bg']['frac']:.0f}% kadru){miss}"
     if st == "ok":
         return f"✓ ta sama scena (podobieństwo {r['score']:.2f}){miss}"
     return f"? {r.get('why', 'nie sprawdzono')}{miss}"
@@ -158,7 +219,7 @@ def describe(r: Optional[Dict[str, Any]]) -> Optional[str]:
 # ----------------------------------------------------------------------------- cache in the project
 def cache_key(beauty_pattern: str, plate_pattern: str) -> str:
     def stamp(p: str) -> str:
-        fs = sorted(frames_of(p).items())
+        fs = [(0, p)] if is_still(p) and os.path.isfile(p) else sorted(frames_of(p).items())
         if not fs:
             return "0"
         st = Path(fs[0][1]).stat()
@@ -187,41 +248,23 @@ def _load(work_dir: Path) -> Dict[str, Any]:
         return {}
 
 
-OVERRIDES = "_overrides"   # {plate pattern: true} – „użyj mimo to”: the user says a plate flagged „other” is this shot
-
-
 def cached(work_dir: Optional[Path], beauty_pattern: str, plate_pattern: str) -> Optional[Dict[str, Any]]:
-    """The stored result for exactly these sequences (key = patterns + frame count / size / mtime of the first frame),
-    with `override: True` when the user chose „użyj mimo to” for this plate."""
+    """The stored result for exactly these sequences (key = patterns + frame count / size / mtime of the first frame)."""
     if not work_dir or not beauty_pattern or not plate_pattern:
         return None
     d = _load(Path(work_dir))
     r = d.get(cache_key(beauty_pattern, plate_pattern))
-    if r is None:
+    if r is None or (r.get("state") == "other" and "bg" not in r):   # „other” from before the background test: measure again
         return None
-    return {**r, "override": True} if (d.get(OVERRIDES) or {}).get(plate_pattern) else r
-
-
-def set_override(work_dir: Path, plate_pattern: str, on: bool) -> None:
-    """„Użyj mimo to” (on) / back to the check's verdict (off). Kept across re-measurements of the same plate pattern."""
-    from engine.jsonio import write_json
-    with _lock():
-        d = _load(Path(work_dir))
-        ov = dict(d.get(OVERRIDES) or {})
-        if on:
-            ov[plate_pattern] = True
-        else:
-            ov.pop(plate_pattern, None)
-        d[OVERRIDES] = ov
-        write_json(Path(work_dir) / CACHE_NAME, d)
+    return r
 
 
 def forget(work_dir: Path, plate_pattern: str) -> None:
-    """„Zmierz ponownie”: drop the stored results of this plate (the override stays), the next ensure() measures again."""
+    """„Zmierz ponownie”: drop the stored results of this plate, the next ensure() measures again."""
     from engine.jsonio import write_json
     with _lock():
         d = _load(Path(work_dir))
-        d = {k: v for k, v in d.items() if k == OVERRIDES or not k.split("|")[2:3] == [plate_pattern]}
+        d = {k: v for k, v in d.items() if not k.split("|")[2:3] == [plate_pattern]}
         write_json(Path(work_dir) / CACHE_NAME, d)
 
 
@@ -232,7 +275,7 @@ def run(work_dir: Path, beauty_pattern: str, plate_pattern: str) -> Dict[str, An
     r = check(beauty_pattern, plate_pattern)
     with _lock():
         d = _load(Path(work_dir))
-        d = {k: v for k, v in d.items() if k == OVERRIDES or not k.split("|")[2:3] == [plate_pattern]}   # older results of this plate go
+        d = {k: v for k, v in d.items() if not k.split("|")[2:3] == [plate_pattern]}   # older results of this plate go
         d[key] = r
         write_json(Path(work_dir) / CACHE_NAME, d)
     return r
@@ -259,14 +302,4 @@ def ensure(work_dir: Optional[Path], beauty_pattern: str, plate_pattern: str) ->
             with _lock():
                 _RUNNING.discard(key)
     threading.Thread(target=go, daemon=True, name="plate-match").start()
-    return None
-
-
-def content_mismatch(work_dir: Optional[Path], beauty_pattern: str, plate_pattern: Optional[str]) -> Optional[str]:
-    """Reason a backlit / clear plate is not used: the stored check says another shot (nothing is computed here)."""
-    if not plate_pattern:
-        return None
-    r = cached(work_dir, beauty_pattern, plate_pattern)
-    if r and r.get("state") == "other" and not r.get("override"):
-        return f"inne ujęcie niż beauty (podobieństwo {r.get('score')})"
     return None

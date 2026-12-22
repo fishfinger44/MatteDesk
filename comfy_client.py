@@ -89,6 +89,26 @@ class ComfyClient:
         self.keep_outputs = False          # True = leave downloaded results in Comfy's output folder (discard_output)
         self._output_dir: Any = False      # False = not looked up yet (_local_output_dir)
 
+    def _listening(self, connect_timeout: float = 3.0) -> bool:
+        """A process holds Comfy's port open (LISTEN). Checked in the OS socket table first: a Comfy whose event loop
+        is frozen by a long GPU step (LTX-2.5, 2026-12-14: 50 dropped connections at once, test connect refused) still
+        listens. Remote host / no psutil: a TCP connect (refused / failed = nothing there)."""
+        if str(self.host) in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
+            try:
+                import psutil
+                port = int(self.port)
+                if any(c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port
+                       for c in psutil.net_connections("tcp")):
+                    return True
+            except Exception:
+                pass
+        import socket
+        try:
+            with socket.create_connection((self.host, int(self.port)), timeout=connect_timeout):
+                return True
+        except OSError:
+            return False
+
     @staticmethod
     def is_timeout(err: Any) -> bool:
         """The `_request` failure text of a request that timed out (connection accepted, no answer)."""
@@ -278,6 +298,7 @@ class ComfyClient:
 
     def _wait_loop(self, prompt_id: str, timeout_sec: float, poll_interval: float, progress_callback: Optional[Any],
                    spill: Optional[Any]) -> Dict[str, Any]:
+        from engine import gpu_stall
         from engine.jobs import JOBS, JobCancelled
         clock = self._clock
         start = clock()
@@ -290,7 +311,10 @@ class ComfyClient:
                 raise JobCancelled()
             elapsed = clock() - start
             st, data = self._request(f"/history/{prompt_id}")
-            if st == 0 and self.is_timeout(data):   # accepted, no answer in time: busy (e.g. loading inputs)
+            # a failed request while the port still accepts connections (reset / closed without answer under a heavy
+            # LTX-2.5 batch with the GPU full, user report 2026-12-14: the job was dropped as „padł”, the prompt kept
+            # running) = busy, not down
+            if st == 0 and self.is_timeout(data) or st == 0 and self._listening():   # busy (e.g. loading inputs)
                 down_since = None
                 busy_since = busy_since if busy_since is not None else clock()
                 waited = clock() - busy_since
@@ -327,6 +351,12 @@ class ComfyClient:
                 text, info = self._queue_info(prompt_id, elapsed)
                 text, info, gb = self.spill_note(spill if info.get("state") == "ours" else None, text, info)
                 JOBS.update(comfy=text, comfy_info=info, gpu_spill_gb=gb)
+                stall = gpu_stall.current() if info.get("state") == "ours" else None
+                msg = stall.check() if stall is not None else None
+                if msg:   # jammed card (engine/gpu_stall.py): stop waiting – the node will not finish
+                    self.cancel_prompt(prompt_id)
+                    JOBS.update(comfy=msg, comfy_info={**info, "state": "stalled", "error": msg})
+                    return {"success": False, "error": msg, "kind": "gpu_stall"}
                 if not hist and info.get("state") == "missing":
                     lost_since = lost_since if lost_since is not None else clock()
                     if clock() - lost_since >= self.lost_after_s:

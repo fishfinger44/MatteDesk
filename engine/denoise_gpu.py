@@ -61,8 +61,11 @@ class GpuDenoiser:
     view (engine.clean._MemoView): frames not there yet are simply not prefetched."""
 
     def __init__(self, gpu: Any, frames: Sequence[np.ndarray], radius: int = 2, spatial_sigma: float = 1.0,
-                 cancel_check: Optional[Callable[[], None]] = None, threads: Optional[int] = None):
+                 cancel_check: Optional[Callable[[], None]] = None, threads: Optional[int] = None,
+                 residual: bool = True, half: bool = False):
         from engine.clean import DenoiseEngine
+        self.half = half               # the result is written as a half EXR anyway: fetch it as float16 (half the transfer)
+        self.residual = residual       # False: fn(i) -> (denoised, None), the caller writes the frames only
         self.gpu = gpu
         self.frames = frames
         self.n = len(frames)
@@ -167,11 +170,10 @@ class GpuDenoiser:
             frames_req.append({"j": j, "shm": shm.name, "dtype": dt})
         self.gpu.call({"op": "denoise_mc", "i": i, "h": self.h, "w": self.w, "c": self.c, "frames": frames_req,
                        "flows": {"shm": self._flow_shm.name, "shape": list(flows.shape)},
-                       "sigma": self.sigma, "out": self._out.name}, self.cancel_check)
+                       "sigma": self.sigma, "out": self._out.name, "half": self.half}, self.cancel_check)
         self.calls += 1
-        filtered = np.array(np.ndarray((self.h, self.w, self.c), np.float32, buffer=self._out.buf))
-        cur = np.asarray(self.frames[i], dtype=np.float32)
-        residual = cur - filtered
+        filtered = np.ndarray((self.h, self.w, self.c), np.float16 if self.half else np.float32, buffer=self._out.buf).astype(np.float32)
+        residual = np.asarray(self.frames[i], dtype=np.float32) - filtered if self.residual else None
         self._drop_below(i + 1 - self.radius)
         return filtered, residual
 
@@ -210,8 +212,11 @@ class DenoiseStage:
     switches the rest of the run to the CPU code."""
 
     def __init__(self, requested: Optional[str] = None, radius: int = 2, cpu_workers: int = 1,
-                 cancel_check: Optional[Callable[[], None]] = None, python: Any = None, env: Optional[Dict[str, str]] = None):
+                 cancel_check: Optional[Callable[[], None]] = None, python: Any = None, env: Optional[Dict[str, str]] = None,
+                 residual: bool = True, half: bool = False):
         from engine import align_gpu
+        self.half = half
+        self.residual = residual
         self.radius = radius
         self.cancel_check = cancel_check
         self.requested = (requested or os.environ.get("MD_DENOISE_DEVICE") or "").lower() or None
@@ -243,7 +248,7 @@ class DenoiseStage:
             return cpu
         try:
             self.gpu = align_gpu.open_aligner(self.python, self.env)
-            self.den = GpuDenoiser(self.gpu, inp, self.radius, cancel_check=self.cancel_check)
+            self.den = GpuDenoiser(self.gpu, inp, self.radius, cancel_check=self.cancel_check, residual=self.residual, half=self.half)
         except (align_gpu.GpuWorkerError, ValueError) as e:
             self._fallback(e)
             return cpu

@@ -29,6 +29,7 @@ window.UI = (() => {
 
   let wdMissingAt = 0;
   async function api(method, url, body) {
+    if (method === 'POST' && window.MD_EXPOSURE) await window.MD_EXPOSURE.beforeModels(url);   // EV / γ moved, not applied
     const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -63,7 +64,7 @@ window.UI = (() => {
 
   // the window: backdrop, card, title, body, buttons; `onKey(e)` runs for Esc / Enter, other plain keys stop here (no
   // viewer shortcuts behind an open window). `close()` takes the key handler away with it.
-  function shell({ title, html, ok, cancel, tone, okClass, okTitle, cancelTitle, report, onKey, onBackdrop }) {
+  function shell({ title, html, ok, alt, altTitle, cancel, tone, okClass, okTitle, cancelTitle, report, onKey, onBackdrop }) {
     const bg = document.createElement('div');
     bg.className = 'md-dialog';
     bg.innerHTML = `<div role="dialog" class="md-modal md-tone-${esc(tone)}">
@@ -72,6 +73,7 @@ window.UI = (() => {
         <div class="md-modal-btns">
           ${report ? '<button type="button" class="btn btn-secondary md-modal-report" data-report="1" title="Wyślij autorowi opis tego błędu z diagnostyką (przed wysłaniem zobaczysz całość)">🐞 Zgłoś problem</button>' : ''}
           ${cancel ? `<button type="button" class="btn btn-secondary" data-r="0" title="${esc(cancelTitle || 'Zamknij (Esc)')}">${esc(cancel)}</button>` : ''}
+          ${alt ? `<button type="button" class="btn btn-secondary" data-r="2" title="${esc(altTitle || '')}">${esc(alt)}</button>` : ''}
           <button type="button" class="btn ${okClass || 'btn-primary md-tone-btn'}" data-r="1"${okTitle ? ` title="${esc(okTitle)}"` : ''}>${esc(ok)}</button>
         </div></div>`;
     const key = (e) => {
@@ -86,13 +88,15 @@ window.UI = (() => {
     return { bg, close, okBtn: bg.querySelector('button[data-r="1"]'), cancelBtn: bg.querySelector('button[data-r="0"]') };
   }
 
-  function dialog({ title, html = '', ok = 'OK', cancel = null, tone = 'info' }) {
+  // `alt` = a third button, it resolves to 'alt'
+  function dialog({ title, html = '', ok = 'OK', okTitle, alt, altTitle, cancel = null, tone = 'info' }) {
     return new Promise((resolve) => {
       const done = (v) => { w.close(); resolve(v); };
-      const w = shell({ title, html, ok, cancel, tone, report: tone === 'error' && !!window.mdReport,
+      const w = shell({ title, html, ok, okTitle, alt, altTitle, cancel, tone, report: tone === 'error' && !!window.mdReport,
                         onKey: (e) => done(e.key === 'Enter'), onBackdrop: () => { if (cancel) done(false); } });
       w.okBtn.addEventListener('click', () => done(true));
       if (w.cancelBtn) w.cancelBtn.addEventListener('click', () => done(false));
+      if (alt) w.bg.querySelector('button[data-r="2"]').addEventListener('click', () => done('alt'));
       const rep = w.bg.querySelector('button[data-report]');
       if (rep) rep.addEventListener('click', () => {   // the error's title + text go with the report (engine/report.py context)
         const text = (w.bg.querySelector('.md-modal-body') || {}).innerText || '';

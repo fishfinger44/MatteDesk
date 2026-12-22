@@ -4,7 +4,7 @@
 
 comfy_io holds the files handed to ComfyUI for one call (SAM 3.1 `detect_*` / `track_*` frames, MatAnyone2 `ma_*`,
 VideoMaMa `vmm_*`, LTX-2.5 `ltx_*`, inpainting inputs …). Every result is read back into the object folders right
-after the call, so nothing in comfy_io is needed once the call is over – but nothing deleted it either: SD160_150
+after the call, so nothing in comfy_io is needed once the call is over – but nothing deleted it either: SH160_150
 reached 16.9 GB in one day, SH010 29 GB.
 
 One sweep for every module (no per-module clean-up to forget):

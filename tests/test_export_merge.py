@@ -42,12 +42,7 @@ async def _old_export_mattes(req):
     ok = set(o["name"] for o in every) - set(blocked_for_export(store, [o["name"] for o in every], work, dn))
     objs = [o for o in every if o["name"] in ok]
     from engine.workarea import missing_detail, need_missing, object_life, run_coverage
-    if want is None:
-        relevant = set(ok)
-    else:
-        relevant = set(needed)
-        back = max((o.get("depth_order", 0) for o in every if o["name"] in needed), default=0)
-        relevant |= {o["name"] for o in objs if o.get("depth_order", 0) < back}
+    relevant = set(ok) if want is None else set(needed)   # since 2026-12-21: no matte depends on the objects in front
     holes = {}
     for n in sorted(relevant & ok):
         miss = need_missing((frames[0], frames[-1]), run_coverage(store.dir(n), store.get(n)["tool"].get("active_run")) or [],
@@ -57,10 +52,6 @@ async def _old_export_mattes(req):
     if holes:
         lbl = "całym ujęciu" if req.scope == "all" else f"zakresie pracy F{frames[0]}–{frames[-1]}"
         raise HTTPException(status_code=409, detail=missing_detail("Wynik finalny", lbl, holes))
-    missing_front = []
-    if want is not None:
-        first = min((o.get("depth_order", 0) for o in every if o["name"] in set(want)), default=0)
-        missing_front = [o["name"] for o in every if o["name"] not in ok and o.get("depth_order", 0) < first]
     m = A.STATE["manifest"]
     w, h = A._plate_size()
     depth = None
@@ -78,8 +69,7 @@ async def _old_export_mattes(req):
         req.with_core, cb, want, export_dir=A._export_dir(), export_format=fmt, selection=req.selection,
         merge_plate=A._merge_plate()))
     from engine.contract import validate
-    warn = (f"Obiekty z przodu bez aktualnego wyniku nie zostały odjęte: {', '.join(missing_front)}"
-            if missing_front else "")
+    warn = ""
     return {"success": True, "outputs": out, "contract_errors": validate(out), "written": want or "all", "warning": warn,
             "format": out.get("export_format"), "scope": req.scope, "frames": [frames[0], frames[-1]]}
 

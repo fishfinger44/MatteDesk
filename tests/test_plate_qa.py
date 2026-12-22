@@ -196,3 +196,28 @@ def test_api_plate_qa_and_fix(tmp_path, monkeypatch):
         assert r.status_code == 200 and r.json()["flagged"] == []
     finally:
         p.write_bytes(bak)
+
+
+def test_still_plate_is_not_a_row_of_duplicates_2026_12_14(tmp_path):
+    """A clear plate that is ONE file for the whole shot: checked once, no `duplicate` flags, the cut-out not locked; a
+    report written before (87 duplicates) reads the same way; a numbered sequence of equal frames is still flagged."""
+    from engine.plate_qa import gate_state, is_still
+    img = np.full((90, 120, 3), 90, np.uint8)
+    img[20:60, 30:80] = 200
+    one = tmp_path / "SHOT_010_PT1.png"
+    cv2.imwrite(str(one), img)
+    rep = analyze_plate(str(one), range(1, 89))
+    assert is_still(str(one)) and rep["still"] and rep["n"] == 1 and rep["n_shot"] == 88 and rep["flagged"] == []
+    save_report(tmp_path, "cleanplate", rep)
+    assert gate_state(load_report(tmp_path, "cleanplate"), str(one), None)["state"] == "clean"
+    old = {"pattern": str(one), "n": 88, "flagged": list(range(2, 89)), "suggested": {str(f): "mean" for f in range(2, 89)},
+           "frames": {f: {"flags": ["duplicate"] if f > 1 else []} for f in range(1, 89)}}
+    save_report(tmp_path, "cleanplate", old)
+    g = gate_state(load_report(tmp_path, "cleanplate"), str(one), None)
+    assert g["state"] == "clean" and not g["blocking"]
+    missing = analyze_plate(str(tmp_path / "nie_ma.png"), range(1, 89))
+    assert missing["flagged"] == [1] and "missing" in missing["frames"][1]["flags"]
+    for f in (1, 2, 3):
+        cv2.imwrite(str(tmp_path / f"seq.{f:04d}.png"), img)
+    seq = str(tmp_path / "seq.####.png")
+    assert not is_still(seq) and analyze_plate(seq, [1, 2, 3])["flagged"] == [2, 3]

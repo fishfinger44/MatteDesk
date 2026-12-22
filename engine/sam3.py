@@ -136,6 +136,35 @@ def combine_prompt_points(prompt_mask: Optional[np.ndarray], plus_mask: Optional
     return out, {"prompt_px": int(base.sum()), "plus_px": int(plus.sum()), "minus_px": int((minus & (base | plus)).sum())}
 
 
+def cover_positive_points(mask: np.ndarray, positive: Sequence[Sequence[float]], negative: Sequence[Sequence[float]],
+                          detect: Any, minus: Optional[np.ndarray] = None) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """Every + point must end up in the mask (user report 2026-12-14, SH180 F70: the + points went to SAM 3.1 in one
+    call on a ~4500–5300 px image shrunk to 1008 px and the thin dark legs under 6 of them were left out). A + point
+    outside `mask` gets its own SAM 3.1 call: detect(point, mask, negatives) -> mask in the same px or None (the caller
+    gives SAM 3.1 a tight crop around the point with seeds of the current mask, like the ⊕ correction). Only the part
+    connected to the point is added (minus `minus`, the negatives' region).
+    -> (mask, {"cover_px": added px, "missed": + points SAM 3.1 still did not take})."""
+    from engine.correct import local_correction
+    out = mask > 0.5
+    h, w = out.shape
+    added, missed = 0, []
+    for p in positive or []:
+        x, y = float(p[0]), float(p[1])
+        xi, yi = int(round(x)), int(round(y))
+        if not (0 <= xi < w and 0 <= yi < h) or out[yi, xi]:
+            continue
+        m = detect((x, y), out, [list(q) for q in negative or []])
+        comp = local_correction(out, m > 0.5, (x, y), "add")[1] if m is not None else np.zeros_like(out)
+        if minus is not None:
+            comp &= ~(minus > 0.5)
+        if not comp.any():
+            missed.append([x, y])
+            continue
+        out = out | comp
+        added += int(comp.sum())
+    return out, {"cover_px": added, "missed": missed}
+
+
 class Sam3Runner:
     """Runs SAM 3.1 graphs through a ComfyClient-like object (real or mock)."""
 

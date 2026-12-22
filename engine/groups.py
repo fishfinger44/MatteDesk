@@ -19,6 +19,7 @@ keep their order inside it. `ObjectStore.list()` lists objects only, groups via 
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -106,18 +107,10 @@ def set_group_mask(s: StoreLike, group: str, source: Optional[str]) -> None:
 
 
 def life_of(s: StoreLike, name: str) -> Optional[List[List[int]]]:
-    """Life range of an object or a group entity (user decision 2026-11-30: a group lives where any of its active
-    members lives = the union of their life ranges; a member without one lives in the whole shot -> None = whole shot).
-    A plain object: its own `life` (engine.workarea.object_life)."""
-    from engine.workarea import object_life, union
+    """Life range of an object or a group entity by name (the rule: engine.workarea.thing_life)."""
+    from engine.workarea import thing_life
     store = _store(s)
-    obj = store.get(name)
-    if obj.get("kind") != "group":
-        return object_life(obj)
-    lives = [object_life(store.get(m)) for m in active_members(store, name)]
-    if not lives or any(lv is None for lv in lives):
-        return None
-    return union(*lives) or None
+    return thing_life(store, store.get(name))
 
 
 def active_members(s: StoreLike, group: str) -> List[str]:
@@ -437,6 +430,7 @@ class GroupSourceMissing(ValueError):
 # the last compositions (frame previews ask for the same frames again – Final Touch, the overlay, the zone base):
 # keyed by the group's signature (members, „Do grupy z:” sources and their mask 1+2, on / off, seam) and the members'
 # result files' mtimes, so any change of the input is a new entry; ~8 MB per 1080p frame
+_READ_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="group-read")   # shared: bounded for parallel frames
 _CACHE = LockedLRU(16)
 
 
@@ -456,7 +450,7 @@ def _mtimes(store: ObjectStore, runs: List[Dict[str, Any]]) -> tuple:
 def group_alpha_loader(s: StoreLike, group: str, w: int, h: int):
     """f -> the basic group matte: seamless_union of the members' chosen alphas („Do grupy z:”), seams between their
     SAM 3.1 cores filled (the group's seam_px) – the same rule as the legacy `<parent>_full`. Nothing is computed;
-    objects in front are not subtracted (the export does that). A member outside its life range brings nothing.
+    objects in front are not subtracted. A member outside its life range brings nothing.
     GroupSourceMissing when a member has no result of its source; an empty group -> ValueError."""
     import cv2
     import numpy as np
@@ -491,8 +485,10 @@ def group_alpha_loader(s: StoreLike, group: str, w: int, h: int):
         if hit is not None:
             return hit.copy()
         vis = [is_visible(f, life) for life in lives]
-        alphas = [ld(f) if v else np.zeros((h, w), np.float32) for ld, v in zip(loaders, vis)]
-        out = seamless_union(alphas, [core(m, f) if v else None for m, v in zip(ms, vis)], gap_px=gap, gaps=gaps)
+        fa = [_READ_POOL.submit(ld, f) if v else None for ld, v in zip(loaders, vis)]   # members side by side
+        fc = [_READ_POOL.submit(core, m, f) if v else None for m, v in zip(ms, vis)]
+        alphas = [x.result() if x else np.zeros((h, w), np.float32) for x in fa]
+        out = seamless_union(alphas, [x.result() if x else None for x in fc], gap_px=gap, gaps=gaps)
         _CACHE.put(k, out.copy())
         return out
     return load

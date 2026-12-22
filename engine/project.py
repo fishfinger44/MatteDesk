@@ -58,6 +58,26 @@ def resolve_plate_size(manifest: Dict[str, Any]) -> Tuple[int, int]:
     raise ValueError("Manifest nie podaje rozdzielczości (plate_w / plate_h) i nie da się jej odczytać z plate'u beauty")
 
 
+def _relink_moved(work_dir: Path, data: Dict[str, Any], old_tool: str) -> None:
+    """The tool folder was moved (another machine / drive): repoint the tool's own paths that pointed into the old
+    tool folder and no longer exist (plates_added, outputs.json). Paths that still exist are kept."""
+    from engine.project_scan import _exists_pattern, _norm, _remap, _remap_tree
+    new_tool = _norm(work_dir.resolve())
+    old = _norm(old_tool) if old_tool else ""
+    if not old or old.lower() == new_tool.lower() or Path(old).is_dir():
+        return
+    added = data.get("plates_added") or {}
+    for k, v in list(added.items()):
+        if isinstance(v, str) and v:
+            nv = _remap(v, old, new_tool)
+            if nv != v and not _exists_pattern(v):
+                added[k] = nv
+    op = work_dir / "outputs.json"
+    outputs = read_state(op)
+    if outputs:
+        write_json(op, _remap_tree(outputs, old, new_tool), indent=2, ensure_ascii=False)
+
+
 class ShotProject:
     """A shot opened in MatteDesk: read-only manifest + tool state in project.json."""
 
@@ -78,6 +98,10 @@ class ShotProject:
 
         defaults = defaults if defaults is not None else load_defaults()
         work_root = Path(manifest.get("work") or m_path.parent)
+        if manifest.get("work") and not work_root.is_dir():
+            # project moved from another machine (manifest's `work` = the old path, e.g. another user's home):
+            # the shot folder is where the manifest is now (the manifest itself stays read-only)
+            work_root = m_path.parent
         work_dir = work_root / work_subdir_name(defaults)
         for sub in ("", "proxy", "objects", "export"):
             (work_dir / sub).mkdir(parents=True, exist_ok=True)
@@ -90,8 +114,10 @@ class ShotProject:
         data.setdefault("schema", PROJECT_SCHEMA)
         data.setdefault("plates_added", {})
         data.setdefault("plates_hidden", [])
+        old_tool = str(data.get("work_dir") or "")
         data["manifest_path"] = str(m_path.resolve()).replace("\\", "/")
         data["work_dir"] = str(work_dir.resolve()).replace("\\", "/")
+        _relink_moved(work_dir, data, old_tool)
 
         proj = cls(m_path, manifest, work_dir, data)
         proj._refresh_summary(defaults)
@@ -133,6 +159,8 @@ class ShotProject:
             plates.pop(name, None)
         plates.update(self.data.get("plates_added", {}))
         m["plates"] = plates
+        if self.data.get("plate_exposure"):   # EV + gamma of the picture shown and given to the models (engine/exposure.py)
+            m["plate_exposure"] = copy.deepcopy(self.data["plate_exposure"])
         # the beauty replaced by another clip (engine/beauty_swap.py, 2026-12-08): its range / size / fps
         m.update({k: v for k, v in (self.data.get("shot_override") or {}).items() if v is not None})
         return m
@@ -150,7 +178,13 @@ class ShotProject:
 
     # ------------------------------------------------------------------ plate edits (project.json only)
     def set_plate(self, name: str, pattern: str) -> None:
-        self.data.setdefault("plates_added", {})[name] = pattern
+        added = self.data.setdefault("plates_added", {})
+        before = added.get(name) or (self._manifest.get("plates") or {}).get(name)
+        if before and Path(before) != Path(pattern):
+            # another file: its aligned version belongs to the old one and would still be used first (2026-12-15);
+            # the files on disk stay
+            added.pop(f"{name}_align", None)
+        added[name] = pattern
         hidden = self.data.setdefault("plates_hidden", [])
         if name in hidden:
             hidden.remove(name)
@@ -159,6 +193,7 @@ class ShotProject:
     def remove_plate(self, name: str) -> None:
         added = self.data.setdefault("plates_added", {})
         added.pop(name, None)
+        added.pop(f"{name}_align", None)
         if name in (self._manifest.get("plates") or {}):
             hidden = self.data.setdefault("plates_hidden", [])
             if name not in hidden:

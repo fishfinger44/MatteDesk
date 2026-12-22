@@ -30,6 +30,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from engine import cleanup as cu
+from engine.exposure import get as get_exposure
 
 CLEANED_PLATE = "cleaned"
 
@@ -161,6 +162,27 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         except Exception as e:  # noqa: BLE001 – a broken object is „no mask”, never a crash of the panel
             return {"run": None, "source": "", "valid": False, "by": "own", "why": f"sprawdzenie nie powiodło się: {e}"}
 
+    def _target_frames(s: Optional[Dict[str, Any]] = None) -> List[int]:
+        """The frames Inpaint works on: the cleaned thing's range from Cut-out within the work area – the rule is
+        engine.workarea.thing_frames ([] = not visible in it). No target = the work area."""
+        frames = list(work_frames())
+        s = cu.load_settings(_need()[0]) if s is None else s
+        if not s.get("remove"):
+            return frames
+        from engine.workarea import thing_frames
+        objs = _objs()
+        rem = cleanup_target(objs, s["remove"])
+        o = next((x for x in objs if x["name"] in rem), None)
+        return frames if o is None else thing_frames(objects(), o, frames)
+
+    def _need_frames(s: Dict[str, Any]) -> List[int]:
+        """`_target_frames`, 409 when there is nothing to compute."""
+        frames = _target_frames(s)
+        if not frames:
+            raise HTTPException(status_code=409, detail="Usuwany obiekt nie jest widoczny w zakresie pracy (zakres życia "
+                                                        "z Wycinania) – zmień zakres pracy albo zakres życia obiektu")
+        return frames
+
     def _related(objs: List[Dict[str, Any]], rem: List[str]) -> set:
         """The cleaned thing + its group / members – never in the holdout."""
         by = {o["name"]: o for o in objs}
@@ -227,29 +249,25 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         return rep
 
     def _fill_sources(work: Path, manifest: Dict[str, Any], w: int, h: int, linear: bool):
-        """(clean(f) or None, auto_clean(f) or None, info) – the clear plate only when its content check says the
-        same scene (engine/plate_match.py) and the aligned version when measured."""
-        from engine import plate_match as pm
+        """(clean(f) or None, auto_clean(f) or None, info) – the project's clear plate, the aligned version when measured."""
         plates = manifest.get("plates") or {}
-        beauty = plates.get("beauty") or ""
         info: Dict[str, Any] = {"clean": None, "auto": None}
         clean = None
         for name in ("cleanplate", "clean_plate"):
             pat = plates.get(name)
             if not pat:
                 continue
-            r = pm.cached(work, beauty, pat)
-            if r and r.get("state") == "other":
-                info["clean"] = f"{name}: inne ujęcie – pomijam"
-                continue
             use = plates.get(f"{name}_align") or pat
             info["clean"] = f"{name}{' (wyrównany)' if use != pat else ''}"
 
-            def _clean(f, use=use):
+            def _clean(f, use=use, pat=pat):
+                from engine.cleanup_clear import valid_area
                 img = _read_plate(frame_file(use, f))
                 if img is None or img.shape[:2] != (h, w):
                     return None
-                return img, (img.max(axis=2) > 0).astype(np.float32)   # the aligned plate's black border = no source
+                if use == pat:      # not aligned: no border, the whole frame is picture
+                    return img, np.ones((h, w), np.float32)
+                return img, valid_area(img, lambda: _read_plate(frame_file(pat, f))).astype(np.float32)
             clean = _clean
             break
         auto = None
@@ -262,13 +280,31 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                 auto = lambda f: (img, conf)   # noqa: E731
         return clean, auto, info
 
+    node_client_memo: Dict[str, Any] = {"t": -1e9, "url": None, "up": True}
+
+    def _node_client():
+        """The ComfyUI client for asking about nodes, None when nothing listens on its port (= no verdict, as when it does
+        not answer). Without this every question waited ~2 s for the refused connection and GET /api/cleanup took 12 s
+        with ComfyUI off (audit 2026-12-22). The verdict is kept 2 s = one request; the runs use comfy_client()."""
+        import time
+        client = comfy_client()
+        probe = getattr(client, "_listening", None)
+        if probe is None:
+            return client
+        url, now = getattr(client, "base_url", None), time.monotonic()
+        if node_client_memo["url"] != url or now - node_client_memo["t"] > 2.0:
+            local = str(getattr(client, "host", "")) in ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+            up = bool(probe(0.5 if local else 3.0))
+            node_client_memo.update(t=time.monotonic(), url=url, up=up)
+        return client if node_client_memo["up"] else None
+
     def _lama_paths():
         """(ComfyUI client or None, LaMa node available, LaMa at full resolution available)."""
         from engine import lama_full
         from engine.cleanplate_auto import lama_available
         full = lama_full.available()
         try:
-            client = comfy_client()
+            client = _node_client()
             node = bool(lama_available(client))
         except Exception:
             client, node = None, False
@@ -337,19 +373,19 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                     g = cleanup3d_engines(cfg).get("qwen21_edit") or {}
                     ok, why = bool(g.get("ok")), str(g.get("reason") or "")
                     if ok:   # the files are there – and the node in this ComfyUI? (2026-11-10)
-                        why = comfy_gate(comfy_client(), "qwen21_edit")
+                        why = comfy_gate(_node_client(), "qwen21_edit")
                         ok = not why
                         if why:   # installed, ComfyUI too old: the card offers the ComfyUI update, not the download
                             info.update(_comfy_old_state(cfg))
                 elif mid == "h3":
                     from engine import h3_fill
-                    st = h3_fill.status(cfg, comfy_client())
+                    st = h3_fill.status(cfg, _node_client())
                     ok, why = st["ok"], st["reason"]
                     if not ok and all(st["files"].get(k) for k in ("unet", "clip", "vae")):
                         info.update(_comfy_old_state(cfg))   # files there, nodes missing
                 elif mid == "vace":
                     from engine import vace_fill
-                    st = vace_fill.status(cfg, comfy_client())
+                    st = vace_fill.status(cfg, _node_client())
                     ok, why = st["ok"], st["reason"]
                     info["lightning"] = vace_fill.has_lightning(st["files"])
                     if not ok and all(st["files"].values()):
@@ -364,7 +400,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                             info.update(_comfy_old_state(cfg))   # files and GGUF node there, a native node missing
                 elif mid == "ltx":
                     from engine import ltx_fill
-                    st = ltx_fill.status(cfg, comfy_client())
+                    st = ltx_fill.status(cfg, _node_client())
                     ok, why = st["ok"], st["reason"]
                     if not ok and all(st["files"].values()):
                         info.update(_comfy_old_state(cfg))   # files there, a native LTX node missing
@@ -391,6 +427,11 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
             return {"available": bool(g.get("ok")), "reason": str(g.get("reason") or "")}
         except Exception as e:  # noqa: BLE001
             return {"available": False, "reason": str(e)}
+
+    def _clear_patch(clean, plate, s: Dict[str, Any], rm, keep, linear: bool):
+        """The clear plate as the patch (engine/cleanup_clear) over the composite band; None without a clear plate."""
+        from engine.cleanup_clear import ClearPatch
+        return ClearPatch(clean, plate, cu.mask_fn(s, rm, keep), s, linear) if clean is not None else None
 
     def _inpainter(work: Path, s: Dict[str, Any]):
         """The chosen model's fill (None = not available -> OpenCV, said in run.json): LaMa at the crop's full resolution
@@ -447,7 +488,11 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         # the composite band against what the model draws (user 2026-11-13): generation margin + the engine's grow per
         # engine (plate px) – the palette says when the band reaches beyond and is cut there
         reach = {mid: round(cu.engine_reach_px(mid, s, w, h), 1) for mid in cu.C1_MODELS}
-        return {"settings": s, "objects": objs, "versions": vers, "fills": list(cu.FILLS),
+        fr = _target_frames(s)
+        return {"settings": s, "objects": objs,
+                # the frames a run computes (work area ∩ the object's life)
+                "range": [fr[0], fr[-1]] if fr else None,
+                "versions": vers, "fills": list(cu.FILLS),
                 "kept": _kept(s),   # palette „Złożenie” → Ochrona: the kept objects, their masks, protected or not
                 "engine_reach": reach, "band_limit": cu.band_limit(s, w, h),
                 "models": list(cu.C1_MODELS),
@@ -589,14 +634,12 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
 
     # ------------------------------------------------------------------ MiniMax-H3 anchors (engine/h3_anchors.py)
     def _anchor_ctx(work: Path, manifest: Dict[str, Any], s: Dict[str, Any]):
-        """(frames, plate, rmask, linear) of the work range – what the anchors read."""
+        """(frames, plate, rmask, linear) of the cleaned thing's range (`_target_frames`) – what the anchors read."""
         w, h = plate_size()
         beauty = (manifest.get("plates") or {}).get("beauty") or ""
         linear = beauty.lower().endswith(".exr")
         rm, keep = _alpha_loaders(s, w, h)
-        frames = list(work_frames())
-        if not frames:
-            raise HTTPException(status_code=409, detail="Pusty obszar roboczy")
+        frames = _need_frames(s)
 
         src = cu.input_frame_fn(work, s, lambda f: frame_file(beauty, f))   # „Wejście” (2026-11-15)
 
@@ -777,7 +820,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         clashes = []
         if s.get("model") == "h3":   # two anchors in one MiniMax-H3 token: only one holds (HA.token_clashes)
             try:
-                clashes = [{**c, "note": HA.clash_note(c)} for c in HA.token_clashes(anchors, list(work_frames()))]
+                clashes = [{**c, "note": HA.clash_note(c)} for c in HA.token_clashes(anchors, _target_frames(s))]
             except Exception:  # noqa: BLE001 – no work range: no warning
                 clashes = []
         return {"anchors": out, "main": main["id"] if main else None, "transition": HA.is_transition(anchors),
@@ -882,7 +925,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
             HA.projection_version(work)
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
-        frames = HA.projection_frames(work, list(work_frames()), max(0, int(req.step or 0)))
+        frames = HA.projection_frames(work, _target_frames(s), max(0, int(req.step or 0)))
         if not frames:
             raise HTTPException(status_code=409, detail="W obszarze roboczym nie ma kluczy kart (Czyszczenie 3D, C4)")
         root = _anchors_root(work)
@@ -1077,7 +1120,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
             w, h = plate_size()
             sc = proxy_scale()
             im = cv2.resize(im, (max(1, round(w * sc)), max(1, round(h * sc))), interpolation=cv2.INTER_AREA)
-            ok, buf = cv2.imencode(".jpg", model_to_view8(im, _plate_linear()), [cv2.IMWRITE_JPEG_QUALITY, 92])
+            ok, buf = cv2.imencode(".jpg", model_to_view8(im, _plate_linear(), get_exposure(STATE.get("manifest"))), [cv2.IMWRITE_JPEG_QUALITY, 92])
             return Response(content=buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
         return Response(content=f.read_bytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
@@ -1268,11 +1311,12 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
             fill = IU.upscale(vdir, frames, vs.get("model") or "h3", vs, linear, runner, VE._ffmpeg(cfg),
                               VE.void_root(work) / "seedvr2_inpaint", progress=lambda t, d, n: job_progress(t, d, n),
                               cancel=cancel_check, client=comfy_client())
+            clear_fn = _fill_sources(work, manifest, w, h, linear)[0] if rj.get("clear") else None
             cl = cu.Cleaner(vs, w, h, linear, plate=plate, remove_alphas=lambda f: [fn(f) for fn in rm],
                             keep_alphas=lambda f: [fn(f) for fn in keep], clean=None, auto_clean=None,
                             inpaint=_inpainter(work, vs), progress=lambda t, d, n: job_progress(t, d, n),
-                            keep_names=cu.names_of(keep), key_fill=fill,
-                            plate_file=src)
+                            keep_names=cu.names_of(keep), key_fill=fill, plate_file=src,
+                            clear=_clear_patch(clear_fn, plate, vs, rm, keep, linear))
             cl.report["upscaled_from"] = version
             _held(rm, frames, cl)
             if rj.get("anchors"):
@@ -1352,6 +1396,9 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         work, manifest = _need()
         vdir = _version_dir(work, version)
         rj = _json.loads((vdir / "run.json").read_text(encoding="utf-8"))
+        if rj.get("clear_only"):
+            raise HTTPException(status_code=409, detail=f"Wersja {version} jest z samego clear plate'u – nie ma obrazu modelu "
+                                                        "do złożenia; „▶ Policz Inpaint” liczy ją od nowa z bieżącym pasem, bez modelu")
         if not IR.model_dir(vdir).is_dir():
             raise HTTPException(status_code=409, detail=f"Wersja {version} nie ma zapisanych klatek modelu (model/) – starsze "
                                                         "wersje nie dają się złożyć ponownie; policz ją od nowa")
@@ -1368,6 +1415,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         beauty = (manifest.get("plates") or {}).get("beauty") or ""
         linear = beauty.lower().endswith(".exr")
         rm, keep = _alpha_loaders(s, w, h)
+        clear_fn = _fill_sources(work, manifest, w, h, linear)[0] if rj.get("clear") else None   # it was under that version too
         fill = IR.stored_fill(vdir, s["model"], frames, w, h, linear)
 
         src = cu.input_frame_fn(work, s, lambda f: frame_file(beauty, f))   # the version's input (2026-11-15)
@@ -1389,10 +1437,13 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                 for i, fn in enumerate(keep)]
 
         def cleaner(progress=None):
+            clear = _clear_patch(clear_fn, plate, s, rm, keep, linear)
+            gm = cu.gen_mask_fn(s, rm, keep)
             return cu.Cleaner(s, w, h, linear, plate=plate, remove_alphas=lambda f: [fn(f) for fn in rm],
                               keep_alphas=lambda f: [fn(f) for fn in keep], clean=None, auto_clean=None, inpaint=None,
                               progress=progress, keep_names=cu.names_of(keep), key_fill=fill,
-                              plate_file=src, gen_mask=cu.gen_mask_fn(s, rm, keep))
+                              plate_file=src, clear=clear,
+                              gen_mask=clear.hole_mask(gm, s["gen_margin_px"]) if clear is not None else gm)
         return {"work": work, "vdir": vdir, "rj": rj, "s": s, "frames": frames, "rm": rm_hold, "beauty": beauty,
                 "linear": linear, "w": w, "h": h, "cleaner": cleaner, "cache": ck}
 
@@ -1460,7 +1511,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         w, h = plate_size()
         sc = proxy_scale()
         im = cv2.resize(im, (max(1, round(w * sc)), max(1, round(h * sc))), interpolation=cv2.INTER_AREA)
-        im = model_to_view8(im, linear)   # the viewer's curve, as the plate proxies (2026-11-23)
+        im = model_to_view8(im, linear, get_exposure(STATE.get("manifest")))   # the viewer's curve, as the plate proxies (2026-11-23)
         ok, buf = cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 90])
         return Response(content=buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
@@ -1490,7 +1541,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         sc = proxy_scale()
         w, h = P["w"], P["h"]
         # the viewer's curve, as the plate proxies (2026-11-23: plain sRGB over the proxy = an „exposure jump”)
-        img = cv2.resize(to_view8(comp, P["linear"]), (max(1, round(w * sc)), max(1, round(h * sc))),
+        img = cv2.resize(to_view8(comp, P["linear"], get_exposure(STATE.get("manifest"))), (max(1, round(w * sc)), max(1, round(h * sc))),
                          interpolation=cv2.INTER_AREA)
         ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])   # ~10x smaller than PNG, a preview
         return Response(content=buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -1554,7 +1605,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         if s.get("model") in cu.C1_MODELS:   # the engine's own mask of this frame (MiniMax-H3: its latent token, ±2 fr.)
             gfn = cu.gen_mask_fn(s, rm, keep)
             g = cu.drawn_area(np.max(np.stack([np.asarray(gfn(k), np.float32)
-                                               for k in cu.model_frames(s.get("model"), frame, work_frames())]), axis=0), reach)
+                                               for k in cu.model_frames(s.get("model"), frame, _target_frames(s))]), axis=0), reach)
         else:
             g = np.zeros_like(m, bool)
         sc = proxy_scale()
@@ -1563,6 +1614,19 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         g8 = cv2.resize(np.asarray(g, np.uint8) * 255, size, interpolation=cv2.INTER_AREA)
         ok, buf = cv2.imencode(".png", cv2.merge([np.zeros_like(r8), g8, r8]))
         return Response(content=buf.tobytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    def _need_model(s: Dict[str, Any]) -> None:
+        """409 when the chosen model or the anchors it needs are not available (no silent LaMa)."""
+        infos = _models_info() if s["model"] != "lama" else []
+        if s["model"] != "lama":   # a model that is not installed: the panel's install card says how (no silent LaMa)
+            mi = next((m for m in infos if m["id"] == s["model"]), {})
+            if not mi.get("available"):
+                raise HTTPException(status_code=409, detail=f"{mi.get('label', s['model'])} niedostępny: {mi.get('reason') or 'brak modelu'}")
+        if s["model"] in cu.ANCHOR_MODELS and s.get("anchor", "none") != "none":
+            qi = next((m for m in infos if m["id"] == "qwen21"), {})
+            if not qi.get("available"):
+                raise HTTPException(status_code=409, detail=f"Kotwica Qwen-Image-2.1 niedostępna: {qi.get('reason') or 'brak modelu'} "
+                                                            "– wyłącz kotwicę albo zainstaluj / uruchom ponownie ComfyUI")
 
     @router.post("/api/cleanup/run")
     @long_job("Czyszczenie plate'u")
@@ -1574,23 +1638,20 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         linear = beauty.lower().endswith(".exr")
         rm, keep = _alpha_loaders(s, w, h)
         clean, auto, info = _fill_sources(work, manifest, w, h, linear)
-        frames = list(work_frames())
-        if not frames:
-            raise HTTPException(status_code=409, detail="Pusty obszar roboczy")
+        frames = _need_frames(s)
         from engine.comfy_io import job_progress
         if s["model"] not in cu.C1_MODELS:
             raise HTTPException(status_code=409, detail="Inpaint liczy MiniMax-H3 albo Wan 2.2 Fun VACE – usuwanie LaMą / "
                                                         "VOID jest w krokach projekcji (C2–C6)")
-        infos = _models_info() if s["model"] != "lama" else []
-        if s["model"] != "lama":   # a model that is not installed: the panel's install card says how (no silent LaMa)
-            mi = next((m for m in infos if m["id"] == s["model"]), {})
-            if not mi.get("available"):
-                raise HTTPException(status_code=409, detail=f"{mi.get('label', s['model'])} niedostępny: {mi.get('reason') or 'brak modelu'}")
-        if s["model"] in cu.ANCHOR_MODELS and s.get("anchor", "none") != "none":
-            qi = next((m for m in infos if m["id"] == "qwen21"), {})
-            if not qi.get("available"):
-                raise HTTPException(status_code=409, detail=f"Kotwica Qwen-Image-2.1 niedostępna: {qi.get('reason') or 'brak modelu'} "
-                                                            "– wyłącz kotwicę albo zainstaluj / uruchom ponownie ComfyUI")
+        from engine import cleanup_clear as CC
+        use_clear = CC.clear_first(s) and clean is not None
+        only_clear = use_clear and s["fill"] == "cleanplate"
+        if CC.clear_first(s) and s["fill"] == "cleanplate" and clean is None:
+            raise HTTPException(status_code=409, detail="„Tylko clear plate”: projekt nie ma clear plate'u – wczytaj go "
+                                                        "(Projekt → Plate'y…) albo wybierz źródło z modelem")
+
+        if not use_clear:          # with a clear plate: asked only when it leaves something for the model
+            _need_model(s)
 
         src = cu.input_frame_fn(work, s, lambda f: frame_file(beauty, f))   # „Wejście” (2026-11-15)
         in_miss = cu.input_missing(work, s, frames)
@@ -1606,7 +1667,19 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         def run():
             key_fill = gen_mask = None
             _held(rm, frames, progress=lambda t, d, n: job_progress(t, d, n))   # scans the removed masks once, up front
-            if s["model"] == "void":   # VOID once over the work range, then its frames fill the mask (LaMa the rest)
+            clear = None
+            run_model = True
+            if use_clear:   # the clear plate first; the model only for what it does not cover (user 2026-12-16)
+                clear = _clear_patch(clean, plate, s, rm, keep, linear)
+                job_progress("Clear plate: sprawdzam pokrycie łaty", 0, len(frames))
+                holes = clear.holes(frames)
+                run_model = not only_clear and holes["share"] > CC.HOLE_MODEL_SHARE
+                clear.prepare(frames)
+                if run_model:
+                    _need_model(s)
+            if not run_model:
+                pass
+            elif s["model"] == "void":   # VOID once over the work range, then its frames fill the mask (LaMa the rest)
                 from engine.cleanup3d import void_engine as VE
                 from engine.config import load_config
                 from engine.jobs import JOBS
@@ -1633,6 +1706,9 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                 # the MODEL's mask = „Zapas generowania” (user decision 2026-11-13); the composite band (cu.mask_fn)
                 # only decides what of its picture goes in (the Cleaner, gen_mask=)
                 rmask = cu.gen_mask_fn(s, rm, keep)
+                mplate = plate
+                if clear is not None:      # only the holes, in a picture that has the clear plate already
+                    rmask, mplate = clear.hole_mask(rmask, s["gen_margin_px"]), clear.under
                 gen_mask = rmask
                 from engine import h3_anchors as HA
                 anchors = {}
@@ -1646,14 +1722,14 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                 morph = HA.morphs(s, lst) and not HA.is_transition(lst)   # a morph of linked anchors: the description
                 for i, a in enumerate(lst):
                     job_progress(f"Kotwica F{a['frame']} ({a['kind']})", i, max(1, len(lst)))
-                    anchors[a["frame"]] = _anchor_image(work, s, a, s["anchors"], plate, rmask, linear, frames)
+                    anchors[a["frame"]] = _anchor_image(work, s, a, s["anchors"], mplate, rmask, linear, frames)
                 if lst:
                     cu.save_settings(work, s)                 # generations made here are now the chosen ones
                 text = (s.get("h3_prompt") or s.get("prompt")) if transition and not morph else s.get("prompt")
                 pm = s.get("prompt_mode") or "remove"
                 if s["model"] == "vace":   # engine/vace_fill.py: the anchors are given frames of its control video
                     from engine import vace_fill
-                    got = vace_fill.run(comfy_client(), work / "comfy_io", load_config(), frames, plate, rmask,
+                    got = vace_fill.run(comfy_client(), work / "comfy_io", load_config(), frames, mplate, rmask,
                                         vace_fill.prompt_for(text, pm, transition, morph), linear=linear,
                                         progress=lambda t, d, n: job_progress(t, d, n), anchors=anchors, ref_only=ref_only,
                                         seed=int(s.get("seed") or 42), short_edge=int(s.get("vace_res") or 720),
@@ -1662,14 +1738,14 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                     key_fill = vace_fill.VaceFill(got, w, h, linear)
                 elif s["model"] == "ltx":   # engine/ltx_fill.py: IC-LoRA inpaint, the anchors as keyframe guides
                     from engine import ltx_fill
-                    got = ltx_fill.run(comfy_client(), work / "comfy_io", load_config(), frames, plate, rmask,
+                    got = ltx_fill.run(comfy_client(), work / "comfy_io", load_config(), frames, mplate, rmask,
                                        ltx_fill.prompt_for(text, pm, transition, morph), linear=linear,
                                        progress=lambda t, d, n: job_progress(t, d, n), anchors=anchors,
                                        seed=int(s.get("seed") or 42))
                     key_fill = ltx_fill.LtxFill(got, w, h, linear)
                 else:
                     clash_notes = [HA.clash_note(c) for c in HA.token_clashes(lst, frames)]
-                    got = h3_fill.run(comfy_client(), work / "comfy_io", load_config(), frames, plate, rmask,
+                    got = h3_fill.run(comfy_client(), work / "comfy_io", load_config(), frames, mplate, rmask,
                                       h3_fill.h3_prompt(text, pm, transition, morph), linear=linear,
                                       progress=lambda t, d, n: job_progress(t, d, n), anchors=anchors, ref_only=ref_only,
                                       seed=int(s.get("seed") or 42), reference=not transition,
@@ -1687,9 +1763,20 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                     key_fill.anchors = sorted(anchors)
             cl = cu.Cleaner(s, w, h, linear, plate=plate, remove_alphas=lambda f: [fn(f) for fn in rm],
                             keep_alphas=lambda f: [fn(f) for fn in keep], clean=clean, auto_clean=auto,
-                            inpaint=_inpainter(work, s), progress=lambda t, d, n: job_progress(t, d, n),
+                            inpaint=None if only_clear else _inpainter(work, s),
+                            progress=lambda t, d, n: job_progress(t, d, n),
                             keep_names=cu.names_of(keep), key_fill=key_fill,
-                            plate_file=src, gen_mask=gen_mask)
+                            plate_file=src, gen_mask=gen_mask, clear=clear)
+            if clear is not None:
+                cl.report["clear"] = {"holes": holes}
+                if run_model:
+                    cl.notes.append(f"Clear plate nie pokrywa {holes['share'] * 100:.1f}% łaty – resztę wypełnił "
+                                    f"{cu.MODEL_LABEL.get(s['model'], s['model'])}")
+                else:
+                    cl.report.update(clear_only=True, backend="clear plate")
+            out_a = [a["frame"] for a in cu.active_anchors(s) if a["frame"] not in frames] if run_model and s.get("anchor") == "frame" else []
+            if out_a:
+                cl.notes.append(f"Kotwice poza zakresem obiektu pominięte: {cu.frame_ranges(sorted(out_a))}")
             if isinstance(key_fill, cu.VoidKeyFill):
                 cl.report["void_run"] = key_fill.run.get("id")
             if getattr(key_fill, "anchors", None):
@@ -1714,4 +1801,4 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
     # what api/cleanup3d.py shares with this router (the same plates, alphas and fill sources for both renders)
     return router, {"need": _need, "alpha_loaders": _alpha_loaders, "held": _held, "fill_sources": _fill_sources,
                     "inpainter": _inpainter, "set_cleaned": _set_cleaned, "read_plate": _read_plate,
-                    "frame_file": frame_file, "plate": CLEANED_PLATE, "work_frames": lambda: list(work_frames())}
+                    "frame_file": frame_file, "plate": CLEANED_PLATE, "work_frames": _target_frames}

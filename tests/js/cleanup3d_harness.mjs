@@ -172,8 +172,8 @@ assert(ph4.classList.contains('stale') && ph4.querySelector('.stage-ic').textCon
 assert(items[0].classList.contains('current') && window.MD_CLEANUP.phase === 2, 'Inpaint current by default');
 assert(!shown('c3Tabs'), 'no C2–C6 tabs in C1');
 const phaseLi = (k) => document.querySelector(`#c3StepList [data-cuphase="${k}"]`);   // the list is redrawn on each change
-assert(shown('cuPal') && shown('cuCompPal'), 'Inpaint: the Inpaint palette + band and protection (right panel)');
-assert(shown('cuVersions') && shown('cuGrain'), 'Inpaint: versions on top of the right panel, the grain under the band');
+assert(shown('cuPal') && $('cuPal').contains($('cuGrow')) && $('cleanupPanel').contains($('cuHoldout')), 'Inpaint: one palette with the band, the protection in the right panel');
+assert(shown('cuVersions') && $('cuAdv').contains($('cuGrain')), 'Inpaint: versions on top of the right panel, the grain in „Zaawansowane”');
 const li = (id) => document.querySelector(`#c3Tabs [data-c3step="${id}"]`) || document.querySelector(`#c3StepList [data-c3step="${id}"]`);
 // C1 = the MVP panel, unchanged ids
 assert(shown('cleanupPanel') && !shown('objPane'), 'C1 shows the cleanup panel, object pane hidden');

@@ -50,11 +50,52 @@
     setTimeout(poll, POLL_MS);
   }
 
+  // "▶ Start ComfyUI" next to the indicator while a local ComfyUI is offline (user request 2026-12-14);
+  // same start as the Doctor button (POST /api/comfy/start: Comfy Desktop open / port taken = blocked, told in a dialog)
+  let startClicked = false;
+  function startBtn() {
+    let b = document.getElementById('comfyStartBtn');
+    if (b) return b;
+    const ind = document.getElementById('comfyStatusIndicator');
+    if (!ind) return null;
+    b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'comfyStartBtn';
+    b.className = 'btn btn-secondary';
+    b.style.cssText = 'display:none;margin-left:6px;padding:3px 10px;font-weight:700';
+    b.textContent = '▶ Uruchom ComfyUI';
+    b.title = 'Uruchom ComfyUI (jak przycisk w Doktorze)';
+    ind.after(b);
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      startClicked = true;
+      const st = await window.UI.api('POST', '/api/comfy/start').catch((e) => ({ state: 'failed', error: e.message }));
+      b.disabled = false;
+      const v = window.viewer;
+      if (st.state === 'failed' || st.state === 'blocked') {
+        startClicked = false;
+        const title = st.state === 'failed' ? 'Nie udało się uruchomić ComfyUI' : 'ComfyUI – nie uruchamiam drugiego';
+        if (v && v.uiDialog) v.uiDialog({ title, tone: st.state === 'failed' ? 'error' : undefined, html: v.esc(st.error || '') });
+      }
+    });
+    return b;
+  }
+
   // footer indicator ("ComfyUI :8001 [Online]"): app.js sets it once at start, kept current from here
   function footer(h) {
     const t = document.getElementById('comfyStatusText');
     const dot = document.querySelector('.status-dot');
     if (!t || !dot) return;
+    const sb = startBtn();
+    if (sb) sb.style.display = (h.comfy === 'down' && h.local && h.launch !== 'starting') ? '' : 'none';
+    if (startClicked && h.launch === 'failed') {
+      startClicked = false;
+      window.UI.api('GET', '/api/comfy/launch').then((ls) => {
+        const v = window.viewer;
+        if (v && v.uiDialog) v.uiDialog({ title: 'Nie udało się uruchomić ComfyUI', tone: 'error', html: v.esc(ls.error || '') });
+      }).catch(() => {});
+    }
+    if (h.comfy === 'up') startClicked = false;
     const port = h.port ? `:${h.port}` : '';
     if (h.launch === 'starting' && h.comfy !== 'up') t.textContent = 'ComfyUI: uruchamiam…';
     else if (h.comfy === 'up') t.textContent = `ComfyUI ${port} [Online]`;

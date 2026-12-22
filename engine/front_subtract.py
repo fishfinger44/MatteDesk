@@ -11,7 +11,7 @@ behind them (MatteSubtractFront on the core, spec 5.2 pkt 6), one frame at a tim
 - a frame with a user key is never cut (the user's mask is final);
 - a front object that contains most of this core (>= SAME_OBJECT of its pixels) is the SAME object, not an occluder:
   SAM 3.1 masks are modal, so a real occluder overlaps the back core only at the contact. Two objects detected on
-  the same thing (SD160_170 2026-11-25: five „black spike” objects on one spike) used to hollow every object behind
+  the same thing (SH160_170 2026-11-25: five „black spike” objects on one spike) used to hollow every object behind
   the first into an 8-px outline, key frames included; now nothing is cut and the flag says why;
 - `flag`: the tracker jumped onto the front object (IoU of the two cores > 0.3) -> message for the UI.
 The soft map (SAM 3.1 probabilities, uint8) mirrors every change of the core.

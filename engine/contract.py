@@ -29,6 +29,7 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
                        "plates_hidden": {"type": "array", "items": STR},
                        "export_dir": {"type": "string", "description": "export folder chosen by the user (missing = `<work>/matte_desk/export`)"},
                        "export_format": {"enum": ["png", "exr"], "description": "export mask format; missing = auto (8-bit PNG for 8-bit sources, EXR for EXR)"},
+                       "plate_exposure": {"type": "object", "description": "EV + gamma of the picture shown and given to the models: {beauty: {ev, gamma}, backlit: {ev, gamma}}; missing = 0 EV, gamma 1; never applied to the export"},
                        "mask_plate_denoise": {"enum": ["on", "off"], "description": "plate-to-mask denoise (4b, core + final); missing = auto (on for EXR / > 8 bit, off for 8-bit); defaults.json mplate.enabled = false disables it everywhere"}},
     },
     "matte_desk/outputs@1.0": {
@@ -80,6 +81,9 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
                        "group_source": {"type": ["object", "null"], "description": "object in a group: „Do grupy z:” {source: core | matanyone | videomama | vitmatte | ltx | version | final_touch, run}"},
                        "group_on": {"type": "boolean", "description": "object in a group: false = switched off for now (out of the group's composition), default true"},
                        "group_seam_px": {"type": ["integer", "null"], "description": "object in a group: its own seam reach px (null = the group's seam_px)"},
+                       "core_invert": {"type": "boolean", "description": "SAM 3.1 selects the background, the core is the rest of the frame (engine/invert.py)"},
+                       "core_from": {"enum": ["beauty", "backlit"], "description": "the plate SAM 3.1 looks at („Rdzeń z”); missing = beauty"},
+                       "edge_from": {"enum": ["beauty", "backlit"], "description": "the plate MatAnyone2 / VideoMaMa / ViTMatte look at („Krawędź z”); missing = beauty"},
                        "band_scale": NUM, "shift_px": NUM, "band_out_px": NUM, "band_in_px": NUM, "temporal_smoothing": {"enum": ["weak", "normal", "strong"]},
                        "ma_scale_mode": {"enum": ["auto", "1.0", "0.75", "0.5"], "description": "MatAnyone2 scale in \"Compute final\" („Przelicz finalnie”): auto = 9-frame trial by VRAM (1.0 → 0.75 → 0.5), a number = fixed (no trial)"},
                        "key_band_same": {"type": "boolean", "description": "key frames get the same edge band as the other frames (instead of ±3 px from the spec); missing = on"},

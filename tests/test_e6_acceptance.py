@@ -77,7 +77,7 @@ def test_e6_export_contract_and_consumer(tmp_path):
     # multi-EXR channels as Nuke will list them
     m = OpenEXR.InputFile(str(work / "export" / "mattes" / "all" / f"SYN_mattes_{frames[3]:04d}.exr"))
     assert sorted(m.header()["channels"]) == ["puppet.alpha", "tree.alpha", "union.alpha"]
-    # front-to-back: where the puppet covers the tree, the tree matte is reduced, union never > 1, no seams
+    # every matte whole, as in the preview (user decision 2026-12-21: objects in front are not subtracted), union = max
     from engine.exr_io import read_exr
     overlap_frames = 0
     seams = []
@@ -86,7 +86,9 @@ def test_e6_export_contract_and_consumer(tmp_path):
         both = (ch["puppet.alpha"] > 0.5) & (shot.tree)
         if both.any():
             overlap_frames += 1
-            assert (ch["tree.alpha"][both] < 0.5).all()
+            single, _ = read_exr(work / "export" / "mattes" / "tree" / f"tree_{f:04d}.exr")
+            assert np.array_equal(ch["tree.alpha"], single["R"])
+        assert np.allclose(ch["union.alpha"], np.maximum(ch["puppet.alpha"], ch["tree.alpha"]), atol=1e-3)
         assert ch["union.alpha"].max() <= 1.0 + 1e-3
         gt_union = (shot.masks[f] > 0.5) | shot.tree
         seams.append(seam_count(ch["union.alpha"], [ch["puppet.alpha"], ch["tree.alpha"]], valid=gt_union))

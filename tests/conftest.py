@@ -47,6 +47,8 @@ os.environ.setdefault("MD_MB_DEVICE", "cpu")      # motion blur of the alpha: th
 os.environ.setdefault("MD_DENOISE_DEVICE", "cpu")  # plate denoise of stage 0: the CPU code (tests/test_denoise_gpu.py asks for gpu)
 os.environ.setdefault("MD_COMFY_IO_CLEANUP", "0")  # no background comfy_io sweeps (engine/comfy_scratch.py; tested directly)
 os.environ.setdefault("MD_DOCTOR_PREWARM", "0")  # app start: no background ComfyUI-Python checks of the Doctor in tests
+os.environ.setdefault("MD_GPU_USERS", "0")   # other programs on the GPU (engine/gpu_users): no PowerShell in tests
+os.environ.setdefault("MD_GPU_STALL", "0")   # jammed-card watchdog (engine/gpu_stall): no nvidia-smi in tests
 os.environ.setdefault("MD_SHARED_PROBE", "0")   # spilled-GPU-memory counter in the MatAnyone2 probe (engine/refine.py): off, no PowerShell in tests
 
 REAL_DATA_ROOT = Path(os.environ.get("MATTE_DESK_REAL_ROOT", "C:\\shots\\SH010\\frame_####.exr"))

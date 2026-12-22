@@ -176,6 +176,41 @@ def test_js_defaults_match_engine_and_view_contract():
     assert html.index("/static/stage0.js") < html.index("/static/plate_repair.js")
     s0 = (root / "stage0.js").read_text(encoding="utf-8")
     assert "window.MD.openPlatesView = openPlatesView;" in s0 and "window.MD.setStage(window.MD.ST.PLATES)" in s0
-    assert "'/api/plate/chain'" in s0 and 'id="pvTabs"' in s0 and 'id="pvBack"' in s0
+    assert "'/api/plate/chain'" in s0 and 'id="pvTabs"' in s0
+    # 2026-12-14: the view is the 🔧 Naprawa tab of the mode switch (no „← Wycinanie” in the pane, no floating palette);
+    # the dialog's „🔧 Napraw” is off by default and decides where a new project lands
+    assert 'id="pvBack"' not in s0 and "window.MD.leavePlatesView = backToCutting" in s0 and "plates0Palette" not in s0
+    cu = (root / "cleanup.js").read_text(encoding="utf-8")
+    assert 'data-mode="repair"' in cu and "md.openPlatesView()" in cu and "md.leavePlatesView()" in cu
+    assert "return k === 'depth' || want[k] ? o : repairOff(o);" in js and "takeGoRepair" in js
+    assert "takeGoRepair()" in (root / "project_menu.js").read_text(encoding="utf-8")
     for sec in ('id="p0QaSec" data-pv="beauty,cleanplate,backlit"', 'id="p0AlignSec" data-pv="cleanplate,backlit"'):
         assert sec in s0
+
+
+def test_repair_palette_2026_12_14():
+    """🔧 Naprawa like the other stages (user 2026-12-14): a floating palette on the view with the plates and the step
+    actions; status / results in the right pane – no control in both; shown only in the plates view."""
+    root = Path(__file__).resolve().parent.parent / "static"
+    js = (root / "stage0.js").read_text(encoding="utf-8")
+    pane = js[js.index('data-stage="0"'):js.index("function mountPlateBar()")]
+    pal = js[js.index("function mountPalette()"):js.index("function showPalette()")]
+    for i in ("p0QaRun", "p0QaWrite", "p0CleanOpen", "p0Measure", "p0Apply", "p0CameraOpen", "p0DepthOpen",
+              "p0Proxy", "p0ProfileView", "p0ColorProfile", "p0QaBadge", "p0Clean", "p0AlignBadge", "p0AlignProg", "p0Camera", "p0Depth"):
+        assert f'id="{i}"' in pal and f'id="{i}"' not in pane, i
+    assert 'class="pts-palette repair-palette"' in pal and "window.MD.makeFloating(pal, w, '.pp-head', palPos)" in pal
+    assert "window.MD.stage === window.MD.ST.PLATES" in js[js.index("function showPalette()"):]
+    # buttons = the „▶ Przelicz klatkę | ▶▶ …” pair of Cut-out with the next step lit; descriptions only behind (i)
+    assert pal.count('class="md-run-pair"') >= 5 and "btn-warning" not in pal and "btn-primary" not in pal
+    assert "classList.toggle('md-next'" in js
+    for k in ("rp.qa", "rp.clean", "pv.align", "rp.profile", "rp.camera", "rp.depth"):
+        assert f"ib('{k}'" in pal and (k == "pv.align" or f"I('{k}'" in js), k
+    # the plates themselves: the bar under the header, in the place and look of Cut-out's phases
+    assert 'id="pvTabs"' in js[js.index("function mountPlateBar()"):js.index("function mountPalette()")] and "stage-item phase-item pv-tab" in js
+    assert "body.mode-repair .plate-bar { display: flex; }" in (root / "css" / "v4_a2_plates.css").read_text(encoding="utf-8")
+    # section 3 shows the verdict as a lamp, the details are on the right; green only when most frames were measured (4 of 88 is no „Zgodny”)
+    al = js[js.index("function renderAlign()"):]
+    assert al.index("blind > nAll / 2) { badge.className = 'badge badge-warning'") < al.index("badge.textContent = 'Zgodny'")
+    # colour profile on top, the proxy under it (its button only while frames are missing), then the steps
+    assert pal.index('id="p0ColorProfile"') < pal.index('id="p0ProxySec"') < pal.index('id="p0QaBadge"') < pal.index('id="p0CleanOpen"')
+    assert 'id="p0ProxyRow" style="display:none"' in pal and "$('p0ProxyRow').style.display = full ? 'none' : ''" in js

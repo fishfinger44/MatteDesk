@@ -336,7 +336,7 @@ def compose(core: np.ndarray, model: np.ndarray, d: np.ndarray, out_w: Width, in
 
 
 # ----------------------------------------------------------------------------- the box the band can reach (2026-11-30)
-# A crop holds the object with a margin – a group crop (SD160_170 pajak_grupa, 6880 px) had its mask on 0.4–20 % of the
+# A crop holds the object with a margin – a group crop (SH160_170 pajak_grupa, 6880 px) had its mask on 0.4–20 % of the
 # square, and the band of stages 4 / 7 was measured on all 47 Mpx of it (2.3 s a frame alone, ~14 s in the busy pool).
 # Outside the base and beyond the band the result IS the base (0 there), so the band is composed in the box of the base
 # grown by everything the band can reach; every distance inside the box is the same as on the whole crop (the box keeps a
@@ -474,7 +474,7 @@ def band_lines(mask: np.ndarray, out_px: float, in_px: float, inner_px: float, o
                unit: float = 0.0, crop: bool = True) -> Dict[str, Any]:
     """The preview lines of a stage band (GET …/stage_band/{stage}/{f}/lines): band widths from the sliders + points,
     the feather ends – `preview_lines(feather_lines(sdf(mask), …))`. `unit` = the inset slider for „cały rdzeń” (the
-    points' inner whiskers shape the inset feather). `crop` (2026-11-20, SD160_020: ~0.8 s a 6K frame for a band
+    points' inner whiskers shape the inset feather). `crop` (2026-11-20, SH160_020: ~0.8 s a 6K frame for a band
     covering 1.9 % of it): computed on the mask's bbox + the reach of the band and the feathers, starting / spanning
     multiples of CROP_ALIGN (as compose_area_crop) – the same lines; tests/test_band_lines_crop.py pins it."""
     from engine.ltx_alpha import sdf_px
