@@ -88,6 +88,10 @@ def test_api_endpoint_uses_the_work_segments(monkeypatch):
     from api.vram import make
 
     class Pipe:
+        def core_pictures(self, name):
+            from engine.held import Pictures
+            return Pictures()
+
         def _visible(self, name, frames):
             return list(frames)
 

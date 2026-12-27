@@ -164,15 +164,17 @@ def test_run_without_any_model(project, fill):
     assert r.status_code == 409 and "clear plate" in r.json()["detail"]
 
 
-def test_run_asks_for_the_model_only_when_it_is_needed(project):
+def test_run_asks_for_the_model_only_when_it_is_needed(project, monkeypatch):
     c, plates, tmp = project
+    from engine import h3_fill
+    monkeypatch.setattr(h3_fill, "make_anchor", _model)          # Qwen-Image-2.1 comes first since 2026-12-26 (automatic anchors)
     plates["cleanplate_align"] = str(tmp / "e_####.png")          # holes everywhere: the model is needed (missing here)
     r = c.post("/api/cleanup/run")
     assert r.status_code == 409, r.text
     needs = lambda r: any(x in r.json()["detail"] for x in ("MODEL RUN", "niedostępny"))  # noqa: E731  (installed here or not)
     assert needs(r)
     del plates["cleanplate_align"]
-    c.put("/api/cleanup", json={"prompt_mode": "replace"})          # Replace is always the model's
+    c.put("/api/cleanup", json={"prompt_mode": "replace", "prompt": "a hat"})          # Replace is always the model's
     r = c.post("/api/cleanup/run")
     assert r.status_code == 409 and needs(r)
     c.put("/api/cleanup", json={"prompt_mode": "remove", "fill": "cleanplate"})

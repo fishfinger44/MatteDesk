@@ -78,6 +78,11 @@ def _sapiens2(cfg):
     return _hf([DEFAULT_MODEL])
 
 
+def _sapiens2_pose(cfg):
+    from engine.sapiens2 import POSE_MODEL
+    return _hf([POSE_MODEL])
+
+
 def _lama(cfg):
     return _files(cfg, ["inpaint/big-lama.pt"])
 
@@ -135,6 +140,7 @@ MODELS: Dict[str, tuple] = {
     "matanyone2": ("MatAnyone2", "„MatAnyone2” (i silnik MatAnyone2 w Eksperymentach)", _matanyone2),
     "vitmatte": ("ViTMatte", "silnik ViTMatte w etapie 5 (zostaje BiRefNet_HR-matting / Lucida)", _vitmatte),
     "sapiens2": ("Sapiens2-seg-0.4B", "przycisk „Zaproponuj pas (Sapiens2)”", _sapiens2),
+    "sapiens2_pose": ("Sapiens2-pose-0.4B", "„Podziel na części ciała” w Roto", _sapiens2_pose),
     "lama": ("LaMa (big-lama)", "LaMa w trybie „🧹 Czyszczenie” i dziury clean plate'u auto (zostaje OpenCV)", _lama),
     "flux3_klein": ("FLUX 3 Image Klein", KLEIN_AFFECTS, _klein),
     "klein_restore_lora": ("LoRA Restore (FLUX 3 Image Klein)", KLEIN_AFFECTS, _klein_lora),

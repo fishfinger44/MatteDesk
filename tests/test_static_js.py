@@ -472,7 +472,7 @@ def test_stage_layout_2026_10_15():
     keys = re.findall(r"\{ key: '(\w+)', id: '(\w+)'", src)
     assert keys == [("PLATES", "plates"), ("SAM3", "sam3"), ("BRUSH", "cotracker"), ("MATANYONE", "matanyone"),
                     ("VIDEOMAMA", "videomama"), ("VITMATTE", "vitmatte"), ("EXPERIMENTS", "final"), ("LTX", "ltx"),
-                    ("FINAL_TOUCH", "final_touch"), ("EXPORT", "export")]
+                    ("FINAL_TOUCH", "final_touch"), ("ROTO", "roto"), ("EXPORT", "export")]
     # 2026-10-16: 4 VideoMaMa between MatAnyone and ViTMatte; 2026-10-22: 8 Final Touch (hand corrections) before Eksport
     assert "const ST = Object.fromEntries(STAGES.map((s) => [s.key, s.n]))" in src
     code = _strip_strings(src)
@@ -486,10 +486,10 @@ def test_stage_layout_2026_10_15():
     assert "STAGES.forEach((st) => { if (st.desc) window.UI.infoText(`md-stage-${st.id}`, { title: st.label, html: st.desc }); });" in src
     assert "${window.UI.infoBtn(stageInfoKey(key), 'Co robi / najlepsze do')}" in src
     panes = re.findall(r"add\(ST\.(\w+), `<div class=\"stage-pane\"[^\n]*\n\s*\$\{paneTitle\('(\w+)'", src)
-    assert len(panes) == 9 and all(a == b for a, b in panes), panes
+    assert len(panes) == 10 and all(a == b for a, b in panes), panes
     assert all(f"key: '{k}'" in src and "desc: '<b>Co robi:</b>" in src
-               for k in ("SAM3", "BRUSH", "MATANYONE", "VIDEOMAMA", "VITMATTE", "EXPERIMENTS", "LTX", "FINAL_TOUCH", "EXPORT"))
-    assert src.count("desc: '<b>Co robi:</b>") == 9 and src.count("<b>Najlepsze do:</b>") >= 8
+               for k in ("SAM3", "BRUSH", "MATANYONE", "VIDEOMAMA", "VITMATTE", "EXPERIMENTS", "LTX", "FINAL_TOUCH", "ROTO", "EXPORT"))
+    assert src.count("desc: '<b>Co robi:</b>") == 10 and src.count("<b>Najlepsze do:</b>") >= 8
     # stage Final Touch: static/finaltouch.js, its pane, export source with base + corrections, Alpha = base + corrections
     assert '<script src="/static/finaltouch.js"></script>' in HTML and HTML.index("brush.js") < HTML.index("finaltouch.js") < HTML.index("tips.js")
     ft = (STATIC / "finaltouch.js").read_text(encoding="utf-8")
@@ -507,7 +507,7 @@ def test_stage_layout_2026_10_15():
     assert '<script src="/static/brush.js"></script>' in HTML and HTML.index("zones.js") < HTML.index("brush.js") < HTML.index("tips.js")
     brush = (STATIC / "brush.js").read_text(encoding="utf-8")
     assert "source: 'brush'" in brush and "criterion: 'all'" in brush and "track: B.track ? 'local' : 'rigid'" in brush
-    assert "/core_fix`" in brush and "/keys/${f}`" in brush and "/region/${f}`" in brush
+    assert "/core_fix`" in brush and "/keys/${kf}`" in brush and "/region/${f}`" in brush
     assert "MD_BRUSH.init(hooks)" in src and "window.MD_BRUSH.onDraw(d.f)" in src and "window.MD_BRUSH.undo(f)" in src
     assert "{ stage: 'matanyone' }" in src and "'core_fix'" in src
     assert "source: src" in src and 'id="e6Source"' in src and "e6Run" in src
@@ -1027,7 +1027,7 @@ def test_phases_2026_12_04():
     phases = dict(re.findall(r"\{ key: '(\w+)', id: '\w+', phase: (null|'\w+'),", src))
     assert phases == {"PLATES": "null", "SAM3": "'select'", "BRUSH": "'select'", "MATANYONE": "'edge'",
                       "VIDEOMAMA": "'edge'", "VITMATTE": "'edge'", "EXPERIMENTS": "'edge'", "LTX": "'edge'",
-                      "FINAL_TOUCH": "'fix'", "EXPORT": "'export'"}
+                      "FINAL_TOUCH": "'fix'", "ROTO": "'fix'", "EXPORT": "'export'"}
     assert re.findall(r"\{ id: '(\w+)', label: '([^']+)'", src[src.index("const PHASES = ["):]) [:4] == [
         ("select", "Zaznacz"), ("edge", "Krawędź"), ("fix", "Poprawki"), ("export", "Eksport")]
     assert "function renderStageTabs(p)" in src and "$('stageTabs')" in src and "xs.length < 2" in src
@@ -1190,3 +1190,25 @@ def test_view_tab_beats_the_background_comparison_2026_12_21():
     assert "pickView(b.dataset.view);" in obj and "addEventListener('md-compare', markViewTabs)" in obj
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "saveBg(); this.syncCompareUi(); this.updateHudMode();" in app
+
+
+def test_points_key_refreshes_the_zoomed_tiles():
+    """User report 2026-12-23 (SH180 F29): after a points key was recomputed only the proxy overlay was dropped, the
+    full-resolution tiles (zoom > 100 %) kept the mask of an earlier attempt."""
+    js = (Path(__file__).resolve().parents[1] / "static" / "objects.js").read_text(encoding="utf-8")
+    body = js[js.index("async function flushPoints(f)"):js.index("const pendingPointFrames")]
+    assert "invalidateFrame(f);" in body and "delete S.overlay[" not in body
+    inv = js[js.index("function invalidateFrame(f)"):js.index("function frontMissingText")]
+    assert "k.endsWith(`_${f}`)" in inv                                  # every overlay of the frame, tiles included
+    assert "_tile_${c.x}_${c.y}_${c.w}_${c.h}_${f}`;" in js              # a tile's key ends with the frame
+
+
+def test_zoom_kept_when_the_viewer_changes_size():
+    """User report 2026-12-23: the first stroke / point added a lane under the image, the canvas shrank and the view was
+    fitted to the screen again. Only a view that is still the fitted one may be refitted on a size change."""
+    js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+    ev = js[js.index("  initEvents() {"):js.index("    // Plate selector\n")]
+    assert ev.count("this.onViewResize()") == 2 and "fitToScreen" not in ev
+    body = js[js.index("  onViewResize() {"):js.index("  fitToScreen() {")]
+    assert body.index("if (own) {") < body.index("this.fitToScreen()")
+    assert "this.fitView = { zoom: this.zoom, panX: this.panX, panY: this.panY };" in js

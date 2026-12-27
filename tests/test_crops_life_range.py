@@ -23,7 +23,8 @@ def _seg(i, first, last):
 
 def _pipe(store):
     """The pipeline methods under test on a bare object (no plates / Comfy needed)."""
-    p = SimpleNamespace(store=store)
+    from engine.held import Pictures
+    p = SimpleNamespace(store=store, core_pictures=lambda name: Pictures())
     for m in ("_is_group", "group_members", "_group_base", "segments", "_edge_segments", "_segments_in", "_life", "_visible"):
         setattr(p, m, getattr(ObjectPipeline, m).__get__(p))
     return p

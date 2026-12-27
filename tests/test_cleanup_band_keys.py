@@ -55,9 +55,11 @@ def test_endpoints(tmp_path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import api.inpaint_band as AB
+    from engine.held import Pictures
     work = tmp_path / "w"; work.mkdir()
     router, _ = (lambda r: (r if isinstance(r, tuple) else (r, None)))(
-        AB.make(STATE={}, plate_size=lambda: (64, 64), cleanup={"need": lambda: (work, {}), "alpha_loaders": None}))
+        AB.make(STATE={}, plate_size=lambda: (64, 64), cleanup={"need": lambda: (work, {}), "alpha_loaders": None,
+                                                                    "pictures": lambda: Pictures()}))
     app = FastAPI(); app.include_router(router); c = TestClient(app)
     r = c.put("/api/cleanup/band_keys/10", json={"grow_px": -5}).json()
     assert r["band_keys"] == {"10": {"grow_px": -5.0, "soft_px": 3.0}}       # soft = the keyed (here slider) value

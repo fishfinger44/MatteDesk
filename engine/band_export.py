@@ -182,7 +182,7 @@ def _curvegroup(s: Dict[str, Any], h: int) -> str:
         cps.append("{} {{%s} {%s}} {}" % (xs, ys))
     feather = "{cc {f 8192} {p %s}}" % " ".join(["{}"] * (3 * pts.shape[1]))
     attrs = (["bm %d" % HOLE_BM] if s["role"] == "inner" else []) + \
-        [f"ltn {int(s['first'])}", f"ltm {int(s['last'])}", "ltt 3", "str 1"]
+        [f"ltn {int(s['first'])}", f"ltm {int(s['last'])}", "ltt 4", "str 1"]      # lifetime 4 = a range; 3 = from ltn to the end (rendered in Nuke 11.1v3, 2026-12-27)
     return "{curvegroup %s 512 bezier {{cc {f 8192} {p %s}} %s} {tx 0 0} {a %s}}" % (
         s["name"], " ".join(cps), feather, " ".join(attrs))
 

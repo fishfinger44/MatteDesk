@@ -482,7 +482,7 @@ def test_doctor_offers_qwen21_install(tmp_path, monkeypatch):
     q = {it.name: it for it in doc.run_all_checks().items}["Model: Qwen-Image-2.1"]
     assert q.status == "warning" and q.action == "install_qwen21"
     assert q.license.startswith("Qwen Research License") and q.license_nc and not q.license_limited
-    assert q.fix_suggestion.startswith("Wymagane teraz: NIE – tylko dogenerowanie klucza w trybie Czyszczenie")
+    assert q.fix_suggestion.startswith("Wymagane teraz: NIE – automatyczne kotwice wyglądu w Inpaint")
     assert "17,3 GB" in q.fix_suggestion and "diffusion_models/qwen_image_2.1_int8_convrot.safetensors" in q.message
     assert any("huggingface.co/Comfy-Org/Qwen-Image-2.1" in l for l in q.links)
     from engine import stage_models as G

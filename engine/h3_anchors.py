@@ -16,6 +16,12 @@ Shared style (only main + linked) = one prompt for the anchors and MiniMax-H3, t
 original anchor = a TRANSITION: MiniMax-H3 gets its own clip prompt (`h3_prompt`) and neither the "no change over
 time" sentence nor the whole-clip reference (they would block the change).
 
+„auto” (user decision 2026-12-26, simple Inpaint): an anchor the program placed and the user has not touched. The run
+places them (`defaults`), makes them and makes them again when the description, the mode, the input plate or the mask
+changed (`auto_stale`). Anything the user does to an anchor (picks / generates / imports an image, changes its kind)
+clears the mark: that one is never replaced on its own. "image" = the picture is the program's, the LIST the user's (one
+deleted): made again when out of date, nothing added or moved.
+
 Storage: <inpaint>/anchors/<id>/g_###.png + g_###.json (prompt, seed, ref, frame, time); the anchor's `gen` names the
 chosen generation. Deleting a generation / an anchor removes it from disk for good (user decision 2026-11-13)."""
 from __future__ import annotations
@@ -52,7 +58,8 @@ def normalize(items: Any) -> List[Dict[str, Any]]:
         seen.add(f)
         kind = a.get("kind") if a.get("kind") in KINDS else "linked"
         gen = a.get("gen") if isinstance(a.get("gen"), str) and GEN_RE.match(a.get("gen")) else None
-        out.append({"id": aid, "frame": f, "kind": kind, "prompt": str(a.get("prompt") or "")[:1000], "gen": gen})
+        out.append({"id": aid, "frame": f, "kind": kind, "prompt": str(a.get("prompt") or "")[:1000], "gen": gen,
+                    **({"auto": a["auto"]} if a.get("auto") in (True, "image") and kind in ("main", "linked") else {})})
     out.sort(key=lambda a: a["frame"])
     mains = [a for a in out if a["kind"] == "main"]
     for a in mains[1:]:
@@ -66,6 +73,81 @@ def normalize(items: Any) -> List[Dict[str, Any]]:
 
 def main_of(anchors: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return next((a for a in anchors if a["kind"] == "main"), None)
+
+
+def all_auto(anchors: Optional[List[Dict[str, Any]]]) -> bool:
+    """The whole list is the program's (an empty one too: the run places it)."""
+    return all(a.get("auto") is True for a in anchors or [])
+
+
+def keep_list(anchors: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The user shaped the list (deleted an anchor): the run adds nothing to it any more."""
+    return [{**a, "auto": "image"} if a.get("auto") else a for a in anchors]
+
+
+def mask_box(mask: Any) -> Optional[List[float]]:
+    """[x0, y0, x1, y1, area] of a mask in shares of the frame, None = empty – what `auto_stale` compares."""
+    import numpy as np
+    m = np.asarray(mask) > 0.5
+    ys, xs = np.flatnonzero(m.any(axis=1)), np.flatnonzero(m.any(axis=0))
+    if not len(ys):
+        return None
+    h, w = m.shape[:2]
+    return [round(float(v), 5) for v in (xs[0] / w, ys[0] / h, (xs[-1] + 1) / w, (ys[-1] + 1) / h, m.mean())]
+
+
+def mask_shape(rmask: Any, f: int) -> Dict[str, Any]:
+    """What an auto anchor remembers of the mask at frame `f`: {"shape": box of the removed thing itself, "cover": the
+    share of it the model's mask holds} – the patch band is not in it. A mask without its object (the holes a clear plate
+    leaves) = the box of the mask. {} = nothing there."""
+    import numpy as np
+    m = np.asarray(rmask(int(f)))
+    of = getattr(rmask, "object_mask", None)
+    if of is None:
+        b = mask_box(m)
+        return {"shape": b} if b else {}
+    o = np.asarray(of(int(f))) > 0.5
+    b = mask_box(o)
+    return {"shape": b, "cover": round(float((m[o] > 0.5).mean()), 4)} if b else {}
+
+
+COVER_MORE = 0.03          # the mask now holds this much more of the object: its rim is still in the anchor's picture
+
+
+def _box_moved(a: List[float], b: List[float]) -> bool:
+    """Another shape, not a nudge of the band: an edge moved by > 8 % of the box or the area changed by > 25 %."""
+    side = max(a[2] - a[0], a[3] - a[1], 1e-6)
+    return max(abs(a[i] - b[i]) for i in range(4)) > 0.08 * side or not 0.8 <= b[4] / max(a[4], 1e-9) <= 1.25
+
+
+def auto_stale(a: Dict[str, Any], meta: Dict[str, Any], want: Dict[str, Any]) -> bool:
+    """An AUTO anchor whose image was made for something else than `want` (prompt, mode, input, denoise; `mask` =
+    mask_shape now, left out where it is not known). A linked one follows the main one's image, so only its mask counts here."""
+    if not a.get("auto"):
+        return False
+    if a["kind"] == "main":
+        if (meta.get("prompt") or "").strip() != (want.get("prompt") or "").strip() or (meta.get("mode") or "remove") != want.get("mode"):
+            return True
+        if (meta.get("input") or "") != (want.get("input") or ""):
+            return True
+        if abs(float(meta.get("denoise", 1.0)) - float(want.get("denoise", 1.0))) > 1e-6:
+            return True
+    now = want.get("mask") or {}
+    if now.get("shape") and meta.get("shape") and _box_moved(meta["shape"], now["shape"]):
+        return True
+    return now.get("cover") is not None and meta.get("cover") is not None and now["cover"] - meta["cover"] > COVER_MORE
+
+
+def usable_gen(root: Path, a: Dict[str, Any], main: Optional[Dict[str, Any]], want: Dict[str, Any]) -> Optional[str]:
+    """`valid_gen`, and for an auto anchor also an EARLIER generation made for exactly this (the description put back):
+    the newest of them. None = generate."""
+    got = valid_gen(root, a, main, want)
+    if got is not None or not a.get("auto"):
+        return got
+    for g in reversed(gens(root, a["id"])):
+        if g["name"] != a.get("gen") and not g.get("imported") and valid_gen(root, {**a, "gen": g["name"]}, main, want):
+            return g["name"]
+    return None
 
 
 def is_transition(anchors: List[Dict[str, Any]]) -> bool:
@@ -147,8 +229,8 @@ def transition_of(s: Dict[str, Any], anchors: List[Dict[str, Any]]) -> bool:
 def defaults(main_frame: Optional[int], derived: List[int]) -> List[Dict[str, Any]]:
     if main_frame is None:
         return []
-    return normalize([{"id": new_id(), "frame": int(main_frame), "kind": "main"}] +
-                     [{"id": new_id(), "frame": int(f), "kind": "linked"} for f in derived if int(f) != int(main_frame)])
+    return normalize([{"id": new_id(), "frame": int(main_frame), "kind": "main", "auto": True}] +
+                     [{"id": new_id(), "frame": int(f), "kind": "linked", "auto": True} for f in derived if int(f) != int(main_frame)])
 
 
 # ----------------------------------------------------------------------------- generations
@@ -199,15 +281,19 @@ def delete(src: Path) -> int:
     return DEL.remove(src, src.with_suffix(".json"))
 
 
-def valid_gen(root: Path, a: Dict[str, Any], main: Optional[Dict[str, Any]]) -> Optional[str]:
+def valid_gen(root: Path, a: Dict[str, Any], main: Optional[Dict[str, Any]], want: Optional[Dict[str, Any]] = None
+              ) -> Optional[str]:
     """The chosen generation the run may use as is: made for this frame; a linked one also from the main anchor's
-    CURRENT generation (the main one changed = the linked follow it again). None = generate."""
+    CURRENT generation (the main one changed = the linked follow it again); an auto one also for the current
+    description / mode / mask (`want`, auto_stale). None = generate."""
     if a["kind"] == "original" or not a.get("gen") or not gen_file(root, a["id"], a["gen"]).exists():
         return None
     meta = next((g for g in gens(root, a["id"]) if g["name"] == a["gen"]), {})
     if int(meta.get("frame", a["frame"])) != a["frame"]:
         return None
     if a["kind"] == "linked" and (not main or meta.get("ref") != f"{main['id']}/{main.get('gen')}"):
+        return None
+    if want is not None and auto_stale(a, meta, want):
         return None
     return a["gen"]
 

@@ -10,7 +10,8 @@
 // Owner „c3d” (P14, 2026-11-10): the band of the Cleanup 3D key patch (static/cleanup3d.js, C5 „Wtopienie łaty”) – the same
 // editor on /api/cleanup3d/band/…; outer side only (no blue whisker), tools on the C5 palette (MD_CLEANUP3D.bandTool).
 // Owner „c1” (2026-11-11): the band of Cleanup step C1 „Inpaint” (static/cleanup.js, „Pas na zewnątrz” = grow_px) – the
-// cleaned thing's own band on /api/cleanup/band/…; outer side only, tools on the Inpaint palette (MD_CLEANUP.bandTool).
+// cleaned thing's own band on /api/cleanup/band/…; a key has one whisker (yellow out / blue in), tools on the left rail
+// (static/cleanup.js cuBandTools, MD_CLEANUP.bandTool).
 // The points are the shared object band by default (2026-10-22, engine/objband.py): the same endpoints edit it; a
 // detached stage („odłącz”) keeps its own copy, PUT …/mode, POST /api/object/{o}/band/from („ustaw jako wspólny”).
 (function () {
@@ -28,13 +29,16 @@
   const STAGE_OF = () => (!H ? null : c1On() ? 'c1' : c3dOn() ? 'c3d' : S().stage === H.ST.VIDEOMAMA ? 'videomama' : S().stage === H.ST.MATANYONE ? 'matanyone'
     : S().stage === H.ST.LTX ? 'ltx' : S().stage === H.ST.VITMATTE && H.zoneBand ? H.zoneBand() : null);
   const isZone = () => (STAGE_OF() || '').startsWith('zone:');
-  const isC1 = () => STAGE_OF() === 'c1';     // the Cleanup C1 band: outer side only, the cleaned thing's own
-  const isC3d = () => STAGE_OF() === 'c3d' || isC1();   // a Cleanup patch band: outer side only, not an object band
+  const isC1 = () => STAGE_OF() === 'c1';     // the Cleanup C1 band: the cleaned thing's own
+  const isC3d = () => STAGE_OF() === 'c3d' || isC1();   // a Cleanup patch band, not an object band
+  const outOnly = () => isC3d() && !isC1();   // no blue whisker; C1 has it since 2026-12-23 (the patch cut into the object there)
   const PFX = () => (isZone() ? 'z4' : isC1() ? 'cu' : isC3d() ? 'c3' : ({ matanyone: 'ep', videomama: 'vm', ltx: 'lx' }[STAGE_OF()] || 'vm'));   // palette ids: epBandInfo …
   const on = () => !!(H && STAGE_OF() && (isC3d() || (obj() && !S().auxMode)));
   const base = () => (isC1() ? '/api/cleanup/band' : isC3d() ? '/api/cleanup3d/band' : `/api/object/${obj()}/stage_band/${STAGE_OF()}`);
   const who = () => (isC1() ? `cu:${window.MD_CLEANUP.target}` : obj());   // C1: the cleaned thing, not the cut-out selection
-  const key = (f) => `${who()}|${STAGE_OF()}|${f}`;
+  // held frames (static/held.js): every copy of a picture shows and edits the band of one frame – the group's key, else its first
+  const at = (f) => (window.MD_HELD && !isC3d() ? window.MD_HELD.key(f, (x) => (B.keyset && B.keyset.k === owner() && B.keyset.keys.includes(x)) || hasSliderKey(x), true) : f);
+  const key = (f) => `${who()}|${STAGE_OF()}|${at(f)}`;
   // the band preview checkbox of the stage hides the band points with it (user report 2026-10-24); same sources as the palettes
   const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v === '1'; } catch (e) { return d; } };
   const pvShown = () => {
@@ -64,7 +68,7 @@
       const d = await H.api('GET', `${base()}/params`);
       if (k === owner()) {
         B.keyset = { k, keys: [...new Set((d.band_points || []).flatMap((p) => Object.keys(p.keys || {}).map(Number)))].sort((a, b) => a - b) };
-        renderLane(); info();
+        renderLane(); info(); V().render();
       }
     } catch (e) { /* no band (yet): the frame's points stand in */ }
     finally { if (B.keyBusy === k) B.keyBusy = null; }
@@ -93,6 +97,7 @@
     return out;
   }
   async function setSliderKey(f, field, value) {   // a slider change of the owner = a key of frame f (undo: the whole key set)
+    f = at(f);
     const o = sk(); if (!o) return null;
     const prev = JSON.parse(JSON.stringify(sliderKeys()));
     B.undo.push({ f, what: `klucz pasa F${f}`, restore: () => o.restore(prev) }); if (B.undo.length > 50) B.undo.shift();
@@ -107,7 +112,7 @@
     if (B.busy[k] || !on()) return;
     B.busy[k] = true;
     try {
-      const d = await H.api('GET', `${base()}/${f}`);
+      const d = await H.api('GET', `${base()}/${at(f)}`);
       B.data[k] = d;
       if (d.tracking) { B.tracking = true; setTimeout(() => { delete B.data[key(V().currentFrame)]; load(V().currentFrame); }, 2000); }
       else if (B.tracking) { B.tracking = false; dirtyLines(); }
@@ -176,7 +181,7 @@
     try {
       let r = null;
       if (del != null) await H.api('DELETE', `${base()}${del === '' || del[0] === '?' ? '' : '/'}${del}`);
-      else r = await H.api('PUT', `${base()}/${f}`, body);
+      else r = await H.api('PUT', `${base()}/${at(f)}`, body);
       // the PUT answers with the band of this frame: kept through the dirty() of the stage reload, so the same state is
       // not asked again (2026-10-23, ~2 s with 24 points)
       B.keep = r && r.band ? { k: key(f), d: r.band } : null;
@@ -212,8 +217,9 @@
     return true;
   }
   const hasSliderKey = (f) => !!sliderKeys()[String(f)];
-  const hasKeyAt = (f) => hasSliderKey(f) || pts(f).some((p) => (p.keys || []).includes(f));
+  const hasKeyAt = (x) => { const f = at(x); return hasSliderKey(f) || pts(f).some((p) => (p.keys || []).includes(f)); };
   async function deleteKeyAt(f, opts) {   // the band keys of frame f: the points' keys AND the slider key (one band, one delete)
+    f = at(f);
     const ids = pts(f).filter((p) => (p.keys || []).includes(f)).map((p) => p.id);
     const slider = hasSliderKey(f);
     if (!ids.length && !slider) { H.toast(`F${f}: brak kluczy pasa`); return false; }
@@ -235,12 +241,14 @@
   // keyed in frame f; pasted as keys of the same points in another frame at the position CoTracker3 tracks there (a
   // position from another frame would pin the point where the object was)
   function copyKeyAt(f) {
+    f = at(f);
     const ks = pts(f).filter((p) => p.key || (p.keys || []).includes(f));
     if (!ks.length) return null;
     return { kind: 'band', owner: owner(), label: `klucz pasa (${ks.length} pkt: ${ks.map((p) => p.id).join(', ')})`, merge: false,
              data: ks.map((p) => ({ id: p.id, out: p.out, in: p.in, ang: p.ang || 0 })) };
   }
   async function pasteKeyAt(f, clip) {
+    f = at(f);
     const here = new Set(pts(f).map((p) => p.id));
     const go = clip.data.filter((d) => here.size === 0 || here.has(d.id));
     if (!go.length) { H.status('Nie wklejono: punktów pasa z kopii już nie ma', 'warn'); return false; }
@@ -404,8 +412,8 @@
                 out: p.out, in: p.in, ang: p.ang || 0 };
     if (B.live) { g.out *= B.live.out; g.in *= B.live.in; }
     if (d && d.kind === 'move') { g.sx = d.x; g.sy = d.y; }
-    if (d && d.kind === 'out') { g.out = d.val; g.ang = d.ang; if (d.sym) g.in = d.val; }
-    if (d && d.kind === 'in') { g.in = d.val; g.ang = d.ang; if (d.sym) g.out = d.val; }
+    if (d && d.kind === 'out') { g.out = d.val; g.ang = d.ang; if (d.sym) g.in = d.val; else if (isC1()) g.in = 0; }
+    if (d && d.kind === 'in') { g.in = d.val; g.ang = d.ang; if (d.sym) g.out = d.val; else if (isC1()) g.out = 0; }
     return g;
   }
   // the whisker pair's direction: the outline's normal turned by `ang` degrees toward the contour's tangent (2026-10-26);
@@ -425,14 +433,14 @@
       const g = geom(pt); if (!g) continue;
       const e = ends(g);
       if (near(e.o)) return { kind: 'out', p: pt };
-      if (near(e.i) && !isC3d()) return { kind: 'in', p: pt };
+      if (near(e.i) && !outOnly()) return { kind: 'in', p: pt };
       if (near([g.sx, g.sy])) return { kind: 'move', p: pt };
     }
     // the whisker line itself (2026-10-26): grabbing anywhere along it moves the point, like grabbing the point
     for (const pt of s.points) {
       const g = geom(pt); if (!g) continue;
       const e = ends(g);
-      const ax = isC3d() ? g.sx : e.i[0], ay = isC3d() ? g.sy : e.i[1], bx = e.o[0], by = e.o[1];
+      const ax = outOnly() ? g.sx : e.i[0], ay = outOnly() ? g.sy : e.i[1], bx = e.o[0], by = e.o[1];
       const l2 = (bx - ax) ** 2 + (by - ay) ** 2; if (l2 <= 0) continue;
       const t = Math.max(0, Math.min(1, ((p[0] - ax) * (bx - ax) + (p[1] - ay) * (by - ay)) / l2));
       if (Math.hypot(p[0] - (ax + t * (bx - ax)), p[1] - (ay + t * (by - ay))) <= tol) return { kind: 'move', p: pt };
@@ -516,7 +524,7 @@
           continue;
         }
         const e = ends(g);
-        for (const [end, col] of isC3d() ? [[e.o, '#ffd400']] : [[e.o, '#ffd400'], [e.i, '#4da3ff']]) {
+        for (const [end, col] of outOnly() ? [[e.o, '#ffd400']] : [[e.o, '#ffd400'], [e.i, '#4da3ff']]) {
           ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = lw;
           ctx.beginPath(); ctx.moveTo(g.sx * k, g.sy * k); ctx.lineTo(end[0] * k, end[1] * k); ctx.stroke();
           ctx.fillRect(end[0] * k - h, end[1] * k - h, 2 * h, 2 * h);
@@ -570,7 +578,7 @@
       else {
         // polar drag (2026-10-26): the end follows the cursor – distance = the whisker's length, direction = the tilt of the
         // whole pair round the point (the other whisker stays collinear); within 4° of the normal it snaps back to 0
-        d.sym = !!e.shiftKey; const sg = d.kind === 'out' ? 1 : -1;
+        d.sym = !!e.shiftKey && !isC1(); const sg = d.kind === 'out' ? 1 : -1;
         const vx = sg * (p[0] - d.p.sx), vy = sg * (p[1] - d.p.sy);
         const tx = d.p.tx == null ? -d.p.ny : d.p.tx, ty = d.p.ty == null ? d.p.nx : d.p.ty;
         let a = Math.atan2(vx * tx + vy * ty, vx * d.p.nx + vy * d.p.ny) * 180 / Math.PI;
@@ -619,11 +627,11 @@
     const ks = on() ? allKeys() : [];
     lane.style.display = ks.length ? 'block' : 'none';
     const range = Math.max(1, v.lastFrame - v.firstFrame);
-    for (const f of ks) {
+    for (const { f, of } of window.MD_HELD && !isC3d() ? window.MD_HELD.marks(ks) : ks.map((x) => ({ f: x, of: x }))) {
       const m = document.createElement('div');
       m.className = `band-key ${f === v.currentFrame ? 'cur' : ''}`;
       m.style.left = `${100 * (f - v.firstFrame) / range}%`;
-      const sv = sliderKeys()[String(f)]; const hp = pointKeys().includes(f);
+      const sv = sliderKeys()[String(of)]; const hp = pointKeys().includes(of);
       if (sv && !hp) m.classList.add('slider');
       m.title = `Klucz pasa F${f}${sv ? ` · suwaki: ${Object.entries(sv).map(([n, x]) => `${(sk().names || {})[n] || n} ${x}`).join(', ')}` : ''}${hp ? ' · punkty pasa' : ''} · klik = skok · ${isC3d() ? 'PPM = usuń klucz pasa' : 'PPM = kopiuj / wklej / usuń · Ctrl+C / Ctrl+V'}`;
       m.addEventListener('click', (e) => { e.stopPropagation(); v.goToFrame(f); });
@@ -640,7 +648,7 @@
     const f = V().currentFrame; const n = pts(f).length;
     if (isC3d()) {
       if (B.tracking) { el.textContent = '⏳ śledzę punkty (CoTracker3) – na razie położenie z najbliższego klucza'; return; }
-      el.textContent = tool() === 'band_add' ? (isC1() ? 'klik przy obrysie obiektu = nowy punkt; żółty wąs = jak daleko łata sięga (Esc = koniec)' : 'klik przy krawędzi łaty = nowy punkt; żółty wąs = jak daleko łata sięga (Esc = koniec)')
+      el.textContent = tool() === 'band_add' ? (isC1() ? 'klik przy obrysie obiektu = nowy punkt; żółty wąs = łata dalej na zewnątrz, niebieski = łata wcięta w obiekt (Esc = koniec)' : 'klik przy krawędzi łaty = nowy punkt; żółty wąs = jak daleko łata sięga (Esc = koniec)')
         : tool() === 'band_remove' ? 'klik na punkt = usuń punkt (Esc = koniec)'
           : (n ? `${n} ${tr(n === 1 ? 'punkt' : 'pkt')} · klucze: ${allKeys().map((k) => 'F' + k).join(' ')} · PPM na punkcie = usuń`
             : isC1() ? 'brak punktów – pas o stałej szerokości z suwaka „Pas na zewnątrz”' : 'brak punktów – łata sięga na zewnątrz o „Wtopienie” wszędzie');

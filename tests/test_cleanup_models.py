@@ -185,7 +185,7 @@ def test_ui_model_picker_card_and_prompt():
     anc = (ROOT / "static" / "cleanup_anchors.js").read_text(encoding="utf-8")
     assert "window.MD_CLEANUP.installModel(info.anchor_model)" in anc
     api = (ROOT / "api" / "cleanup.py").read_text(encoding="utf-8")
-    assert '"anchor_model"' in api and "cu.VoidKeyFill(" in api and "anchors=anchors" in api
+    assert '"anchor_model"' in api and "cu.VoidKeyFill(" in api and "anchors=pinned" in api
 
 
 def test_holdout_keeps_the_kept_objects_soft_edge():

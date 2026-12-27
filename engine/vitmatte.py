@@ -235,8 +235,9 @@ class ComfyVitMatteRunner(WorkerProcess):
         from engine.weights_find import resolve   # a folder already in ComfyUI's models (2026-11-10), else the HF id
         return ("--serve", resolve(self.model_id))
 
-    def forward(self, x: np.ndarray) -> np.ndarray:
-        """(H', W', 4) -> (H', W') alpha; an (N, H', W', 4) stack -> (N, H', W') (every tile its own forward)."""
+    def forward(self, x: np.ndarray, **extra: Any) -> np.ndarray:
+        """(H', W', 4) -> (H', W') alpha; an (N, H', W', 4) stack -> (N, H', W') (every tile its own forward). `extra` = more
+        fields of the request (Sapiens2-pose: the person's box)."""
         from engine.gpu_manager import GPU
         with GPU.use(self, self.label, self.close), self._lock:
             self._n += 1
@@ -247,7 +248,7 @@ class ComfyVitMatteRunner(WorkerProcess):
             prof_add(self, "npy_write", time.perf_counter() - t0)
             try:
                 t0 = time.perf_counter()
-                resp = self.request({"x": str(x_path), "out": str(out_path)}, job_cancel_check)
+                resp = self.request({"x": str(x_path), "out": str(out_path), **extra}, job_cancel_check)
                 wall = time.perf_counter() - t0
                 if not resp.get("ok"):
                     raise RuntimeError(f"{self.label} (Python ComfyUI): {resp.get('error')}")

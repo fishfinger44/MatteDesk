@@ -168,7 +168,7 @@ def test_anchors_import_the_newest_version_images(anchors_app):
         for f in frames:
             (d / f"anchor_{f:04d}.png").write_bytes(f"{v}-{f}".encode())
     s = cu.load_settings(work)
-    s.update(anchor="frame", anchors=HA.defaults(31, [5, 50]))
+    s.update(anchor="frame", anchors=[{**a, "auto": None} for a in HA.defaults(31, [5, 50])])   # an old list: no mark
     cu.save_settings(work, s)
     d = c.get("/api/cleanup/anchors").json()
     assert all(a["gens"] and a["gens"][0]["imported"] == "v006" for a in d["anchors"])
@@ -248,7 +248,7 @@ def test_settings_are_per_cleaned_thing():
     s = cu.settings({"remove": ["face"], "model": "h3", "prompt": "porcelain", "anchor": "frame",
                      "anchors": HA.defaults(31, [5])})
     s = cu.switch_target(s, "face", "grp")
-    assert s["prompt"] == "" and s["anchors"] == [] and s["anchor"] == "none" and s["model"] == "h3"
+    assert s["prompt"] == "" and s["anchors"] == [] and s["anchor"] == "frame" and s["model"] == "h3"   # new = automatic (2026-12-26)
     s["prompt"], s["model"] = "a wall", "lama"
     s = cu.switch_target(s, "grp", "face")
     assert s["prompt"] == "porcelain" and s["model"] == "h3" and len(s["anchors"]) == 2
@@ -412,7 +412,7 @@ def test_anchors_off_means_no_anchor_for_any_model(anchors_app):
     # the run builds its anchor list only through _ensure_anchors, which answers through cu.active_anchors when off
     src = inspect.getsource(AC)
     run_src = src[src.index("async def cleanup_run"):]
-    assert "_ensure_anchors(work, s, frames, rmask)" in run_src and "s.get(\"anchors\")" not in run_src.split("def ")[0]
+    assert "_ensure_anchors(work, s, frames, rmask, mplate)" in run_src and "s.get(\"anchors\")" not in run_src.split("def ")[0]
     ens = src[src.index("def _ensure_anchors"):src.index("def _gen_image")]
     assert "cu.active_anchors(s)" in ens
     from engine import prompt_rules as PR
@@ -438,7 +438,7 @@ def test_token_clash_2026_11_16():
     assert c2 and c2[0]["span"] == [102, 105]
     # wired: the anchors view (model h3 only) and the H3 run notes
     src = (ROOT / "api" / "cleanup.py").read_text(encoding="utf-8")
-    assert '"token_clash": clashes' in src and "HA.token_clashes(lst, frames)" in src and "clash_notes" in src
+    assert '"token_clash": clashes' in src and "_token_clashes(lst, frames)" in src and "clash_notes" in src
     js = (ROOT / "static" / "cleanup_anchors.js").read_text(encoding="utf-8")
     assert "token_clash" in js and "clashHtml()" in js
 

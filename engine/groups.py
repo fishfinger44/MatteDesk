@@ -234,7 +234,7 @@ def whole_results(s: StoreLike, group: str) -> List[str]:
     return out
 
 
-WHOLE_DIRS = ("runs", "final_touch", "stage_preview")   # what a group computed as a whole (on disk)
+WHOLE_DIRS = ("runs", "final_touch", "roto", "stage_preview")   # what a group computed as a whole (on disk)
 
 
 def _whole_dirs(store: ObjectStore, group: str) -> List[Path]:
@@ -270,7 +270,7 @@ def _whole_warning(store: ObjectStore, group: str, what: str, whole_group: bool 
     stages = whole_results(store, group)
     if not stages:
         return None
-    label = {"matanyone": "MatAnyone2", "videomama": "VideoMaMa", "ltx": "LTX-2.5", "final_touch": "Final Touch"}
+    label = {"matanyone": "MatAnyone2", "videomama": "VideoMaMa", "ltx": "LTX-2.5", "final_touch": "Final Touch", "roto": "Roto"}
     names = ", ".join(label.get(k.split("@")[0], "ViTMatte" if k.startswith("vitmatte") else k) for k in stages)
     size = DEL.size_of(store.dir(group)) if whole_group else sum(DEL.size_of(p) for p in _whole_dirs(store, group))
     return {"success": False, "needs_confirm": True, "whole_stages": stages, "bytes": size,

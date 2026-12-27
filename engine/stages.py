@@ -17,9 +17,11 @@ Fine-grained stages (`stages`, what the backend checks before an action):
               2026-10-16: a stage of its own before the export, no longer an edge mode of the experiments) -> tool.stage_runs.ltx
   final_touch – hand corrections of the alpha frame by frame (bitmap brush over a chosen base version, engine/final_touch.py;
               PLAN_FINAL_TOUCH.md step 1, 2026-10-22): optional, no model, applied live (nothing to compute)
+  roto      – a finished matte turned into Bezier shapes, corrected in key frames (engine/roto.py, docs/PLAN_ROTO_KRZYWE.md;
+              user decision 2026-12-26): optional, no model -> tool.stage_runs.roto
   export    – mattes exported (outputs.json has a current version of the object)
 Steps of the stage bar (`steps`): 1 SAM 3.1 = detect + crops + core, 2 CoTracker3, 3 MatAnyone2, 4 VideoMaMa, 5 ViTMatte,
-6 Eksperymenty = final, 7 LTX-2.5, 8 Final Touch, 9 Eksport (stage 0 Plate'y lives in the UI).
+6 Eksperymenty = final, 7 LTX-2.5, 8 Final Touch, 9 Roto, 10 Eksport (stage 0 Plate'y lives in the UI).
 
 State of a stage: "done" | "stale" (done, but its inputs changed since -> recompute) | "todo" (can run now) |
 "locked" (a stage it needs (NEEDS) is not done). The backend refuses an action whose stage is "locked" (HTTP 409)
@@ -35,20 +37,20 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from engine.jsonio import read_state
 
-ORDER = ["detect", "crops", "core", "cotracker", "matanyone", "videomama", "vitmatte", "final", "ltx", "final_touch", "export"]
+ORDER = ["detect", "crops", "core", "cotracker", "matanyone", "videomama", "vitmatte", "final", "ltx", "final_touch", "roto", "export"]
 LABEL = {"detect": "Wykryj (SAM 3.1)", "crops": "Kadry", "core": "Rdzeń SAM 3.1", "cotracker": "CoTracker3 (poprawki pędzlem)",
          "matanyone": "MatAnyone2 (krawędź)", "videomama": "VideoMaMa (kosmyki)", "vitmatte": "ViTMatte (strefy)", "final": "Eksperymenty (Przelicz finalnie)",
-         "ltx": "LTX-2.5 Alpha-Gen", "final_touch": "Final Touch (ręczne poprawki)", "export": "Eksport"}
+         "ltx": "LTX-2.5 Alpha-Gen", "final_touch": "Final Touch (ręczne poprawki)", "roto": "Roto (krzywe)", "export": "Eksport"}
 # what a stage needs done before it can run (2026-10-15: export right after the core, stages 2 / 5 optional)
 NEEDS = {"detect": [], "crops": ["detect"], "core": ["crops"], "cotracker": ["core"], "matanyone": ["core"],
          "videomama": ["cotracker"], "vitmatte": ["matanyone"], "final": ["core"], "ltx": ["core"],
-         "final_touch": ["core"], "export": ["core"]}
+         "final_touch": ["core"], "roto": ["core"], "export": ["core"]}
 # the bar of the UI: step number -> fine-grained stages it shows
 STEPS = [(1, "sam3", "SAM 3.1", ["detect", "crops", "core"]), (2, "cotracker", "CoTracker3", ["cotracker"]),
          (3, "matanyone", "MatAnyone2", ["matanyone"]), (4, "videomama", "VideoMaMa", ["videomama"]),
          (5, "vitmatte", "ViTMatte", ["vitmatte"]), (6, "final", "Eksperymenty", ["final"]), (7, "ltx", "LTX-2.5", ["ltx"]),
-         (8, "final_touch", "Final Touch", ["final_touch"]), (9, "export", "Eksport", ["export"])]
-NEXT_CHAIN = ["detect", "crops", "core", "matanyone", "export"]   # the main path ("następny krok"); 2, 4–8 optional
+         (8, "final_touch", "Final Touch", ["final_touch"]), (9, "roto", "Roto", ["roto"]), (10, "export", "Eksport", ["export"])]
+NEXT_CHAIN = ["detect", "crops", "core", "matanyone", "export"]   # the main path ("następny krok"); 2, 4–9 optional
 # object settings the edge pass depends on (stage 3 is stale after a change)
 EDGE_KEYS = ("band_scale", "shift_px", "temporal_smoothing", "thin_lens", "lupa_box", "ma_scale_mode", "core_stabilize",
              "core_soft_start", "key_band_same")
@@ -232,6 +234,9 @@ def stage_run(store: Any, name: str, stage: str, base: Optional[str] = None) -> 
     tool.stage_runs; valid
     = computed from the current mask 1+2 and settings. "core_base" = the mask 1+2 written as a version (base of
     ViTMatte on 1+2). "vitmatte" = the zones on the base `base` (default: the object's vitmatte_base), current zones."""
+    if stage == "roto":      # derived from another result: valid while that one and the corrections are the same
+        from engine.roto import run_state
+        return run_state(store, name)
     od = store.dir(name)
     obj = store.get(name)
     runs = (obj.get("tool") or {}).get("stage_runs") or {}
@@ -376,6 +381,14 @@ def exposure_changed(store: Any, name: str) -> bool:
     return bool(exposure_stale(store, cj, name, "core")) and not core_source(od)
 
 
+def held_changed(store: Any, name: str) -> bool:
+    """The core was computed with other groups of held frames than today's (engine/held.py)."""
+    from engine.core_import import core_source
+    from engine.held import core_changed
+    od = store.dir(name)
+    return hasattr(store, "root") and not core_source(od) and core_changed(Path(store.root).parent, _core_json(od))
+
+
 def denoise_changed(store: Any, name: str, mplate: Optional[bool]) -> bool:
     """True when the object has a core computed with a different plate-to-mask denoise than `mplate` (None = unknown)."""
     if mplate is None:
@@ -469,7 +482,7 @@ def stale_intervals(store: Any, name: str, frame_range: Optional[Tuple[int, int]
     if not cj.exists():
         return [[lo, hi]] if keys or frame_range else []
     if (_mtime(od / "crops.json") or 0.0) > (_mtime(cj) or 0.0) or denoise_changed(store, name, mplate) \
-            or exposure_changed(store, name):
+            or exposure_changed(store, name) or held_changed(store, name):
         return [[lo, hi]]
     try:
         old = json.loads(cj.read_text(encoding="utf-8")).get("keys_sig")
@@ -553,6 +566,7 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
     imported = core_source(od)      # the user's external mask (2026-11-20): not computed from the plate
     dn_changed = denoise_changed(store, name, mplate) and not imported
     ev_changed = exposure_changed(store, name)
+    held_ch = bool(core_t) and obj.get("kind") != "group" and held_changed(store, name)
     plate_ch = None if imported else _beauty_change_after(od, Path(work_dir))   # Z26: beauty repaired after this core
     core_ok = core_ok and not plate_ch
     crops_bad = None if (imported or obj.get("kind") == "group") else crops_outside_life(store, name)
@@ -560,12 +574,13 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
     need = tuple(work_range) if work_range else (tuple(frame_range) if frame_range else None)
     core_cov = core_coverage(od) if core_t else None
     core_miss = need_missing(need, core_cov, life) if (need and core_cov is not None) else []
-    st["core"] = "done" if core_ok and not dn_changed and not ev_changed and not core_miss else ("stale" if core_t else "todo")
+    st["core"] = "done" if core_ok and not dn_changed and not ev_changed and not held_ch and not core_miss else ("stale" if core_t else "todo")
     if st["core"] == "stale":
         why["core"] = (f"plate {core_plate(od)} naprawiony w etapie 0 po ostatnim liczeniu rdzenia (klatki "
                        f"{', '.join(str(f) for f in (plate_ch.get('frames') or [])[:8])}) – „Przelicz zmienione przedziały”"
                        if plate_ch else
                        f"{exposure_stale(store, _core_json(od), name, 'core')} – przelicz rdzeń" if ev_changed else
+                       "zatrzymane klatki zmienione po ostatnim liczeniu – przelicz rdzeń" if held_ch else
                        "odszumianie plate'u do maskowania zmienione w etapie 0 (rdzeń liczony z "
                        f"{'wł.' if not mplate else 'wył.'}) – przelicz rdzeń" if dn_changed else
                        f"zakres życia obiektu zmieniony po ostatnim liczeniu ({fmt_intervals(life_diff)}) – „Przelicz zmienione "
@@ -650,12 +665,17 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
         why["final_touch"] = " + ".join(parts) + " – eksport bierze bazę + korekty"
     else:
         why["final_touch"] = "opcjonalny – ręczne poprawki alfy pędzlem, klatka po klatce, przed eksportem"
+    # stage Roto (optional, no model): the matte as curves with the user's corrections
+    rt_run, rt_ok, rt_why = stage_run(store, name, "roto")
+    st["roto"] = "stale" if rt_run and not rt_ok else "done"
+    why["roto"] = rt_why or (f"krzywe zapisane jako {rt_run}" if rt_run else
+                             "opcjonalny – maska zamieniona na krzywe, poprawiane w klatkach kluczowych")
     # export: the last exported version must still be a current result (active run, stage run or the mask 1+2; Final
     # Touch: its base current and the corrections unchanged since)
     ev = base_run(exp_ver) if exp_ver else exp_ver
     cur_ok = bool(exp_ver) and ((ev == run and final_ok) or (ev == ma_run and ma_ok) or
                                 (ev == vm_run and vm_ok) or (ev == lx_run and lx_ok) or
-                                (ev == vv_run and vv_ok) or
+                                (ev == vv_run and vv_ok) or (ev == rt_run and rt_ok) or
                                 (ev == "core" and fix_ok))
     if cur_ok and is_ft(exp_ver):
         cur_ok = (exp_ft or {}).get("corrections_sig") == corrections_sig(ft)
@@ -737,7 +757,7 @@ def object_stages(store: Any, name: str, work_dir: Path, frame_range: Optional[T
             # layers is not shown (user report 2026-10-30: the view kept the deleted fixes)
             "has": {"core": core_t is not None or group_ready, "final": bool(run and run_t),
                     "core_fix": fix_exists and (bool(brush) or fix_ok)},
-            "stage_runs": {"matanyone": ma_run, "videomama": vv_run, "vitmatte": vm_run, "ltx": lx_run, "active": run,
+            "stage_runs": {"matanyone": ma_run, "videomama": vv_run, "vitmatte": vm_run, "ltx": lx_run, "roto": rt_run, "active": run,
                            # mask 1+2 written as a version (base picker of stage 6; the UI reads it as `core_base`)
                            "core_base": stage_run(store, name, "core_base")[0],
                            # both ViTMatte results (one per base) for the comparison in stage 4

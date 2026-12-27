@@ -16,6 +16,12 @@ values for 8/16-bit sources):
   reported (`shift_px`, full-resolution px) and flagged when it deviates from the neighbours' trend by > `shift_px`
   -> `image_jump`. A real camera move (SH010 X1 F4) moves t-1 -> t+1 as well -> no alarm;
 - duplicate: the frame equals its previous neighbour (max |diff| < `dup_eps` on the small image) -> `duplicate`.
+Held frames (stop motion, user 2026-12-27; engine/held.py): the groups of the shot are pictures, not damage. The copies of
+a picture (checked to be equal in THIS plate) are left out of the comparisons – on twos every move looks like „there and
+back” (SH180_040 F63–64: a false image jump) – and carry no flag; a pose that differs from both
+its neighbours but has an equal copy is animation, not damage (SH180_010 F37–38). A picture is flagged once, on its first frame, and its
+repair goes to every copy. A missing / broken copy is flagged and repaired from the copy next to it. `copy_of` in the
+report = {frame: frame its picture is taken from}.
 A plate that is ONE file for the whole shot (a still clear plate, no frame number in the pattern; user 2026-12-14) is
 read once and checked as a picture only – nothing to compare it with, every frame being "the same" is how it is meant.
 Thresholds: defaults.json -> "plate_qa". Report: {frames: {f: {...}}, flagged: [...], thresholds, pattern}; the UI /
@@ -43,6 +49,7 @@ DEFAULT_THRESHOLDS: Dict[str, float] = {
     "overexposed_frac": 0.5,
 }
 FLAGS = ("missing", "unreadable", "nan", "size", "exposure_jump", "image_jump", "duplicate", "overexposed")
+BROKEN = ("missing", "unreadable", "nan", "size")       # faults of one file, not of the picture
 
 
 def frame_path(pattern: str, f: int) -> Path:
@@ -104,8 +111,10 @@ def phase_shift(g0: np.ndarray, g1: np.ndarray) -> Tuple[float, float]:
 
 def analyze_frames(frames: Sequence[int], load: Callable[[int], Optional[np.ndarray]],
                    thresholds: Optional[Dict[str, float]] = None,
-                   progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, Any]:
-    """Pure analysis: `load(f)` -> BGR float frame or None. Returns the report dict (frames keyed by int)."""
+                   progress: Optional[Callable[[int, int], None]] = None,
+                   groups: Optional[Sequence[Sequence[int]]] = None) -> Dict[str, Any]:
+    """Pure analysis: `load(f)` -> BGR float frame or None. Returns the report dict (frames keyed by int). `groups` = the
+    held frames of a stop motion shot (None = ordinary film: an equal neighbour is a `duplicate`)."""
     thr = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
     frames = list(frames)
     n = len(frames)
@@ -146,7 +155,9 @@ def analyze_frames(frames: Sequence[int], load: Callable[[int], Optional[np.ndar
             smalls.pop(f, None); grays.pop(f, None)
         if rec.get("overexposed_frac", 0.0) >= thr["overexposed_frac"]:
             rec["flags"].append("overexposed")
-    ok = [f for f in frames if f in smalls]
+    copy_of = _copies(groups or (), frames, per, smalls)
+    ok = [f for f in frames if f in smalls and f not in copy_of]     # one frame per picture
+    stands = {r for f, r in copy_of.items() if not set(per[f]["flags"]) & set(BROKEN)}
     idx = {f: i for i, f in enumerate(ok)}
     # exposure: vs neighbours t±1, t±2 (ok frames only)
     L = {f: per[f]["log_luma"] for f in ok}
@@ -173,7 +184,7 @@ def analyze_frames(frames: Sequence[int], load: Callable[[int], Optional[np.ndar
             per[f]["shift_px"] = [round(shifts[f][0], 2), round(shifts[f][1], 2)]
             d = float(np.abs(smalls[f] - smalls[p]).max())
             per[f]["diff_prev_max"] = round(d, 6)
-            if d < thr["dup_eps"]:
+            if d < thr["dup_eps"] and groups is None:
                 per[f]["flags"].append("duplicate")
     for i, f in enumerate(ok):
         if 0 < i < len(ok) - 1:
@@ -183,7 +194,8 @@ def analyze_frames(frames: Sequence[int], load: Callable[[int], Optional[np.ndar
             err_nb = float(np.mean((gp - gq) ** 2))
             per[f]["interp_err"] = round(err_self, 6)
             per[f]["neighbour_err"] = round(err_nb, 6)
-            jump = err_self > thr["interp_min"] and err_self > thr["interp_ratio"] * err_nb
+            # a fault hits one file: a picture with an equal copy is a pose of the puppet, not a broken frame
+            jump = f not in stands and err_self > thr["interp_min"] and err_self > thr["interp_ratio"] * err_nb
             # single-frame displacement: the shift INTO f breaks the motion of the frame before it (s(f) - s(f-1))
             # and the shift into f+1 breaks it the opposite way (s(f+1) - s(f+2)); a camera reversal (SH010 plate 03
             # F4..F6: -24, -22, +24) keeps s(f) ~ s(f-1) and a cut moves once and stays -> neither is flagged
@@ -199,18 +211,49 @@ def analyze_frames(frames: Sequence[int], load: Callable[[int], Optional[np.ndar
                         jump = True
             if jump and "duplicate" not in per[f]["flags"]:
                 per[f]["flags"].append("image_jump")
+    for f, r in copy_of.items():
+        if not set(per[f]["flags"]) & set(BROKEN):                   # the same picture: its measures, flagged once
+            per[f] = {**per[r], "flags": []}
     flagged = [f for f in frames if per[f]["flags"]]
-    return {"frames": per, "flagged": flagged, "thresholds": thr, "seconds": round(time.time() - t0, 1),
-            "ref_size": list(ref_size), "n": n}
+    out = {"frames": per, "flagged": flagged, "thresholds": thr, "seconds": round(time.time() - t0, 1),
+           "ref_size": list(ref_size), "n": n}
+    if groups is not None:
+        out["held"], out["copy_of"] = [[int(a), int(b)] for a, b in groups], copy_of
+    return out
+
+
+def _copies(groups: Sequence[Sequence[int]], frames: Sequence[int], per: Dict[int, Dict[str, Any]],
+            smalls: Dict[int, np.ndarray]) -> Dict[int, int]:
+    """{frame: first good frame of its group}: the equal copies and the broken files. A readable copy that differs in this
+    plate (damaged light, another exposure pass) stays a picture of its own and is checked as one."""
+    from engine import held
+    log = lambda f: np.log2(np.maximum(smalls[f], 0.0) + held.FLOOR)
+    out: Dict[int, int] = {}
+    fs = set(frames)
+    for a, b in groups:
+        g = [f for f in range(int(a), int(b) + 1) if f in fs]
+        good = [f for f in g if f in smalls and not set(per[f]["flags"]) & set(BROKEN)]
+        if good:
+            ref = log(good[0])
+            out.update({f: good[0] for f in g if f != good[0] and (f not in good or held.same(ref, log(f)))})
+    return out
+
+
+def with_copies(frames: Sequence[int], rep: Optional[Dict[str, Any]]) -> List[int]:
+    """The frames + every unflagged copy of their pictures (a decision counts for the whole group)."""
+    fs, flagged = {int(f) for f in frames}, {int(f) for f in (rep or {}).get("flagged") or []}
+    return sorted(fs | {int(c) for c, r in ((rep or {}).get("copy_of") or {}).items() if int(r) in fs and int(c) not in flagged})
 
 
 def analyze_plate(pattern: str, frames: Sequence[int], thresholds: Optional[Dict[str, float]] = None,
-                  progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, Any]:
+                  progress: Optional[Callable[[int, int], None]] = None,
+                  groups: Optional[Sequence[Sequence[int]]] = None) -> Dict[str, Any]:
     still = is_still(pattern)
     n_shot = len(list(frames))
     if still:
         frames = list(frames)[:1]
-    rep = analyze_frames(frames, lambda f: read_frame_linear(frame_path(pattern, f)), thresholds, progress)
+    rep = analyze_frames(frames, lambda f: read_frame_linear(frame_path(pattern, f)), thresholds, progress,
+                         None if still else groups)
     rep["pattern"] = pattern
     if still:
         rep["still"], rep["n_shot"] = True, n_shot
@@ -234,9 +277,24 @@ def load_report(work: Path, plate: str) -> Optional[Dict[str, Any]]:
         return None
     rep = json.loads(p.read_text(encoding="utf-8"))
     rep["frames"] = {int(k): v for k, v in rep["frames"].items()}
+    if rep.get("copy_of"):
+        rep["copy_of"] = {int(k): int(v) for k, v in rep["copy_of"].items()}
     if not rep.get("still") and is_still(rep.get("pattern")):
         _as_still(rep)
+    elif "held" not in rep and any("duplicate" in (r.get("flags") or []) for r in rep["frames"].values()):
+        from engine.held import pictures_at
+        if pictures_at(work):                    # a report from before the groups: held frames are not damage
+            _drop_duplicates(rep)
     return rep
+
+
+def _drop_duplicates(rep: Dict[str, Any]) -> None:
+    for r in rep["frames"].values():
+        r["flags"] = [x for x in r.get("flags") or [] if x != "duplicate"]
+    rep["flagged"] = [f for f in rep.get("flagged") or [] if rep["frames"].get(int(f), {}).get("flags")]
+    for k in ("suggested", "decisions"):
+        if rep.get(k):
+            rep[k] = {f: m for f, m in rep[k].items() if int(f) in rep["flagged"]}
 
 
 def _as_still(rep: Dict[str, Any]) -> None:

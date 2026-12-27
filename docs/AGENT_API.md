@@ -141,7 +141,7 @@ the model gate and every route stay as they were – agents keep using stage ids
 |---|---|
 | 1 · Zaznacz | 1 SAM 3.1 · `sam3` (detect + crops + core) · 2 CoTracker3 · `cotracker` |
 | 2 · Krawędź | 3 MatAnyone2 · `matanyone` · 4 VideoMaMa · `videomama` · 5 ViTMatte · `vitmatte` · (6 Eksperymenty · `final`, only with `feature_experiments`) · 7 LTX-2.5 · `ltx` |
-| 3 · Poprawki | 8 Final Touch · `final_touch` |
+| 3 · Poprawki | 8 Final Touch · `final_touch`, 9 Roto · `roto` (opcjonalny: maska jako krzywe, `/api/object/{o}/roto…`, opis w `api/roto.py`) |
 | 4 · Eksport | 9 Eksport · `export` |
 
 Stage 0 Plate'y has no phase (the „Plate'y” view, `MD.openPlatesView()`). A group (`kind: group`) has no stages 1 + 2 (409):
@@ -450,8 +450,24 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | PUT | `/api/project/color_profile` | – | Stored in project.json -> color_profile (never in the shot manifest); `auto` removes the override. |
 | GET | `/api/project/exposure` | – | EV + gamma of the shot; available = the beauty is scene-linear EXR. |
 | PUT | `/api/project/exposure` | when_idle | Stored in project.json -> plate_exposure; `stale_objects` = results computed from another picture. |
+| GET | `/api/project/held` | – | Groups [first, last] of frames with the same picture; `active` = the switch with auto resolved. |
+| POST | `/api/project/held/scan` | – | Not for ordinary film (mode off); starts only without a valid scan of today's beauty (force = again). |
+| PUT | `/api/project/held` | – | The switch and the user's joins / cuts; project.json only. |
 | GET | `/api/object/{name}/picture` | – | The plate of both phases, the one the present core was made from, and whether a usable backlit is loaded. |
 | PUT | `/api/object/{name}/picture` | object_edit | Stored in object.json; results made from the other plate become "to recompute", none is deleted |
+| GET | `/api/object/{name}/roto` | – |  |
+| POST | `/api/object/{name}/roto/convert` | long_job |  |
+| POST | `/api/object/{name}/roto/save` | long_job |  |
+| POST | `/api/object/{name}/roto/export` | object_edit | The curves with today's corrections -> objects/<o>/roto/ROTO_<o>.nk / .jsx / .setting (text for the clipboard too). |
+| PUT | `/api/object/{name}/roto` | object_edit |  |
+| PUT | `/api/object/{name}/roto/shapes/{sid}` | object_edit |  |
+| POST | `/api/object/{name}/roto/shapes/{sid}/split` | object_edit |  |
+| POST | `/api/object/{name}/roto/unsplit` | object_edit |  |
+| GET | `/api/object/{name}/roto/curves/{frame}` | – |  |
+| PUT | `/api/object/{name}/roto/shapes/{sid}/keys/{frame}` | object_edit | `prev` = the key that was there (null = none): Ctrl+Z puts its `off` back or deletes the new key. |
+| DELETE | `/api/object/{name}/roto/shapes/{sid}/keys/{frame}` | object_edit |  |
+| GET | `/api/object/{name}/roto/frame/{frame}` | – | `c` = the state's signature (cache buster only). |
+| POST | `/api/object/{name}/roto/live/{frame}` | – | The matte while a point is dragged: the curve as it is under the mouse; nothing is written. |
 | GET | `/api/object/{name}/vram_forecast` | – | Forecast of the stage's peak GPU memory against the Comfy card (engine/vram_forecast.py). |
 | GET | `/api/cleanup` | – |  |
 | PUT | `/api/cleanup` | – |  |
@@ -464,6 +480,7 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | PATCH | `/api/cleanup/anchors/{aid}` | – | Chosen generation, own description, or kind: main (the old main becomes linked), linked (attach again), own (DETACH: keeps the generation it showed), original |
 | DELETE | `/api/cleanup/anchors/{aid}` | – | The anchor and its generations are deleted from disk for good (user decision 2026-11-13) |
 | POST | `/api/cleanup/anchors/linked/generate` | long_job | Every linked anchor not made from the main one's chosen image yet (all=1: every linked one again, e.g |
+| POST | `/api/cleanup/look` | long_job | „👁 Podgląd wyglądu” of Zastąp (user decision 2026-12-26): the main anchor alone, before the whole clip |
 | POST | `/api/cleanup/anchors/{aid}/generate` | long_job | A new generation of the anchor (a new random seed unless given; the description shown in the panel). |
 | POST | `/api/cleanup/anchors/{aid}/import` | – | The user's own image as a new generation of the anchor (e.g |
 | GET | `/api/cleanup/anchors/{aid}/gens/{name}` | – | raw=1: Qwen-Image-2.1's whole picture saved next to the generation (the pasted one when there is none) |

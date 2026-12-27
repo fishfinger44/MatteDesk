@@ -117,7 +117,9 @@ viewer.canvas.addEventListener('wheel', (e) => panned.push(['wheel', e.deltaY]))
 
 // ---------------------------------------------------------------- scripts in index.html order
 const indexHtml = readFileSync(path.join(STATIC, 'index.html'), 'utf-8');
-const order = ['brushcore.js', 'brush.js', 'cleanup.js', 'cleanup3d.js', 'curves.js', 'cleanup3d_areas.js'].map((n) => indexHtml.indexOf(`/static/${n}"`));
+const at = (n) => indexHtml.indexOf(`/static/${n}"`);
+const order = ['brushcore.js', 'brush.js', 'cleanup.js', 'cleanup3d.js', 'cleanup3d_areas.js'].map(at);
+assert(at('curves.js') > 0 && at('curves.js') < at('roto.js') && at('curves.js') < at('cleanup3d_areas.js'), 'curves.js before the scripts that use it');
 assert(order.every((i) => i > 0) && order.join() === order.slice().sort((a, b) => a - b).join(), `script order in index.html: ${order}`);
 for (const n of ['brushcore.js', 'cleanup.js', 'cleanup3d.js', 'curves.js', 'cleanup3d_areas.js']) window.eval(readFileSync(path.join(STATIC, n), 'utf-8'));
 await wait();

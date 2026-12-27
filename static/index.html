@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/static/css/v4_a3_cutout.css">
   <link rel="stylesheet" href="/static/css/v4_a4_cleanup.css">
   <link rel="stylesheet" href="/static/css/v5_lamps.css">
+  <link rel="stylesheet" href="/static/css/v5_roto.css">
   <script src="/static/icon_hint.js"></script>
   <script src="/static/ui.js"></script>
   <script src="/static/i18n.js"></script>
@@ -225,6 +226,7 @@
 
       <!-- Keys lane + scrubbable timeline track -->
       <div class="timeline-track-container" id="timelineTrackContainer">
+        <div class="timeline-held" id="timelineHeld"></div><!-- held frames, static/held.js -->
         <div class="timeline-segs" id="timelineSegs" title="Odcinki kadru SAM 3.1; pomarańczowe = przedziały do przeliczenia. Klik = skok"></div>
         <div class="timeline-zones" id="timelineZones" title="Klucze aktywnej strefy (romby w kolorze strefy): klik = skok, PPM = usuń klucz; pasek = zakres między kluczami"></div>
         <canvas class="timeline-load" id="timelineLoad" height="3" title="Wczytanie klatek: zielone = plate i nakładka widoku gotowe, czerwone = jeszcze nie, szare = brak wyniku w klatce"></canvas>
@@ -581,8 +583,11 @@
   <script src="/static/mm_gpu.js"></script>
   <script src="/static/mergematte.js"></script>
   <script src="/static/finaltouch.js"></script>
+  <script src="/static/curves.js"></script>
+  <script src="/static/roto.js"></script>
   <script src="/static/stage0.js"></script>
   <script src="/static/exposure.js"></script>
+  <script src="/static/held.js"></script>
   <script src="/static/picture.js"></script>
   <script src="/static/plate_repair.js"></script>
   <script src="/static/depth.js"></script>
@@ -594,7 +599,6 @@
   <script src="/static/cleanup_anchors.js"></script>
   <script src="/static/cleanup_prompt.js"></script>
   <script src="/static/cleanup3d.js"></script>
-  <script src="/static/curves.js"></script>
   <script src="/static/cleanup3d_areas.js"></script>
   <script src="/static/cleanup3d_horizon.js"></script>
   <script src="/static/tips.js"></script>

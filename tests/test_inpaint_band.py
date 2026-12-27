@@ -147,6 +147,22 @@ def test_band_endpoints(band_app):
     assert cu.load_settings(work)["band_points"] == []
 
 
+def test_band_endpoint_one_whisker_per_key_2026_12_23(band_app):
+    c, work = band_app
+    pid = c.put("/api/cleanup/band/3", json={"x": 78, "y": 60}).json()["point"]
+    key = lambda f="3": cu.load_settings(work)["band_points"][0]["keys"][f]
+    c.put("/api/cleanup/band/3", json={"id": pid, "in": 6})
+    assert (key()["out"], key()["in"]) == (0.0, 6.0)
+    c.put("/api/cleanup/band/3", json={"id": pid, "x": 77, "y": 62})      # moved: the cut stays
+    assert (key()["out"], key()["in"]) == (0.0, 6.0)
+    c.put("/api/cleanup/band/3", json={"id": pid, "out": 15})
+    assert (key()["out"], key()["in"]) == (15.0, 0.0)
+    c.put("/api/cleanup/band_keys/7", json={"grow_px": -5})               # an inset slider: a new point starts on it
+    r = c.put("/api/cleanup/band/7", json={"x": 42, "y": 60}).json()
+    k = [p for p in cu.load_settings(work)["band_points"] if p["id"] == r["point"]][0]["keys"]["7"]
+    assert (k["out"], k["in"]) == (0.0, 5.0)
+
+
 def test_preview_lines_match_the_mask_and_are_fast():
     """2026-11-11: the preview lines without points come from one distance transform (constant time) – within 1.5 px
     of removal_mask's own edges, and not slower for a wide band."""

@@ -33,7 +33,7 @@
     if (!tip.done) { tip.done = true; for (const [key, t] of Object.entries(TIPS)) infoText(key, { html: esc(t) }); }
     return infoBtn(k);
   };
-  const A = { ctx: null, data: null, sel: null, seq: 0, promptT: null };
+  const A = { ctx: null, data: null, sel: null, seq: 0, promptT: null, open: null };
   const KIND = {
     main: ['★', 'główna', 'Kotwica główna: Qwen-Image-2.1 z opisu wspólnego; wzór dla kotwic podłączonych i referencja całego klipu'],
     linked: ['🔗', 'podłączona', 'Podłączona do głównej: Qwen-Image-2.1 przenosi wzór kotwicy głównej na tę klatkę'],
@@ -51,8 +51,12 @@
   // UI v4 (2026-12-04): the anchors are part of phase „2 · Wypełnienie” of step C1 (MD_CLEANUP.fillShown) – palette,
   // left-bar tools and timeline lane only there
   const fillOn = () => !!(window.MD_CLEANUP && (window.MD_CLEANUP.fillShown ?? window.MD_CLEANUP.c1Shown));
-  const on = () => !!(A.ctx && A.ctx.on && cleanMode() && (!window.MD_CLEANUP || fillOn()));
+  // simple Inpaint (user 2026-12-26): the run makes the anchors itself – the palette, its tools and timeline lane only on
+  // request („⚓ Pokaż kotwice” in „Zaawansowane”); a list the user has shaped is shown until they hide it
+  const isOpen = () => A.open ?? ((A.data ? A.data.anchors : (A.ctx && A.ctx.settings && A.ctx.settings.anchors)) || []).some((a) => a.auto !== true);
+  const on = () => !!(A.ctx && A.ctx.on && isOpen() && cleanMode() && (!window.MD_CLEANUP || fillOn()));
   const anchors = () => (A.data && A.data.anchors) || [];
+  const at = (f) => anchors().find((a) => (window.MD_HELD ? window.MD_HELD.frames(f) : [+f]).includes(a.frame)) || null;   // the anchor of f's picture (held frames)
   const byId = (id) => anchors().find((a) => a.id === id) || null;
   const chosen = (a) => a && (a.gens || []).find((g) => g.name === a.gen);
   // a generation's image: url = what the video model gets (Qwen-Image-2.1's raw picture with anchor_raw, else the pasted one)
@@ -69,7 +73,7 @@
   async function reload() {
     const info = window.MD_CLEANUP && window.MD_CLEANUP.info;
     const s = info && info.settings;
-    if (!s || !['h3', 'vace', 'ltx'].includes(s.model) || s.anchor !== 'frame') { A.data = null; draw(); return; }
+    if (!s || !['h3', 'vace', 'ltx'].includes(s.model) || s.anchor !== 'frame' || (!isOpen() && !(s.anchors || []).length)) { A.data = null; draw(); return; }
     const seq = ++A.seq;
     try { const d = await api('GET', '/api/cleanup/anchors'); if (seq === A.seq) set(d); }
     catch (e) { if (seq === A.seq) { A.data = null; draw(); } }
@@ -265,8 +269,9 @@
   function draw() {
     const pal = palEl(); const box = $('cuAncBody');
     // open only with the anchors on („Kotwice” of the Inpaint palette, user 2026-12-22)
-    const palShow = !!(A.ctx && A.ctx.h3 && A.ctx.anchor !== 'none' && c1());
+    const palShow = !!(A.ctx && A.ctx.h3 && A.ctx.anchor !== 'none' && isOpen() && c1());
     const show = on() && c1() && A.data;
+    const ob = $('cuAncOpen'); if (ob) ob.textContent = isOpen() ? '⚓ Ukryj kotwice' : '⚓ Pokaż kotwice';
     if (pal) {
       pal.style.display = palShow ? '' : 'none';
       const en = $('cuAncEng'); if (en) en.textContent = ENG();
@@ -616,11 +621,12 @@
   }
 
   window.MD_CU_ANCHORS = {
-    render(ctx) { A.ctx = ctx; wire(); if (ctx.on && !A.data) reload(); else draw(); },
+    render(ctx) { if (A.ctx && A.ctx.target !== ctx.target) { A.open = null; A.data = null; } A.ctx = ctx; wire(); if (ctx.on && !A.data) reload(); else draw(); },
+    toggle() { A.open = !isOpen(); if (A.open && !A.data) reload(); else draw(); },
     reload,
     // 🔑✕ / Delete on the timeline in Cleanup (objects.js): the anchor of this frame, with the same warning as 🗑
-    hasAt: (f) => !!(on() && anchors().some((a) => a.frame === +f)),
-    deleteAt: (f) => { const a = anchors().find((x) => x.frame === +f); return a ? removeAnchor(a.id) : null; },
+    hasAt: (f) => !!(on() && at(f)),
+    deleteAt: (f) => { const a = at(f); return a ? removeAnchor(a.id) : null; },
     redraw: () => draw(),
     promptChanged() { /* the main anchor has no field of its own (its description = the Inpaint palette's) */ },
     transition: () => !!(A.data && A.data.transition),   // own / original anchors: the Inpaint palette shows the clip prompt

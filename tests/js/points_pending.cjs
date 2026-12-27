@@ -29,7 +29,7 @@ const deps = { S, api, status: nop, toast: nop, renderKeysLane: nop, renderKeyLi
   updatePointsBox: nop, invalidateFrame: nop, loadStages: async () => {}, plateSize: () => [100, 100], $: () => null,
   V: () => ({ render: nop, uiConfirm: async () => true }), window: {}, document: {}, STN: String, ST: {} };
 const A = new Function(...Object.keys(deps), `${code}
-  return { loadKeys, deleteKeyAt, rememberPoints, undoPoints, markPoints, clearPoints, flushPoints, switchPointDrafts, pendingPointFrames };`)(...Object.values(deps));
+  return { loadKeys, deleteKeyAt, rememberPoints, undoPoints, markPoints, clearPoints, flushPoints, switchPointDrafts, pendingPointFrames, kp, computePoints };`)(...Object.values(deps));
 const add = (f) => { A.rememberPoints(f); (S.points[f] = S.points[f] || []).push([10, 10, 1]); A.markPoints(f); };
 const pick = async (o) => { S.obj = o; A.switchPointDrafts(); S.keys = []; await A.loadKeys(); };
 
@@ -63,5 +63,21 @@ const pick = async (o) => { S.obj = o; A.switchPointDrafts(); S.keys = []; await
   assert.deepStrictEqual(A.pendingPointFrames(), []);
   await pick('puppet');
   assert.deepStrictEqual(A.pendingPointFrames(), [33]);
+  // held frames (user 2026-12-26): F50–51 = one picture, the REAL key rule of static/held.js – one set of points, one key
+  const hs = fs.readFileSync(path.join(__dirname, '..', '..', 'static', 'held.js'), 'utf-8').replace(/\r\n/g, '\n');
+  const i = hs.indexOf('  const frames = (f) => {'), j = hs.indexOf('  // the dialog (plate_repair.js)', i);
+  assert(i > 0 && j > i, 'key rule not found in held.js');
+  const MD_HELD = new Function('H', `${hs.slice(i, j)}; return { frames, key, marks };`)({ active: true, groups: [[50, 51]] });
+  deps.window.MD_HELD = MD_HELD;
+  onPost = null;
+  await A.loadKeys();
+  add(A.kp(51)); assert.strictEqual(A.kp(50), 51, 'a draft placed on one copy is the draft of the other');
+  await A.computePoints(50);
+  assert(calls[calls.length - 2].endsWith('/points/51') || calls.some((c) => c === 'POST /api/object/puppet/points/51'), 'computed as one key');
+  assert(!calls.some((c) => c.endsWith('/points/50')), 'no second key in the group');
+  assert.strictEqual(await A.deleteKeyAt(50), true);
+  assert(calls.includes('DELETE /api/object/puppet/keys/51?confirm=true'), 'deleted from the other copy');
+  assert.deepStrictEqual(MD_HELD.marks([40, 51]), [{ f: 40, of: 40 }, { f: 50, of: 51 }, { f: 51, of: 51 }]);
+  assert.deepStrictEqual([MD_HELD.key(51, (x) => ({ 50: 'b', 51: 'a' })[x]), MD_HELD.key(51, () => false), MD_HELD.key(51, () => false, true)], [50, 51, 50]);
   console.log('OK points pending');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

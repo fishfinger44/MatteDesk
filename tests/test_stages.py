@@ -22,7 +22,7 @@ def test_stage_progression_and_staleness(tmp_path):
     store = ObjectStore(work)
     store.create("obj", ["puppet"])
     assert _st(store, work) == {"detect": "todo", "crops": "locked", "core": "locked", "cotracker": "locked",
-                                "matanyone": "locked", "videomama": "locked", "vitmatte": "locked", "final": "locked", "ltx": "locked", "final_touch": "locked",
+                                "matanyone": "locked", "videomama": "locked", "vitmatte": "locked", "final": "locked", "ltx": "locked", "final_touch": "locked", "roto": "locked",
                                 "export": "locked"}
     with pytest.raises(ValueError, match="Wykryj"):
         require(store, "obj", work, "core")

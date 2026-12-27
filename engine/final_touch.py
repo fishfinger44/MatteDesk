@@ -74,6 +74,21 @@ def ft_path(obj_dir: Path) -> Path:
 
 
 def load(obj_dir: Path) -> Dict[str, Any]:
+    """The corrections as they act. Held frames (engine/held.py): every copy of a picture carries the strokes of the copy
+    corrected last; `held` = the groups. What is on disk = `stored` (the only thing to be saved)."""
+    d = stored(obj_dir)
+    from engine.held import object_pictures
+    P = object_pictures(obj_dir)
+    d["held"] = P.groups
+    if P and d["frames"]:
+        t = d.get("times") or {}
+        when = {int(f): t.get(f) for f in d["frames"]}
+        d["frames"] = {str(f): d["frames"][str(P.source(k, keyed=when))] for k in when for f in P.frames_with(k)}
+        d["frames"] = {f: s for f, s in d["frames"].items() if s}
+    return d
+
+
+def stored(obj_dir: Path) -> Dict[str, Any]:
     try:
         d = json.loads(ft_path(obj_dir).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -115,19 +130,27 @@ def clean_stroke(s: Dict[str, Any]) -> Dict[str, Any]:
 
 def set_frame(obj_dir: Path, f: int, strokes: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     """Replace the strokes of frame f (an empty list removes the frame's corrections)."""
-    d = load(obj_dir)
+    from engine.held import object_pictures
+    d = stored(obj_dir)
     cl = [clean_stroke(s) for s in strokes]
-    if cl:
-        d["frames"][str(int(f))] = cl
+    f, t = int(f), d.setdefault("times", {})
+    # held frames: the other copies keep what they had on disk, but this newer list acts – an empty one too
+    others = [x for x in object_pictures(obj_dir).frames_with(f) if x != f and d["frames"].get(str(x))]
+    if cl or others:
+        d["frames"][str(f)] = cl
+        # always later than the other corrections: the Windows clock stands still for ~15 ms
+        t[str(f)] = f"{max([time.time()] + [float(x) + 1e-5 for x in t.values()]):.6f}"
     else:
-        d["frames"].pop(str(int(f)), None)
-    return save(obj_dir, d)
+        d["frames"].pop(str(f), None)
+        t.pop(str(f), None)
+    save(obj_dir, d)
+    return load(obj_dir)
 
 
 def set_base(obj_dir: Path, source: Optional[str], run: Optional[str] = None) -> Dict[str, Any]:
     if source is not None and source not in BASE_SOURCES:
         raise ValueError(f"source: {' | '.join(BASE_SOURCES)}")
-    d = load(obj_dir)
+    d = stored(obj_dir)
     d["base"] = {"source": source, "run": run if source == "version" else None}
     return save(obj_dir, d)
 
@@ -136,7 +159,7 @@ def set_nuke_mode(obj_dir: Path, mode: str) -> Dict[str, Any]:
     """How the object's corrections go to Nuke (NUKE_MODES); the alpha of the app never changes."""
     if mode not in NUKE_MODES:
         raise ValueError(f"nuke_mode: {' | '.join(NUKE_MODES)}")
-    d = load(obj_dir)
+    d = stored(obj_dir)
     d["nuke_mode"] = mode
     return save(obj_dir, d)
 
@@ -163,7 +186,7 @@ def clean_finish(fin: Dict[str, Any]) -> Dict[str, float]:
 
 def set_finish(obj_dir: Path, fin: Dict[str, Any]) -> Dict[str, Any]:
     """Merge finish values into the object's Final Touch."""
-    d = load(obj_dir)
+    d = stored(obj_dir)
     d["finish"] = {**d["finish"], **clean_finish(fin)}
     return save(obj_dir, d)
 
@@ -344,6 +367,15 @@ def apply(obj_dir: Path, f: int, base: np.ndarray, d: Optional[Dict[str, Any]] =
     if strokes:
         h, w = base.shape[:2]
         base = compose(base, layer(strokes, w, h))
+    g = next(((a, b) for a, b in d.get("held") or () if a <= int(f) <= b), None)
+    if g and float((d.get("finish") or {}).get("mb_strength") or 0.0) > 0.0:
+        # the motion blur of a held picture: against the pictures before and after the group, the same in every copy
+        ctx = ctx if ctx is not None else context()
+        if ctx and ctx.get("gray"):
+            gray, (a, b) = ctx["gray"], g
+            ctx = {**{k: v for k, v in ctx.items() if k != "cache"}, "gray": lambda x: gray(x if x <= a else x + b - a),
+                   "cache_dir": Path(obj_dir) / "mb_cache" / f"held_{a}_{b}"}
+            f = a
     if ctx is not None and not ctx.get("cache_dir"):
         ctx = {**ctx, "cache_dir": Path(obj_dir) / "mb_cache"}   # per-object cache of the motion blur's velocity / map
     return finish_alpha(base, d.get("finish") or {}, f, ctx)
@@ -410,7 +442,7 @@ def set_merge_matte(obj_dir: Path, on: Optional[bool] = None, knobs: Optional[Di
     unknown curve ids → ValueError); reset = "default" | "sh010" replaces all knobs by a preset."""
     from engine import log_curves as lc
     from engine.merge_matte_nk import ENUM_KNOBS, KNOB_DEFAULTS, KNOB_FIELD_RANGES as KNOB_RANGES, PRESET_SH010   # typed values may pass the slider
-    d = load(obj_dir)
+    d = stored(obj_dir)
     cur = merge_matte_settings(d)
     k = dict(cur["knobs"])
     if reset:

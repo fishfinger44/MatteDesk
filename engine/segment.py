@@ -145,7 +145,9 @@ class CorePropagator:
                  interval_engines: Optional[Dict[str, str]] = None, soft: bool = False,
                  old_core: Optional[Dict[int, np.ndarray]] = None, deltas: Optional[Dict[int, np.ndarray]] = None,
                  region_fn: Optional[Callable[[int, Sequence[int], np.ndarray], Tuple[Dict[int, np.ndarray], Dict[str, Any]]]] = None,
-                 region_only: bool = True):
+                 region_only: bool = True, frame_of: Callable[[int], int] = int):
+        """`frame_of`: plate frame of a number, only for the progress texts (held frames: the numbers are pictures)."""
+        self.frame_of = frame_of
         self.soft = bool(soft)            # also collect SAM3 soft probabilities (runner.track(..., soft=True))
         self._last_soft: Dict[int, np.ndarray] = {}
         # Z21: a recomputed interval whose keys are `correction` keys changes the core only in the tracked region of
@@ -360,7 +362,7 @@ class CorePropagator:
             self.params = {**self.params, "interval_engine": self._engine}
             digest = self._hash(None if a is None else (a, keys[a]), None if b is None else (b, keys[b]), (lo, hi))
             span_frames = list(range(lo, hi + 1))
-            label = f"Propagacja rdzenia: przedział {n_done + 1}/{len(spans)} (kl. {lo}–{hi})"
+            label = f"Propagacja rdzenia: przedział {n_done + 1}/{len(spans)} (kl. {self.frame_of(lo)}–{self.frame_of(hi)})"
             # done / total in FRAMES (the job window shows them as frames): with one key the run has 2 intervals and
             # "2/2" read as "only two frames computed" (Woman2, 2026-10-26)
             f_done = lo - frames[0] + (a is not None)   # the start key was counted with the previous interval
@@ -471,14 +473,15 @@ class CorePropagator:
                   ) -> Tuple[Dict[int, np.ndarray], Dict[int, float]]:
         from engine.comfy_io import progress_prefix
         step = getattr(self, "_step", None) or (lambda d: None)
+        n = self.frame_of
         self._soft_part: Dict[int, np.ndarray] = {}
         if a is not None and b is not None:
-            step(f"w przód {a}→{b}")
-            with progress_prefix(f"Rdzeń w przód F{a}→F{b}"):
+            step(f"w przód {n(a)}→{n(b)}")
+            with progress_prefix(f"Rdzeń w przód F{n(a)}→F{n(b)}"):
                 fwd = self._run(a, b, keys[a])
             sf = dict(self._last_soft)
-            step(f"wstecz {b}→{a}")
-            with progress_prefix(f"Rdzeń wstecz F{b}→F{a}"):
+            step(f"wstecz {n(b)}→{n(a)}")
+            with progress_prefix(f"Rdzeń wstecz F{n(b)}→F{n(a)}"):
                 bwd = self._run(b, a, keys[b])
             sb = dict(self._last_soft)
             empty = np.zeros((self.h, self.w), bool)
@@ -506,12 +509,12 @@ class CorePropagator:
             return out, ious
         empty = np.zeros((self.h, self.w), bool)
         if a is None:  # before the first key: backward only
-            step(f"wstecz {b}→{lo}")
-            with progress_prefix(f"Rdzeń wstecz F{b}→F{lo}"):
+            step(f"wstecz {n(b)}→{n(lo)}")
+            with progress_prefix(f"Rdzeń wstecz F{n(b)}→F{n(lo)}"):
                 part = self._run(b, lo, keys[b])
         else:
-            step(f"w przód {a}→{hi}")
-            with progress_prefix(f"Rdzeń w przód F{a}→F{hi}"):
+            step(f"w przód {n(a)}→{n(hi)}")
+            with progress_prefix(f"Rdzeń w przód F{n(a)}→F{n(hi)}"):
                 part = self._run(a, hi, keys[a])
         if self.soft:
             self._soft_part = dict(self._last_soft)

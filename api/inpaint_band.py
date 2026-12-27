@@ -115,7 +115,7 @@ class BandPointRequest(BaseModel):               # PUT /api/cleanup/band/{frame}
     x: Optional[float] = None                    # position in this frame (full-frame px); absent = where it is now
     y: Optional[float] = None
     out: Optional[float] = None                  # yellow whisker (px): how far the patch reaches out of the object there
-    in_: Optional[float] = Field(None, alias="in")   # ignored (outer side only), kept for the editor
+    in_: Optional[float] = Field(None, alias="in")   # blue whisker (px): how deep the patch is cut into the object there; a key has one whisker, out OR in
     ang: Optional[float] = None                  # tilt of the whisker, degrees
 
 
@@ -170,7 +170,8 @@ def make(*, STATE, plate_size, cleanup, long_job=None):
         work, _m = cleanup["need"]()
         s = cu.load_settings(work)
         g, sf = cu.band_at(s, int(frame))
-        keys = dict(s.get("band_keys") or {})
+        same = {str(f) for f in cleanup["pictures"]().frames_with(int(frame))}     # held frames: one key per picture
+        keys = {k: v for k, v in (s.get("band_keys") or {}).items() if k not in same}
         keys[str(int(frame))] = {"grow_px": g if req.grow_px is None else float(req.grow_px),
                                  "soft_px": sf if req.soft_px is None else float(req.soft_px)}
         s["band_keys"] = keys
@@ -229,9 +230,18 @@ def make(*, STATE, plate_size, cleanup, long_job=None):
         b = IB.band({**s, **params})
         st = _edit(lambda: IB.state(s, int(frame), ra, b))
         so, si = b.scales
-        pts, pid = _edit(lambda: put_point(band_points(params), int(frame), {q["id"]: q for q in st["points"]},
-                                           st["defaults"], so, si, id=req.id, x=req.x, y=req.y, out=req.out,
-                                           in_=req.in_, ang=req.ang, max_angle=IB.FULL_TURN_DEG))
+        cur = {q["id"]: q for q in st["points"]}
+        out, in_ = req.out, req.in_
+        if (out or 0) > 0:                       # the patch has one edge: the whisker just set, the other one goes
+            in_ = 0.0
+        elif (in_ or 0) > 0:
+            out = 0.0
+        elif out is None and in_ is None and req.id in cur:   # moved between a yellow and a blue key: the edge shown now
+            net = float(cur[req.id]["out"]) - float(cur[req.id]["in"])
+            out, in_ = max(0.0, net), max(0.0, -net)
+        pts, pid = _edit(lambda: put_point(band_points(params), int(frame), cur,
+                                           st["defaults"], so, si, id=req.id, x=req.x, y=req.y, out=out,
+                                           in_=in_, ang=req.ang, max_angle=IB.FULL_TURN_DEG))
         _save(work, s, {**params, "band_points": pts})
         s = cu.load_settings(work)
         return {"success": True, "point": pid, "band": _edit(lambda: IB.state(s, int(frame), ra))}
@@ -242,6 +252,7 @@ def make(*, STATE, plate_size, cleanup, long_job=None):
         ends) and where the soft edge ends – the geometry of the mask itself (engine/cleanup.removal_mask)."""
         _work, s, rm = _loaders()
         ra = (lambda k: [fn(int(k)) for fn in rm])
+        frame = cu.source_of(rm)(int(frame))                     # held frames: the band of the picture, not of the copy
         s = cu.at_override(s, grow_px, soft_px, int(frame))      # unsaved values win in this frame; else its keys
         g, sf = cu.band_at(s, int(frame))
         pf = IB.points_fn(s, ra)
@@ -258,7 +269,7 @@ def make(*, STATE, plate_size, cleanup, long_job=None):
         # preview's light-blue area = what the model draws, band included)
         lim = None if s.get("gen_band") else lim_m
         # the engine's mask of this frame (user 2026-11-16): ±2 frames, MiniMax-H3 its whole latent token
-        wf = list(cleanup["work_frames"]())
+        wf = sorted({cu.source_of(rm)(f) for f in cleanup["work_frames"]()})
         mf = cu.model_frames(s.get("model"), int(frame), wf) if lim_m is not None else [int(frame)]
         lal = [a for k in mf for a in sal(k)] if mf != [int(frame)] else None
         L = _edit(lambda: IB.lines(al, g, sf, pf(int(frame)) if pf else None, scale, lim, limit_alphas=lal,

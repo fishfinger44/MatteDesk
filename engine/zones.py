@@ -319,6 +319,11 @@ def follow_transforms(z: Zone, frames: Sequence[int], cores: Dict[int, np.ndarra
     pts = (_object_points(z, cores.get(z.frame), n=LOCAL_POINTS if local else 48, margin=60 if local else 40,
                           exclude=point_exclude)
            if tracker is not None and tracker_frames is not None else None)
+    stroke = False
+    if tracker is not None and tracker_frames is not None and (z.params or {}).get("source") == "brush":
+        sp = _stroke_points(z, cores.get(z.frame), point_exclude, have=pts is not None, n=LOCAL_POINTS if local else 48)
+        if sp is not None:
+            pts, stroke = sp, True
     if pts is not None and local:
         # local mode: every frame keeps the point tracks (warped per pixel); the rigid fit is only the fallback
         imgs, scale = tracker_frames()
@@ -332,6 +337,9 @@ def follow_transforms(z: Zone, frames: Sequence[int], cores: Dict[int, np.ndarra
             M = None
             if vis.sum() >= 6:
                 M, inl = cv2.estimateAffinePartial2D(pts[vis], dst[vis], method=cv2.RANSAC, ransacReprojThreshold=3.0)
+            if M is None and stroke:      # the painted thing is hidden here: CoTracker3's own estimate, not the core bbox
+                mv = np.median(dst - pts, axis=0)
+                M = np.array([[1, 0, mv[0]], [0, 1, mv[1]]], np.float32)
             out[f] = LocalWarp(pts=pts.astype(np.float32), dst=dst, vis=vis,
                                fallback=(M if M is not None else fallback[f]).astype(np.float32))
         return out
@@ -351,9 +359,41 @@ def follow_transforms(z: Zone, frames: Sequence[int], cores: Dict[int, np.ndarra
                                                      ransacReprojThreshold=3.0)
                 if M is not None and (inl is None or inl.sum() < 0.5 * vis.sum()):
                     M = None
+            if M is None and stroke:
+                mv = np.median(res.tracks[i] / scale - pts, axis=0)
+                M = np.array([[1, 0, mv[0]], [0, 1, mv[1]]], np.float32)
             out[f] = M.astype(np.float32) if M is not None else fallback[f]
         return out
     return fallback
+
+
+STROKE_FRONT_SHARE = 0.3       # a Remove stroke with this share of its area on an object in front follows that object
+
+
+def _stroke_points(z: Zone, core: Optional[np.ndarray], front: Optional[np.ndarray], have: bool,
+                   n: int = 48) -> Optional[np.ndarray]:
+    """Points on the PAINTED thing for a stage-2 brush stroke (user report 2026-12-23, SH180_080: a Remove stroke on the
+    rig in front of the puppet got no point – the front object is excluded – and silently followed the core's bbox,
+    which jumps 400 px when the rig leaves the mask). None = keep the object's points (`have`).
+    A Remove stroke lying on a front object -> points on that object under the stroke; no object points at all -> the
+    core under the stroke (Remove), else the stroke itself (without the front object where that leaves enough)."""
+    if core is None:
+        return None
+    drawn = zone_mask_at(z, core.shape)
+    area = int(drawn.sum())
+    if area < 12:
+        return None
+    on_front = drawn & front if front is not None else None
+    if z.mode == "remove" and on_front is not None and int(on_front.sum()) >= max(12, STROKE_FRONT_SHARE * area):
+        m = on_front
+    elif have:
+        return None
+    else:
+        free = drawn & ~front if front is not None else drawn
+        m = next((c for c in ((free & core) if z.mode == "remove" else free, free) if int(c.sum()) >= 12), drawn)
+    ys, xs = np.nonzero(m)
+    idx = np.linspace(0, len(xs) - 1, min(n, len(xs))).astype(int)
+    return np.column_stack([xs[idx], ys[idx]]).astype(np.float32)
 
 
 def _object_points(z: Zone, core: Optional[np.ndarray], n: int = 48, margin: int = 40,

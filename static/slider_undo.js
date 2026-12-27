@@ -17,7 +17,8 @@
   const ctxKey = () => { try { return (API.ctx && API.ctx()) || ''; } catch (e) { return ''; } };
   const stack = (k) => { if (!stacks.has(k)) stacks.set(k, { undo: [], redo: [] }); return stacks.get(k); };
   const isRange = (el) => el instanceof HTMLInputElement && el.type === 'range';
-  const tracked = (el) => el instanceof HTMLInputElement && !el.disabled && (isRange(el)
+  const ownUndo = (el) => { const r = isRange(el) ? el : el.parentElement && el.parentElement.querySelector('input[type=range]'); return !!(r && r.dataset.ownUndo); };   // data-own-undo: its panel undoes it
+  const tracked = (el) => el instanceof HTMLInputElement && !el.disabled && !ownUndo(el) && (isRange(el)
     || (el.type === 'number' && !!el.parentElement && !!el.parentElement.querySelector('input[type=range]')));
 
   // panels re-render: find the element again by id, or by its position under the nearest ancestor with an id / data-*

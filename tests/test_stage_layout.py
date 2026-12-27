@@ -36,9 +36,9 @@ def test_stage_layout_brush_matanyone_export(proj):
     st, d = _steps(api)
     # right after the core: export open, CoTracker optional (done), MatAnyone to do, ViTMatte open on the mask 1+2
     # 4 = VideoMaMa, 7 = LTX Alpha-Gen (2026-10-16), 8 = Final Touch (2026-10-22, optional, no model)
-    assert [s["n"] for s in d["steps"]] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert [s["n"] for s in d["steps"]] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     assert st == {"sam3": "done", "cotracker": "done", "matanyone": "todo", "videomama": "todo", "vitmatte": "todo", "final": "todo",
-                  "ltx": "todo", "final_touch": "done", "export": "todo"}
+                  "ltx": "todo", "final_touch": "done", "roto": "done", "export": "todo"}
     assert "etap opcjonalny" in next(s for s in d["steps"] if s["id"] == "cotracker")["why"]
 
     # a brush correction (stage 2): "+" just above the object in the start frame, an empty key (end) in the last frame

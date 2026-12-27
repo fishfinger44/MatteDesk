@@ -8,6 +8,8 @@ used by engine/sapiens2.py. Standalone on purpose: imports only numpy, torch and
 
     <py> sapiens2_worker.py --check [model_id ...]   -> "ok <device> cached=<ids in the HF cache>" (exit 0) or error (1)
     <py> sapiens2_worker.py --download <model_id>    -> fetches the weights into the Hugging Face cache (1.63 GB)
+    <py> sapiens2_worker.py --serve <pose model>     -> the same loop, a request also has "box": [x, y, w, h] = the person in in.npy;
+        out.npy: (308, 3) float32 x, y (pixels of in.npy), score - Sapiens2-pose (engine/roto_parts.py)
     <py> sapiens2_worker.py --serve <model_id>       -> request loop, one JSON line per request on stdin:
         {"x": "<in.npy>", "out": "<out.npy>"}  ->  {"ok": true, "device": "cuda", "dtype": "float16", "load_seconds": 3.4}
                                                    {"ok": false, "error": "..."}
@@ -124,17 +126,52 @@ class _Model:
         return cls.astype(np.float32)
 
 
+class _Pose:
+    """Sapiens2-pose: the joints of one person."""
+
+    def __init__(self, model_id):
+        self.model_id = model_id
+        self.model = self.proc = None
+        self.device = self.dtype = "fake" if FAKE else None
+        self.load_seconds = 0.0
+
+    def forward(self, x, box):
+        import numpy as np
+        if FAKE:                             # all joints in the middle of the box
+            return np.tile(np.array([box[0] + box[2] / 2, box[1] + box[3] / 2, 1.0], np.float32), (308, 1))
+        import torch
+        from PIL import Image
+        if self.model is None:
+            from transformers import AutoImageProcessor, Sapiens2ForPoseEstimation
+            t0 = time.time()
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+            dt = torch.float16 if self.device == "cuda" else torch.float32
+            self.proc = AutoImageProcessor.from_pretrained(self.model_id)
+            self.model = Sapiens2ForPoseEstimation.from_pretrained(self.model_id, dtype=dt).eval().to(self.device)
+            self.dtype = str(dt).replace("torch.", "")
+            self.load_seconds = time.time() - t0
+        im = Image.fromarray(np.round(np.clip(x, 0, 1) * 255).astype(np.uint8))
+        boxes = [[[float(v) for v in box]]]
+        i = self.proc(im, boxes=boxes, return_tensors="pt")
+        with torch.inference_mode():
+            o = self.model(pixel_values=i["pixel_values"].to(self.device, next(self.model.parameters()).dtype))
+            o.heatmaps = o.heatmaps.float()
+            r = self.proc.post_process_pose_estimation(o, boxes=boxes)[0][0]
+        return np.concatenate([r["keypoints"].cpu().numpy(), r["scores"].cpu().numpy()[:, None]], 1).astype(np.float32)
+
+
 def _serve(model_id):
     import numpy as np
+    pose = "pose" in os.path.basename(str(model_id).replace("\\", "/").rstrip("/")).lower()
 
     def make():
-        m = _Model(model_id)
+        m = _Pose(model_id) if pose else _Model(model_id)
 
         def handle(req, ask):
             x = np.load(req["x"])
             if x.ndim != 3 or x.shape[2] != 3:
                 raise ValueError(f"wejście musi być (H, W, 3) RGB, jest {x.shape}")
-            np.save(req["out"], m.forward(x.astype(np.float32)))
+            np.save(req["out"], m.forward(x.astype(np.float32), *([req["box"]] if pose else [])))
             return {"device": m.device, "dtype": m.dtype, "load_seconds": round(m.load_seconds, 3)}
         return handle
     return _wp.serve(make)

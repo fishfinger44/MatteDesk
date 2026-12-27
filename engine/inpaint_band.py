@@ -8,7 +8,9 @@ the editor static/bandpoints.js (owner „c1”), the mask itself engine/cleanup
 The C1 patch of a frame:
   base  = the removed objects (alpha > 0.02)
   band  = outside the base within out(x) of it; out = „Pas na zewnątrz” (`grow_px`), shaped along the outline by the
-          band points (yellow whisker); the patch is 1 there – it must cover the whole object, so there is NO inset
+          band points (yellow whisker); the patch is 1 there
+  inset = „Wcięcie łaty” (user 2026-12-23) = a negative `grow_px`: the patch has ONE edge, it lies outside OR inside the
+          outline; a point's blue whisker cuts the patch in locally (e.g. where a rig touches the actor)
   edge  = „Wtopienie zewnętrzne” (`soft_px`): the patch falls to 0 over that many px OUTSIDE the band
 Without points the mask is bit for bit the one before the band (elliptic dilation by grow_px + the outward ramp).
 
@@ -66,7 +68,7 @@ def points_fn(s: Optional[Dict[str, Any]], remove_alphas: Alphas) -> Optional[Ca
     def at(f: int):
         g = cu.band_at(s, int(f))[0]
         k = g / ref if g >= 0 else 1.0                 # a negative band in that frame: the raw whiskers
-        return [(p[0], p[1], p[2] * k, p[3] * k) + tuple(p[4:]) for p in raw(int(f))]
+        return [(p[0], p[1], p[2] * k, p[3]) + tuple(p[4:]) for p in raw(int(f))]   # the cut is never scaled
     return at
 
 
@@ -75,7 +77,10 @@ def state(s: Dict[str, Any], frame: int, remove_alphas: Alphas, b=None) -> Dict[
     from engine.bandedit import state_points
     from engine.cleanup3d.band import positions
     b = b if b is not None else band(s)
-    defaults = {"out": max(0, int(round(b.out_px))), "in": 0}
+    from engine import cleanup as cu
+    g = cu.band_at(s, int(frame))[0] if s.get("band_keys") else b.out_px
+    # a new point starts on the band's edge as it is there: outside = the yellow whisker, an inset = the blue one
+    defaults = {"out": 0 if g < 0 else max(0, int(round(b.out_px))), "in": max(0, int(round(-g)))}
     if not b.band_points:
         return {"frame": int(frame), "points": [], "defaults": defaults}
     ca = core_at(remove_alphas)
@@ -109,13 +114,13 @@ def lines(alphas: Sequence[np.ndarray], grow_px: float, soft_px: float,
         pts = [((p[0]) * scale, (p[1]) * scale, p[2] * scale, p[3] * scale) + tuple(p[4:]) for p in pts] if pts else None
     hard = np.max(np.stack(al), axis=0) > 0.02
     if grow_px < 0:   # erode (2026-11-15): removal_mask's own geometry (local band points too)
-        solid = cu.removal_mask(al, grow_px * scale, 0.0, pts) > 0.5
-        full = cu.removal_mask(al, grow_px * scale, soft_px * scale, pts) > 0.0 if soft_px > 0 else None
+        solid = cu.removal_mask(al, grow_px * scale, 0.0, pts, scale) > 0.5
+        full = cu.removal_mask(al, grow_px * scale, soft_px * scale, pts, scale) > 0.0 if soft_px > 0 else None
         L = bandsys.preview_lines((hard & ~solid) | (solid & ~hard), None, full)
         L["band_contours"] = bandsys.contours(solid, cv2.RETR_CCOMP)
     elif pts:   # band points: removal_mask's per-pixel widths (already a distance transform)
-        solid = cu.removal_mask(al, grow_px * scale, 0.0, pts) > 0.5
-        full = cu.removal_mask(al, grow_px * scale, soft_px * scale, pts) > 0.0 if soft_px > 0 else None
+        solid = cu.removal_mask(al, grow_px * scale, 0.0, pts, scale) > 0.5
+        full = cu.removal_mask(al, grow_px * scale, soft_px * scale, pts, scale) > 0.0 if soft_px > 0 else None
     else:     # the same band from ONE distance transform – constant time; removal_mask's elliptic dilate grows with the
         # band² (user 2026-11-11: „pasy odświeżają się wolno” – 1.1 s at 120 px); the lines differ by < 1 px
         g, sf = float(grow_px) * scale, float(soft_px) * scale

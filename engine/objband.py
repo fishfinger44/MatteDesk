@@ -445,15 +445,18 @@ INPAINT_KEY = "c1"   # owner key / tracking owner of the C1 band (static/bandpoi
 
 def inpaint_band(s: Optional[Dict[str, Any]]) -> BandSettings:
     """The band of Cleanup step C1 „Inpaint” (user decision 2026-11-11): an instance of the one model, OUTER SIDE ONLY,
-    owned by the cleaned thing (its own values in the cleanup settings, engine/cleanup.PER_TARGET – never the object band,
+    except the points' blue whisker, owned by the cleaned thing (its own values in the cleanup settings, engine/cleanup.PER_TARGET – never the object band,
     no shared / detach, no copy). Base mask = the removed objects (alpha > 0.02); out = „Pas na zewnątrz” (`grow_px`:
     the patch is solid that far out), outer feather = „Wtopienie zewnętrzne” (`soft_px`: the soft edge OUTSIDE the band –
     the patch has to cover the object fully, so the ramp never eats into the band; engine/cleanup.removal_mask), no inset
-    (in_px 0). The points (`band_points`, set against `band_ref_out`) widen / narrow the band locally; the slider scales
-    their widths (`scales`)."""
+    (in_px 0; „Wcięcie w rdzeń” = a negative `grow_px`, the patch has ONE edge). The points (`band_points`, set against
+    `band_ref_out`) widen / narrow the band locally; the slider scales their outer widths (`scales`). A key has one
+    whisker: yellow (out) or blue (in = the patch cut in there, 2026-12-23); an older key with both = the yellow one."""
     from engine.bandmap import band_points
     s = s or {}
     pts = band_points({"band_points": s.get("band_points")}) if s.get("band_points") else []
+    one = lambda k: {**k, "in": 0.0} if float(k.get("out") or 0) > 0 and float(k.get("in") or 0) > 0 else k
+    pts = [{**p, "keys": {f: one(k) for f, k in p["keys"].items()}} for p in pts]
     return BandSettings(float(s.get("grow_px") or 0.0), 0.0, 0.0, float(s.get("soft_px") or 0.0), pts,
                         s.get("band_ref_out"), s.get("band_ref_in"), INPAINT_KEY, False, INPAINT_KEY)
 

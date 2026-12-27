@@ -353,7 +353,7 @@ BR.init(hooks); assert(BR.ready, 'brush init');
 for (const id of ['b2List', 'b2Track', 'b2EmptyKey', 'b2DelKey', 'b2Apply', 'b2Info']) assert($(id), `brush id ${id}`);
 S.stage = ST.BRUSH; S.tool = 'none';
 for (const z of Object.values(srv.zones)) delete srv.zones[z.zone_id];
-await BR.load(); await ZN.load();
+BR.reset(); await BR.load(); await ZN.load();   // as objects.js loadObject
 assert($('b2List').textContent.includes('brak poprawek'), 'brush: empty list text');
 // a. first "+" stroke at F110 -> new brush zone (criterion all, mode add, source brush, local tracking)
 calls.length = 0;
@@ -398,7 +398,7 @@ assert(empt.length === 1 && empt[0][1].includes(zAdd.zone_id) && !empt[0][2].pol
 // g. drawing in stage 2 (keys + propagated regions) does not throw; the lane shows the keys of the active layer (F110, F120, F130)
 BR.draw(window.HTMLCanvasElement.prototype.getContext(), fakeImg, 0.5, 120);
 BR.draw(window.HTMLCanvasElement.prototype.getContext(), fakeImg, 0.5, 125);
-assert($('timelineBrush') && $('timelineBrush').querySelectorAll('.zone-key').length === 3, `brush lane diamonds: ${$('timelineBrush') && $('timelineBrush').querySelectorAll('.zone-key').length}`);
+assert($('timelineBrush') && $('timelineBrush').querySelectorAll('.zone-key:not(.dim)').length === 3 && $('timelineBrush').querySelectorAll('.zone-key.dim').length === 1, `brush lane diamonds: ${$('timelineBrush') && $('timelineBrush').querySelectorAll('.zone-key').length}`);
 // h. „Zastosuj poprawki” -> POST core_fix, the user's view back
 calls.length = 0; views.length = 0;
 $('b2Apply').click(); await wait(50);
@@ -411,9 +411,61 @@ assert(confirms.length === 1 && calls.filter((c) => c[0] === 'DELETE' && /\/keys
 assert(!ZN.state.list.some((z) => z.params && z.params.source === 'brush'), 'brush zones hidden from the ViTMatte panel');
 // k. „＋ warstwa”: the next stroke of that mode starts a new layer
 const before = BR.state.list.length; calls.length = 0;
-$('b2NewAdd').click();
+$('b2New').click();
 S.strokes[120] = [{ mode: 'add', radius_px: 10, p: [[500, 300], [520, 310]] }];
 BR.onDraw(120); await wait(500);
 assert(BR.state.list.length === before + 1 && calls.some((c) => c[0] === 'POST' && c[1] === '/api/object/obj/zones/new'), `new fix layer: ${BR.state.list.length}`);
+
+// l. „＋ warstwa” clicked while the previous stroke is still being saved: the new layer waits for its stroke (user report 2026-12-23)
+const rem = { mode: 'remove', radius_px: 6 };
+const n0 = BR.state.list.length; const first = BR.state.list.find((z) => z.mode === 'remove');
+$('b2List').querySelector(`.zone-card[data-z="${first.zone_id}"]`).click();
+const realApi = hooks.api; let gate; const held = () => new Promise((r) => { gate = r; });
+let hold = held();
+hooks.api = async (...a) => { if (a[0] === 'PUT' || (a[0] === 'POST' && /zones\/new$/.test(a[1]))) await hold; return realApi(...a); };
+S.strokes[110] = [{ ...rem, p: [[10, 10], [20, 20]] }];
+BR.onDraw(110); await wait(450);                                   // the save is on its way
+assert(BR.saving() && S.strokes[110].length === 1, 'a stroke stays on the image while it is saved');
+$('b2New').click();
+gate(); await wait(60);
+assert(BR.state.pendingNew === true && S.strokes[110].length === 0, `the new layer survives the end of the save: ${BR.state.pendingNew}`);
+// two strokes, the second drawn while the layer is being created: ONE new layer with both
+hold = held(); S.strokes[110] = [{ ...rem, p: [[30, 30], [40, 40]] }];
+BR.onDraw(110); await wait(450);
+S.strokes[110].push({ ...rem, p: [[50, 50], [60, 60]] }); BR.onDraw(110);
+gate(); await wait(600);
+const second = BR.state.list[BR.state.list.length - 1];
+assert(BR.state.list.length === n0 + 1 && second.zone_id !== first.zone_id, `one new layer: ${BR.state.list.length - n0}`);
+assert(srv.zones[second.zone_id].keys['110'].strokes.length === 2 && BR.state.active.obj === second.zone_id, 'both strokes in the new layer');
+// m. the same object read again (a job ended) while a stroke is unsaved: the stroke and the layers stay
+hold = held(); S.strokes[110] = [{ ...rem, p: [[70, 70], [80, 80]] }];
+BR.onDraw(110);
+S.strokes = BR.keepStrokes(); BR.reset();
+assert(S.strokes[110].length === 1 && BR.state.list.length === n0 + 1, 'reload keeps the unsaved stroke and the layers');
+const ld = BR.load(); await wait(450); gate(); await ld; await wait(60);
+assert(srv.zones[second.zone_id].keys['110'].strokes.length === 3 && BR.state.list.length === n0 + 1, 'the kept stroke is saved in its layer');
+// n. the object is being computed (409): the stroke waits and is saved by itself
+let refuse = 1; hold = Promise.resolve();
+const passApi = hooks.api; hooks.api = async (...a) => { if (a[0] === 'PUT' && refuse) { refuse--; throw err(409, 'liczony'); } return passApi(...a); };
+S.strokes[110] = [{ ...rem, p: [[90, 90], [95, 95]] }];
+BR.onDraw(110); await wait(500);
+assert(S.strokes[110].length === 1, 'refused: the stroke stays');
+await wait(1600);
+assert(S.strokes[110].length === 0 && srv.zones[second.zone_id].keys['110'].strokes.length === 4, 'saved after the job');
+hooks.api = realApi;
+
+// o. „＋ Nowa warstwa”, then the OTHER brush: the stroke decides the kind, the old Remove layer is untouched (user 2026-12-23)
+for (const mode of ['remove', 'add']) {
+  const n1 = BR.state.list.length, snap = JSON.stringify(srv.zones);
+  S.tool = mode === 'remove' ? 'brush_add' : 'brush_remove';
+  $('b2New').click();
+  assert($('b2List').textContent.includes('nowa warstwa'), 'the waiting layer is listed');
+  S.tool = `brush_${mode}`;
+  S.strokes[130] = [{ mode, radius_px: 6, p: [[10, 10], [20, 20]] }];
+  BR.onDraw(130); await wait(500);
+  const nz = BR.state.list[BR.state.list.length - 1];
+  assert(BR.state.list.length === n1 + 1 && nz.mode === mode && BR.state.active.obj === nz.zone_id && !BR.state.newTok, `new ${mode} layer: ${BR.state.list.length - n1}`);
+  for (const [k, v] of Object.entries(JSON.parse(snap))) assert(JSON.stringify(srv.zones[k]) === JSON.stringify(v), `layer ${k} untouched`);
+}
 
 console.log(`OK zones harness: ${calls.length + 1} api calls in the last block, ${toasts.length} toasts, ${statuses.length} statuses, renders ${viewer.renders}`);

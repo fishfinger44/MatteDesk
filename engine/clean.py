@@ -520,6 +520,12 @@ class DeflickerMetrics:
 # Deflicker Algorithm Implementations
 # -----------------------------------------------------------------------------
 
+# Mean frame-to-frame step of the plate's log level: up to the first value stage 1 works with its motion guards, from the
+# second one like the v10 script, blended in between (median: SH010 X1 0.01, panel 04 0.29).
+STRONG_FLICKER = (0.10, 0.20)
+STRONG_MIN_SHARE = 0.01   # of the sequence: a speck (SH010 X1: 0.013 %) does not start the second, slower computation
+
+
 class DeflickerEngine:
     """Implements SH010 v10 deflicker stages with motion compensation."""
 
@@ -595,8 +601,6 @@ class DeflickerEngine:
         def _blur(img: np.ndarray) -> np.ndarray:
             return cv2.GaussianBlur(img, (0, 0), sigma, borderType=cv2.BORDER_REPLICATE)
 
-        total_gain = np.ones_like(stack)
-        cur_stack = stack.copy()
         details: List[np.ndarray] = []
         if content_check > 0:
             def _detail(img: np.ndarray) -> np.ndarray:   # high-pass log luma = content, not brightness
@@ -604,85 +608,115 @@ class DeflickerEngine:
                 return lg - cv2.GaussianBlur(lg, (0, 0), 3.0, borderType=cv2.BORDER_REPLICATE)
             details = [_detail(stack[k]) for k in range(n)]
 
-        for it in range(iterations):
-            cur_blurred = np.stack([_blur(cur_stack[i]) for i in range(n)], axis=0)
-            new_total = np.empty_like(total_gain)
+        def _solve(win_radius: int, iterations: int, _blur: Callable[[np.ndarray], np.ndarray], content_check: float,
+                   moving_limit: bool, done: int, total: int) -> np.ndarray:
+            total_gain = np.ones_like(stack)
+            cur_stack = stack.copy()
+            for it in range(iterations):
+                cur_blurred = np.stack([_blur(cur_stack[i]) for i in range(n)], axis=0)
+                new_total = np.empty_like(total_gain)
 
-            def _frame(i: int) -> None:
-                j_start = max(0, i - win_radius)
-                j_end = min(n, i + win_radius + 1)
-                Ci_inv = np.linalg.inv(C[i])
+                def _frame(i: int) -> None:
+                    j_start = max(0, i - win_radius)
+                    j_end = min(n, i + win_radius + 1)
+                    Ci_inv = np.linalg.inv(C[i])
 
-                aligned_list = []
-                for j in range(j_start, j_end):
-                    M = Ci_inv @ C[j]  # maps frame j -> frame i
-                    warped = cv2.warpPerspective(
-                        cur_blurred[j],
-                        M,
-                        (lo_w, lo_h),
-                        flags=cv2.INTER_LINEAR,
-                        borderMode=cv2.BORDER_CONSTANT,
-                        borderValue=(np.nan, np.nan, np.nan)
-                    )
-                    aligned_list.append(warped)
+                    aligned_list = []
+                    for j in range(j_start, j_end):
+                        M = Ci_inv @ C[j]  # maps frame j -> frame i
+                        warped = cv2.warpPerspective(
+                            cur_blurred[j],
+                            M,
+                            (lo_w, lo_h),
+                            flags=cv2.INTER_LINEAR,
+                            borderMode=cv2.BORDER_CONSTANT,
+                            borderValue=(np.nan, np.nan, np.nan)
+                        )
+                        aligned_list.append(warped)
 
-                A = np.stack(aligned_list, axis=0)
-                # Keep intended light changes (SPEC 4c / 13: no flattening): remove the per-pixel linear
-                # log-trend of the window before the robust mean, so the target follows the low-pass trend
-                # also near the clip ends where the window is one-sided.
-                x = (np.arange(j_start, j_end, dtype=np.float32) - i)[:, None, None, None]
-                L = np.log(A + eps)
-                ok = ~np.isnan(L)
-                cnt_t = np.maximum(ok.sum(axis=0), 1)
-                xm = np.where(ok, x, 0.0).sum(axis=0) / cnt_t
-                Lm = np.where(ok, L, 0.0).sum(axis=0) / cnt_t
-                sxx = np.where(ok, (x - xm) ** 2, 0.0).sum(axis=0)
-                sxy = np.where(ok, (x - xm) * (L - Lm), 0.0).sum(axis=0)
-                slope = np.where(sxx > 1e-6, sxy / np.maximum(sxx, 1e-6), 0.0)
-                A = (A + eps) * np.exp(-slope * x) - eps
-                if content_check > 0:
-                    # a neighbour's sample only where its content correlates with frame i (moving object -> out)
-                    di = details[i]
-                    box = (9, 9)
-                    mi = cv2.boxFilter(di, -1, box)
-                    vi = cv2.boxFilter(di * di, -1, box) - mi * mi
-                    for q in range(A.shape[0]):
-                        j = j_start + q
-                        if j == i:
-                            continue
-                        dj = cv2.warpPerspective(details[j], Ci_inv @ C[j], (lo_w, lo_h), flags=cv2.INTER_LINEAR,
-                                                 borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
-                        mj = cv2.boxFilter(dj, -1, box)
-                        vj = cv2.boxFilter(dj * dj, -1, box) - mj * mj
-                        ncc = (cv2.boxFilter(di * dj, -1, box) - mi * mj) / np.sqrt(np.maximum(vi * vj, 1e-12))
-                        bad = (vi > 1e-4) & (vj > 1e-4) & (ncc < content_check)   # flat areas: no evidence, kept
-                        if bad.any():
-                            bad = cv2.dilate(bad.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
-                            A[q][bad] = np.nan
-                ref = interquartile_mean(A)
-                cnt = np.sum(~np.isnan(A).any(axis=-1), axis=0).astype(np.float32)
-                r = np.clip((ref + eps) / (cur_blurred[i] + eps), rmin, rmax)
+                    A = np.stack(aligned_list, axis=0)
+                    # Keep intended light changes (SPEC 4c / 13: no flattening): remove the per-pixel linear
+                    # log-trend of the window before the robust mean, so the target follows the low-pass trend
+                    # also near the clip ends where the window is one-sided.
+                    x = (np.arange(j_start, j_end, dtype=np.float32) - i)[:, None, None, None]
+                    L = np.log(A + eps)
+                    ok = ~np.isnan(L)
+                    cnt_t = np.maximum(ok.sum(axis=0), 1)
+                    xm = np.where(ok, x, 0.0).sum(axis=0) / cnt_t
+                    Lm = np.where(ok, L, 0.0).sum(axis=0) / cnt_t
+                    sxx = np.where(ok, (x - xm) ** 2, 0.0).sum(axis=0)
+                    sxy = np.where(ok, (x - xm) * (L - Lm), 0.0).sum(axis=0)
+                    slope = np.where(sxx > 1e-6, sxy / np.maximum(sxx, 1e-6), 0.0)
+                    A = (A + eps) * np.exp(-slope * x) - eps
+                    if content_check > 0:
+                        # a neighbour's sample only where its content correlates with frame i (moving object -> out)
+                        di = details[i]
+                        box = (9, 9)
+                        mi = cv2.boxFilter(di, -1, box)
+                        vi = cv2.boxFilter(di * di, -1, box) - mi * mi
+                        for q in range(A.shape[0]):
+                            j = j_start + q
+                            if j == i:
+                                continue
+                            dj = cv2.warpPerspective(details[j], Ci_inv @ C[j], (lo_w, lo_h), flags=cv2.INTER_LINEAR,
+                                                     borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+                            mj = cv2.boxFilter(dj, -1, box)
+                            vj = cv2.boxFilter(dj * dj, -1, box) - mj * mj
+                            ncc = (cv2.boxFilter(di * dj, -1, box) - mi * mj) / np.sqrt(np.maximum(vi * vj, 1e-12))
+                            bad = (vi > 1e-4) & (vj > 1e-4) & (ncc < content_check)   # flat areas: no evidence, kept
+                            if bad.any():
+                                bad = cv2.dilate(bad.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+                                A[q][bad] = np.nan
+                    ref = interquartile_mean(A)
+                    cnt = np.sum(~np.isnan(A).any(axis=-1), axis=0).astype(np.float32)
+                    r = np.clip((ref + eps) / (cur_blurred[i] + eps), rmin, rmax)
 
-                # Normalized convolution for borders with low samples
-                w_conf = np.clip((cnt - 2.0) / (min_ok - 2.0), 0.0, 1.0)[..., None]
-                # Moving areas excluded from the measurement (SPEC 4c.1): real flicker gains are spatially
-                # smooth, so localized structure in the ratio comes from animation/parallax -> no confidence,
-                # filled from the surroundings below (otherwise the object imprints a ghost into the gain).
-                lr = np.log(r).mean(axis=2)
-                hf = np.abs(lr - cv2.GaussianBlur(lr, (0, 0), fill_sigma, borderType=cv2.BORDER_REPLICATE))
-                w_conf = w_conf * np.exp(-((hf / 0.02) ** 2))[..., None]
-                def _bw(x: np.ndarray) -> np.ndarray:
-                    return cv2.GaussianBlur(x, (0, 0), fill_sigma, borderType=cv2.BORDER_REPLICATE)
-                wf = _bw(np.repeat(w_conf, 3, axis=2)) + 1e-6
-                fill = np.exp(_bw(np.log(r) * w_conf) / wf)
-                r_final = w_conf * r + (1.0 - w_conf) * fill
-                new_total[i] = total_gain[i] * r_final
-            _map_frames(_frame, n, clean_workers((2 * win_radius + 1) * lo_h * lo_w * 3 * 4 * 12))
+                    # Normalized convolution for borders with low samples
+                    w_conf = np.clip((cnt - 2.0) / (min_ok - 2.0), 0.0, 1.0)[..., None]
+                    # Moving areas excluded from the measurement (SPEC 4c.1): real flicker gains are spatially
+                    # smooth, so localized structure in the ratio comes from animation/parallax -> no confidence,
+                    # filled from the surroundings below (otherwise the object imprints a ghost into the gain).
+                    lr = np.log(r).mean(axis=2)
+                    hf = np.abs(lr - cv2.GaussianBlur(lr, (0, 0), fill_sigma, borderType=cv2.BORDER_REPLICATE))
+                    if moving_limit:
+                        w_conf = w_conf * np.exp(-((hf / 0.02) ** 2))[..., None]
+                    def _bw(x: np.ndarray) -> np.ndarray:
+                        return cv2.GaussianBlur(x, (0, 0), fill_sigma, borderType=cv2.BORDER_REPLICATE)
+                    wf = _bw(np.repeat(w_conf, 3, axis=2)) + 1e-6
+                    fill = np.exp(_bw(np.log(r) * w_conf) / wf)
+                    r_final = w_conf * r + (1.0 - w_conf) * fill
+                    new_total[i] = total_gain[i] * r_final
+                _map_frames(_frame, n, clean_workers((2 * win_radius + 1) * lo_h * lo_w * 3 * 4 * 12))
 
-            total_gain = np.clip(new_total, rmin, rmax)
-            cur_stack = stack * total_gain
-            if progress_cb:
-                progress_cb(it + 1, iterations)
+                total_gain = np.clip(new_total, rmin, rmax)
+                cur_stack = stack * total_gain
+                if progress_cb:
+                    progress_cb(done + it + 1, total)
+            return total_gain
+
+        # Where the plate itself flickers strongly, the real gain has structure far above the 2 % moving-area limit and the
+        # lamp changes the relief's shadows, so the limit and the content check throw the correction away (SH010 panel 04,
+        # 29 % per frame: R 12.0 % left, v10 4.9 %; 2026-12-22). Those places are computed like the v10 script (no limit, no
+        # check, 2 more iterations, window + 5, sigma + 2) and blended in by the plate's own flicker; below STRONG_FLICKER[0]
+        # or on less than STRONG_MIN_SHARE of the picture nothing changes. `content_check` = 0 (the frozen legacy settings) never does this.
+        share: Optional[np.ndarray] = None
+        if content_check > 0 and n > 1:
+            level = np.stack([cv2.GaussianBlur(np.log(stack[k] + eps).mean(axis=2), (0, 0), fill_sigma,
+                                               borderType=cv2.BORDER_REPLICATE) for k in range(n)])
+            step = np.abs(np.diff(level, axis=0))
+            lo_f, hi_f = STRONG_FLICKER
+            share = np.stack([np.clip((step[max(0, k - win_radius):k + win_radius].mean(axis=0) - lo_f) / (hi_f - lo_f), 0.0, 1.0)
+                              for k in range(n)])[..., None]
+            if float((share > 0).mean()) < STRONG_MIN_SHARE:
+                share = None
+        strong_iterations = iterations + 2 if share is not None else 0
+        total_gain = _solve(win_radius, iterations, _blur, content_check, True, 0, iterations + strong_iterations)
+        if share is not None:
+            def _blur_strong(img: np.ndarray) -> np.ndarray:
+                return cv2.GaussianBlur(img, (0, 0), sigma + 2.0, borderType=cv2.BORDER_REPLICATE)
+            strong = _solve(min(win_radius + 5, max(3, n // 2)), strong_iterations, _blur_strong, 0.0, False,
+                            iterations, iterations + strong_iterations)
+            total_gain = np.exp(np.log(total_gain) * (1.0 - share) + np.log(strong) * share).astype(np.float32)
 
         # Upsample gain maps using Guided Filter to full resolution
         gh = round(h * gf_w / w)

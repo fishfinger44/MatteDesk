@@ -11,6 +11,7 @@ Markers:
 
 import inspect
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -101,6 +102,19 @@ def _isolate_local_config(_local_config_copy, monkeypatch):
     (opening a project records last_work_dir / recent_work_dirs there)."""
     import engine.config as ec
     monkeypatch.setattr(ec, "LOCAL", _local_config_copy)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_project_left_open():
+    """A test file leaves the app as it found it: a project opened in one file stayed in `app.STATE` and the next one
+    computed on it (2026-12-27: test_jobs after test_ltx_alpha compared the held frames of that project), so the result
+    depended on the order of the files."""
+    app = sys.modules.get("app")
+    before = dict(app.STATE) if app else None
+    yield
+    if before is not None:
+        app.STATE.clear()
+        app.STATE.update(before)
 
 
 @pytest.fixture(autouse=True)

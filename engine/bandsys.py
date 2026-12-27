@@ -114,29 +114,35 @@ LOCAL_REACH_MIN = 48.0      # px – the smallest reach of a point's influence
 LOCAL_REACH_K = 1.5         # reach = max(LOCAL_REACH_MIN, k × |whisker − base|)
 
 
-def local_offsets(shape: Tuple[int, int], pts: Sequence[Tuple[float, ...]], base: float) -> np.ndarray:
+def local_offsets(shape: Tuple[int, int], pts: Sequence[Tuple[float, ...]], base: Width, px_scale: float = 1.0) -> np.ndarray:
     """float32 map of the signed edge offset (px from the objects' outline; < 0 = inside): `base` everywhere, rising /
-    falling to each point's whisker `out` near it (smoothstep over its reach; the strongest point wins)."""
+    falling to each point's whisker `out` near it (smoothstep over its reach; the strongest point wins). `base` may be a
+    map (the band shaped by the other points); `px_scale` = px of this grid per plate px, so a preview grid keeps the
+    reach of the full plate."""
     h, w = int(shape[0]), int(shape[1])
-    off = np.full((h, w), float(base), np.float32)
+    ismap = np.ndim(base) > 0
+    b: Any = np.asarray(base, np.float32) if ismap else float(base)
+    off = b.copy() if ismap else np.full((h, w), b, np.float32)
     if not pts:
         return off
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     for p in pts:
         x, y, out = float(p[0]), float(p[1]), float(p[2])       # p[2] = the signed offset (tip_offsets)
-        delta = out - float(base)
-        reach = max(LOCAL_REACH_MIN, LOCAL_REACH_K * abs(delta))
+        delta = out - b
+        at = float(b[int(min(h - 1, max(0, round(y)))), int(min(w - 1, max(0, round(x))))]) if ismap else b
+        reach = max(LOCAL_REACH_MIN * float(px_scale), LOCAL_REACH_K * abs(out - at))
         t = np.clip(1.0 - np.hypot(xx - x, yy - y) / reach, 0.0, 1.0)
         k = t * t * (3.0 - 2.0 * t)
-        cand = float(base) + delta * k
-        off = np.maximum(off, cand) if delta > 0 else np.minimum(off, cand)
+        cand = b + delta * k
+        off = np.where(np.asarray(delta) > 0, np.maximum(off, cand), np.minimum(off, cand)).astype(np.float32)
     return off
 
 
 def tip_offsets(core: np.ndarray, pts: Sequence[Tuple[float, ...]]) -> List[Tuple[float, ...]]:
     """The points with their whisker turned into a signed offset (2026-11-15, the C1 whisker turns all round): the
     signed distance of the whisker's TIP from the objects' outline (> 0 outside, < 0 inside) – a whisker along the
-    normal gives its length, one pointed into the object a cut. Normal = the gradient of the signed distance at the
+    normal gives its length, one pointed into the object a cut; the blue whisker (`in`, 2026-12-23) is the other end of
+    the pair: the length is out − in, below 0 = a cut that deep. Normal = the gradient of the signed distance at the
     point, tangent = the normal turned +90° (static/bandpoints.js wdir). Items: (x, y, offset, in[, ang])."""
     c = np.asarray(core).astype(np.uint8)
     if not pts or not c.any():
@@ -149,7 +155,7 @@ def tip_offsets(core: np.ndarray, pts: Sequence[Tuple[float, ...]]) -> List[Tupl
     h, w = c.shape
     out: List[Tuple[float, ...]] = []
     for p in pts:
-        x, y, ln = float(p[0]), float(p[1]), float(p[2])
+        x, y, ln = float(p[0]), float(p[1]), float(p[2]) - float(p[3])
         a = float(p[4]) if len(p) > 4 else 0.0
         xi, yi = int(min(w - 1, max(0, round(x)))), int(min(h - 1, max(0, round(y))))
         nx, ny = float(gx[yi, xi]), float(gy[yi, xi])

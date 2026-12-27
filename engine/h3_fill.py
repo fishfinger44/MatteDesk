@@ -366,14 +366,18 @@ def run(client: Any, io_dir: Path, cfg: Dict[str, Any], frames: Sequence[int], p
 ANCHOR_MODES = ("none", "frame")
 
 
-def suggest_anchor(frames: Sequence[int], mask_fn: Callable[[int], np.ndarray], samples: int = 24) -> Optional[int]:
+def suggest_anchor(frames: Sequence[int], mask_fn: Callable[[int], np.ndarray], samples: int = 24,
+                   picture: Optional[Callable[[int], np.ndarray]] = None) -> Optional[int]:
     """The frame where the object is largest and least cut by the frame edge: score = mask area x (1 - the share of
-    its outline lying on the image border). `samples` frames evenly over the range (the mask is costly)."""
+    its outline lying on the image border). `samples` frames evenly over the range (the mask is costly).
+    `picture` (f -> the plate) given: of the frames nearly as good, the SHARPEST around the object – the largest one was the
+    most motion-blurred frame of the shot (sh060 F29, user 2026-12-26) and the anchor repeats what it sees."""
     frames = [int(f) for f in frames]
     if not frames:
         return None
     step = max(1, len(frames) // max(1, samples))
     best, best_s = frames[0], -1.0
+    scored = []
     for f in frames[::step]:
         m = np.asarray(mask_fn(f), np.float32)
         if m.size == 0:
@@ -386,17 +390,41 @@ def suggest_anchor(frames: Sequence[int], mask_fn: Callable[[int], np.ndarray], 
         outline = float((b - cv2.erode(b, np.ones((3, 3), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)).sum())
         edge = float(b[0].sum() + b[-1].sum() + b[1:-1, 0].sum() + b[1:-1, -1].sum())
         s = area * (1.0 - min(1.0, edge / max(1.0, outline)))
+        x, y, bw, bh = cv2.boundingRect(b)
+        scored.append((s, f, (x / b.shape[1], y / b.shape[0], (x + bw) / b.shape[1], (y + bh) / b.shape[0])))
         if s > best_s:
             best, best_s = f, s
-    return best
+    good = sorted((x for x in scored if x[0] >= ANCHOR_NEAR_BEST * best_s), key=lambda x: -x[0])[:ANCHOR_SHARP_TRIES]
+    if picture is None or len(good) < 2 or best_s <= 0:
+        return best
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        sh = list(ex.map(lambda x: sharpness(picture(x[1]), x[2]), good))
+    return max(zip(sh, good), key=lambda t: t[0] * t[1][0] ** 0.5)[1][1]
 
 
-def anchor_frame(frames: Sequence[int], mode: str, chosen: Optional[int], mask_fn: Callable[[int], np.ndarray]) -> Optional[int]:
+ANCHOR_NEAR_BEST = 0.7     # share of the best score (size, not cut) a frame needs to compete by sharpness
+ANCHOR_SHARP_TRIES = 8     # plates read for it
+
+
+def sharpness(img: np.ndarray, box: Sequence[float]) -> float:
+    """Fine detail around `box` (x0, y0, x1, y1 in shares of the frame), relative to the brightness there."""
+    h, w = img.shape[:2]
+    x0, y0, x1, y1 = box[0] * w, box[1] * h, box[2] * w, box[3] * h
+    pad = 0.5 * max(x1 - x0, y1 - y0) + 8
+    c = np.asarray(img[int(max(0, y0 - pad)):int(y1 + pad) + 1, int(max(0, x0 - pad)):int(x1 + pad) + 1, :3], np.float32)
+    g = np.sqrt(np.clip(c, 0, 4)).mean(axis=2)                 # linear or display: nearly the same measure
+    g = cv2.GaussianBlur(g, (0, 0), 1.0)                       # grain is not sharpness
+    return float(np.abs(cv2.Laplacian(g, cv2.CV_32F)).mean() / max(1e-6, float(g.mean())))
+
+
+def anchor_frame(frames: Sequence[int], mode: str, chosen: Optional[int], mask_fn: Callable[[int], np.ndarray],
+                 picture: Optional[Callable[[int], np.ndarray]] = None) -> Optional[int]:
     """The anchor's frame: the chosen one when it lies in the work range, else the suggestion; None = no anchor."""
     frames = [int(f) for f in frames]
     if mode != "frame" or not frames:
         return None
-    return int(chosen) if chosen is not None and int(chosen) in frames else suggest_anchor(frames, mask_fn)
+    return int(chosen) if chosen is not None and int(chosen) in frames else suggest_anchor(frames, mask_fn, picture=picture)
 
 
 # 2026-11-11 (user test v004, main anchor F31): H3 reads a keyframe as the moment to REACH – the clip started from the

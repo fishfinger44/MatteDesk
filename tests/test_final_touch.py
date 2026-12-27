@@ -90,8 +90,8 @@ def test_final_touch_api_compose_and_export(proj):
     manifest = sorted((pipe.store.root.parent).glob("shot_manifest_*.json"))
     before = [p.read_bytes() for p in manifest]
     st = {s["id"]: s for s in api.get("/api/object/obj/stages").json()["steps"]}
-    assert [s for s in st] == ["sam3", "cotracker", "matanyone", "videomama", "vitmatte", "final", "ltx", "final_touch", "export"]
-    assert st["final_touch"]["n"] == 8 and st["export"]["n"] == 9 and st["final_touch"]["state"] == "done"
+    assert [s for s in st] == ["sam3", "cotracker", "matanyone", "videomama", "vitmatte", "final", "ltx", "final_touch", "roto", "export"]
+    assert st["final_touch"]["n"] == 8 and st["roto"]["n"] == 9 and st["export"]["n"] == 10 and st["final_touch"]["state"] == "done"
     # default base right after the core: the mask 1+2 (no later stage computed)
     d = api.get("/api/object/obj/final_touch").json()
     assert d["base"]["run"] == "core" and d["base"]["chosen"] is False and d["frames"] == {}

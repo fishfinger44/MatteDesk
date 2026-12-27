@@ -76,7 +76,7 @@ def test_lines_with_erode():
 
 def test_ui_slider_and_warning():
     js = (Path(__file__).resolve().parents[1] / "static" / "cleanup.js").read_text(encoding="utf-8")
-    assert 'id="cuGrowR" min="-100"' in js and 'id="cuGrow" class="form-input edge-num" min="-100"' in js
+    assert 'id="cuGrowR" min="0"' in js and 'id="cuInset" class="form-input edge-num" min="0" max="100"' in js
     assert 'id="cuGrowWarn"' in js and "przy „Usuń”: brzeg obiektu" in js
 
 
@@ -96,6 +96,47 @@ def test_whisker_turned_into_the_object_cuts_2026_11_15():
     from engine import bandsys
     t = bandsys.tip_offsets(a > 0, in_pt + [(100.0, 50.0, 20.0, 0.0, 90.0)])
     assert abs(t[0][2] + 30.0) < 1.5 and abs(t[1][2]) < 1.5            # inward = -30, along the outline = ~0
+
+
+def _half():
+    a = np.zeros((400, 400), np.float32); a[:, :200] = 1               # outline at x = 200
+    return a
+
+
+def test_blue_whisker_cuts_locally_2026_12_23():
+    """User 2026-12-23 (a rig touching the actor): the blue whisker cuts the patch into the object at that place only;
+    elsewhere the slider and the yellow points keep the band they had."""
+    a = _half()
+    blue = (200.0, 200.0, 0.0, 25.0)
+    m = cu.removal_mask([a], 10, 0, pts=[blue])
+    assert m[200, 172] == 1.0 and m[200, 178] == 0.0                   # ~25 px inside the outline at the point
+    assert m[40, 208] == 1.0 and m[40, 213] == 0.0                     # far away: the slider
+    yellow = (200.0, 40.0, 30.0, 0.0)
+    before, both = cu.removal_mask([a], 10, 0, pts=[yellow]), cu.removal_mask([a], 10, 0, pts=[yellow, blue])
+    assert both[200, 178] == 0.0
+    diff = np.abs(before - both); diff[115:285] = 0      # reach = 1.5 x the 55 px step
+    assert diff.sum(axis=1).max() <= 2                                  # away from the cut: the yellow band stays
+
+
+def test_blue_whisker_preview_equals_the_mask_2026_12_23():
+    """The preview lines are measured on a smaller grid: the cut has the same size there as in the run."""
+    a = _half(); pt = [(200.0, 200.0, 0.0, 20.0)]
+    m = cu.removal_mask([a], 0, 0, pts=pt)
+    lines = IB.lines([a], 0.0, 0.0, pt, scale=0.5)["band_contours"]
+    import cv2
+    pv = np.zeros(m.shape, np.uint8)
+    for c in lines:
+        cv2.fillPoly(pv, [np.round(np.array(c)).astype(np.int32)], 1)
+    area = lambda x: int(((a > 0) & (x < 0.5))[2:-2, 2:197].sum())      # without the outline's own pixel rows
+    assert area(m) > 500 and abs(area(m) - area(pv)) < 0.15 * area(m)
+
+
+def test_old_key_with_both_whiskers_stays_yellow():
+    s = cu.settings({"grow_px": 8, "band_ref_out": 8.0,
+                     "band_points": [{"id": "p1", "keys": {"1": {"x": 200, "y": 200, "out": 12, "in": 12}}}]})
+    assert IB.band(s).band_points[0]["keys"]["1"]["in"] == 0.0
+    p = IB.points_fn(s, lambda f: [_half()])(1)[0]
+    assert p[2] == 12.0 and p[3] == 0.0
 
 
 def test_stage_angles_still_80():

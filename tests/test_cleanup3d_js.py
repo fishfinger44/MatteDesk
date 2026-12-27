@@ -111,8 +111,10 @@ def test_cleanup_mode_hides_stage_panes_with_one_css_rule():
 def test_area_editor_reuses_the_curve_editor_and_the_brush_core():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     tags = [html.index(f'<script src="/static/{n}"></script>') for n in
-            ("brushcore.js", "brush.js", "cleanup3d.js", "curves.js", "cleanup3d_areas.js", "tips.js")]
+            ("brushcore.js", "brush.js", "cleanup3d.js", "cleanup3d_areas.js", "tips.js")]
     assert tags == sorted(tags)
+    at = lambda n: html.index(f'<script src="/static/{n}"></script>')   # noqa: E731
+    assert at("curves.js") < min(at("roto.js"), at("cleanup3d_areas.js"))    # before the scripts that use it
     ar = (STATIC / "cleanup3d_areas.js").read_text(encoding="utf-8")
     # ONE Bezier implementation (static/curves.js) and one stroke geometry (static/brushcore.js)
     assert "new (CV().Editor)(" in ar and "CV().fromPoints(" in ar and "CV().segments(" in ar

@@ -63,7 +63,8 @@ def make(*, objects, pipeline, work_frames, shot_frames, comfy_client):
             return {"state": "unknown", "why": str(e), "text": []}
         sides, lens = [], []
         for seg in segs:
-            for chunk in contiguous_chunks([f for f in frames if seg.first <= f <= seg.last]):
+            P = pipe.core_pictures(name)      # held frames are computed once
+            for chunk in contiguous_chunks([f for f in P.reps(frames) if seg.first <= f <= seg.last], P.of):
                 sides.append(seg.side)
                 lens.append(len(chunk))
         try:

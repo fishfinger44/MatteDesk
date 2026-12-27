@@ -90,6 +90,54 @@ def test_propagate_local_mode_skips_the_excluded_object():
         assert set(r1) == {f} and np.array_equal(r1[f], regions[f]) and np.array_equal(b1[f], bgs[f]), f
 
 
+class _RigTracker(_FakeTracker):
+    """The rig moves 5 px down a frame; hidden from frame index 6 on (the estimate goes on)."""
+    def track(self, frames, queries):
+        r = super().track(frames, queries)
+        q, t0 = np.asarray(queries, np.float32), int(queries[0][0])
+        for t in range(len(frames)):
+            r.tracks[t, :, 0], r.tracks[t, :, 1] = q[:, 1], q[:, 2] + 5.0 * (t - t0)
+            r.visible[t] = t < 6
+        return r
+
+
+@pytest.mark.parametrize("track", ["local", "rigid"])
+def test_remove_stroke_on_a_front_object_follows_it(track):
+    """SH180_080 (user 2026-12-23): the rig in front leaks into the puppet's core in the key frame only. The stroke got no
+    point and followed the core bbox (a jump into the puppet)."""
+    H, W = 300, 300
+    frames = list(range(1, 9))
+    rig = np.zeros((H, W), bool); rig[0:180, 140:170] = True
+    body = np.zeros((H, W), bool); body[180:290, 60:240] = True
+    cores = {f: body.copy() for f in frames}
+    cores[1] = body | (rig & (np.arange(H)[:, None] < 60))            # the leak: only in the key frame
+    stroke = [{"p": [[145, 20], [165, 20]], "radius_px": 14}]
+    tr = _RigTracker()
+    z = Zone("z_01", "remove", "all", 1, polygon=[], strokes=stroke, params={"source": "brush", "track": track})
+    imgs = lambda sub: ([np.zeros((H, W, 3), np.float32)] * len(sub), 1.0)
+    regions, _b, _T, info = propagate_regions(z, frames, cores, (H, W), imgs, tr, point_exclude=lambda k: rig)
+    assert info["tracked"]
+    q = tr.queries[:, 1:].astype(int)
+    assert len(q) > 20 and rig[q[:, 1], q[:, 0]].all()                 # every point on the rig, under the stroke
+    y0 = np.nonzero(regions[1])[0].mean()
+    for f in frames:                                                   # with the rig, also where it is hidden
+        assert abs(np.nonzero(regions[f])[0].mean() - (y0 + 5 * (f - 1))) < 2, f
+        assert not (regions[f] & body).any(), f
+
+
+def test_strokes_off_the_front_object_keep_the_object_points():
+    H, W = 200, 300
+    core = np.zeros((H, W), bool); core[40:160, 20:280] = True
+    front = np.zeros((H, W), bool); front[40:160, 200:280] = True
+    from engine.zones import _stroke_points
+    mk = lambda mode, x: Zone("z_01", mode, "all", 1, polygon=[], strokes=[{"p": [[x, 60], [x + 20, 60]], "radius_px": 8}],
+                              params={"source": "brush"})
+    assert _stroke_points(mk("remove", 60), core, front, have=True) is None
+    assert _stroke_points(mk("add", 230), core, front, have=True) is None      # Add never follows the front object
+    p = _stroke_points(mk("add", 60), core, None, have=False)
+    assert p is not None and len(p) == 48
+
+
 def test_part_of_the_object_is_cut_out_of_the_band_and_is_foreground(tmp_path, monkeypatch):
     """A ViTMatte zone on a group entity (PLAN_GROUP_COMPOSE step 4): the member ticked as sure foreground (the hand on
     the head; params.sure_fg – since 2026-12-06 no member is sure by default) is cut out of the band, 255 in the trimap;

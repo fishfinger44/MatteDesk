@@ -210,6 +210,18 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                         "on": bool(s.get("holdout", True)) and o["name"] not in off and bool(m["run"])})
         return out
 
+    def _pictures():
+        """The held frames of the shot (engine/held.py); without a project / groups every frame is its own."""
+        from engine import held
+        proj = STATE.get("shot_project")
+        return held.pictures(getattr(proj, "data", None) or {}, STATE["manifest"]) if proj is not None else held.Pictures()
+
+    def _token_clashes(anchors, frames) -> List[Dict[str, Any]]:
+        """h3_anchors.token_clashes over what the model gets: every held picture once."""
+        from engine import h3_anchors as HA
+        P, fs = _pictures(), set(frames)
+        return HA.token_clashes([{**a, "frame": P.source(a["frame"], fs)} for a in anchors], P.reps(frames))
+
     def _alpha_loaders(s: Dict[str, Any], w: int, h: int):
         """(remove loaders, keep loaders) – a removed group takes its members out of the holdout and vice versa. The keep
         loaders carry the object's name (`cu.Named`, `cu.names_of`) for the kept-object warnings; a kept object the
@@ -224,18 +236,30 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         if not rem:
             raise HTTPException(status_code=409, detail="Wybierz obiekt do usunięcia (klik w palecie Obiekty)")
         load_rm, load_keep = [], []
+        P, src = _pictures(), None
+        if P:        # held frames: one mask per picture – from the frame with a band key / Final Touch stroke, else the first
+            from engine import final_touch as FT
+            keyed = {int(k) for k in s.get("band_keys") or {}} | {int(k) for p in s.get("band_points") or [] for k in p.get("keys") or {}}
+            for o in objs:
+                ft = FT.load(objects().dir(o["name"]))
+                keyed |= set() if ft["held"] else set(FT.frames_of(ft))      # `held`: the strokes are in every copy already
+            fs = set(_target_frames(s))
+            src = lambda f: P.source(int(f), fs, keyed)   # noqa: E731
+        one = lambda fn: fn if src is None else (lambda f: fn(src(f)))   # noqa: E731
         for n in rem:
             m = _mask_of(by[n], s)
             if not m["run"]:
                 raise HTTPException(status_code=409, detail=f"{n}: brak maski – {m['why']}")
             st = CH.stamp(objects(), by[n], m["run"])
-            load_rm.append(CH.Hold(run_alpha_loader(objects().dir(n), m["run"], w, h), n,
-                                   lambda: list(work_frames()), key=st and (st, m["run"], int(w), int(h)),
+            load_rm.append(CH.Hold(one(run_alpha_loader(objects().dir(n), m["run"], w, h)), n,
+                                   lambda: list(work_frames()),
+                                   key=st and (st, m["run"], int(w), int(h), str(P.groups), str(sorted(keyed)) if P else ""),
                                    alive=CH.life_fn(objects(), by[n])))
+            load_rm[-1].source = src
         off = set(s.get("holdout_off") or [])
         for k in _kept(s, objs):
             if k["mask"]["run"] and k["name"] not in off:
-                load_keep.append(cu.Named(run_alpha_loader(objects().dir(k["name"]), k["mask"]["run"], w, h), k["name"]))
+                load_keep.append(cu.Named(one(run_alpha_loader(objects().dir(k["name"]), k["mask"]["run"], w, h)), k["name"]))
         return load_rm, load_keep
 
     def _held(rm, frames, cl=None, progress=None) -> Dict[str, Any]:
@@ -499,6 +523,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                 **(lambda mi: {"model_info": [m for m in mi if m["id"] in cu.C1_MODELS],
                                "anchor_model": next((m for m in mi if m["id"] == "qwen21"), None),
                                "upscale": _upscale_state()})(_models_info()),
+                "look": _look(work, s),
                 "sources": {**info, "lama": lama, "lama_full": full},
                 "out_dir": str(cu.cleanup_dir(work)).replace("\\", "/"),
                 "plate": CLEANED_PLATE}
@@ -523,6 +548,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         else:
             cur["remove"] = cleanup_target(_objs(), cur["remove"])
         out = {"settings": cu.save_settings(work, cur)}
+        out["look"] = _look(work, out["settings"])    # still the picture the run would take? (Inpaint palette)
         if shown is not None:
             out.update(shown)
         return out
@@ -655,7 +681,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
     def _anchors_root(work: Path) -> Path:
         return cu.cleanup_dir(work) / "anchors"
 
-    def _ensure_anchors(work: Path, s: Dict[str, Any], frames, rmask) -> List[Dict[str, Any]]:
+    def _ensure_anchors(work: Path, s: Dict[str, Any], frames, rmask, plate=None) -> List[Dict[str, Any]]:
         """The anchor list; when the anchors are on and the list is empty: the main one (chosen / suggested frame) +
         the linked ones near the range's ends (h3_fill.derived_frames). Saved."""
         from engine import h3_anchors as HA
@@ -663,10 +689,81 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         if s.get("anchor") != "frame":
             return cu.active_anchors(s)          # anchors off = none, whatever the saved list holds
         if not s.get("anchors"):
-            mf = h3_fill.anchor_frame(frames, "frame", s.get("anchor_frame"), rmask)
+            mf = h3_fill.anchor_frame(frames, "frame", s.get("anchor_frame"), rmask, plate)
             s["anchors"] = HA.defaults(mf, [] if s.get("anchor_ref_only") else h3_fill.derived_frames(frames, mf))
             s.update(cu.save_settings(work, s))
+        if s["anchors"] and HA.all_auto(s["anchors"]) and not s.get("anchor_ref_only"):
+            return _auto_anchors(work, s, frames, rmask, plate)
         return cu.active_anchors(s)               # „tylko referencja”: the main anchor alone
+
+    def _auto_anchors(work: Path, s: Dict[str, Any], frames, rmask, plate=None) -> List[Dict[str, Any]]:
+        """The program's own anchors for THIS range and mask (user decision 2026-12-26): the main one moves when its frame
+        left the range or holds no mask any more, missing linked ones are added. Nothing is deleted – the anchors not
+        used now stay in the list. Returns the ones the run pins."""
+        from engine import h3_anchors as HA
+        from engine import h3_fill
+        seen = lambda f: HA.mask_box(rmask(f)) is not None   # noqa: E731
+        frames = [int(f) for f in frames]
+        lst, m = s["anchors"], HA.main_of(s["anchors"])
+        changed = False
+        if m is None or m["frame"] not in frames or not seen(m["frame"]):
+            mf = h3_fill.suggest_anchor(frames, rmask, picture=plate)
+            if mf is None or not seen(mf):
+                return []
+            for x in lst:
+                x["kind"] = "linked"
+            m = next((x for x in lst if x["frame"] == mf), None)
+            if m is None:
+                m = {"id": HA.new_id(), "frame": int(mf), "auto": True}
+                lst.append(m)
+            m["kind"], changed = "main", True
+        use = [m["frame"]] + [f for f in h3_fill.derived_frames(frames, m["frame"]) if seen(f)]
+        for f in use:
+            if not any(x["frame"] == f for x in lst):
+                lst.append({"id": HA.new_id(), "frame": int(f), "kind": "linked", "auto": True})
+                changed = True
+        if changed:
+            s["anchors"] = HA.normalize(lst)
+            s.update(cu.save_settings(work, s))
+        return [x for x in s["anchors"] if x["frame"] in use]
+
+    def _anchor_want(s: Dict[str, Any], rmask=None, frame: Optional[int] = None) -> Dict[str, Any]:
+        """What an auto anchor must have been made for (HA.auto_stale); without `rmask` the mask is not compared."""
+        from engine import h3_anchors as HA
+        return {"prompt": s.get("prompt") or "", "mode": s.get("prompt_mode") or "remove", "input": s.get("input_plate") or "",
+                "denoise": float(s.get("anchor_denoise", 1.0)), "mask": HA.mask_shape(rmask, frame) if rmask is not None else None}
+
+    def _look(work: Path, s: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The main anchor's image for the Inpaint palette („Podgląd wyglądu”, Zastąp only): frame, url, whose it is (auto)
+        and `fits` = the run would pin this very picture (the same test as the run's: description, mask, range)."""
+        from engine import h3_anchors as HA
+        if s.get("anchor") != "frame" or s.get("prompt_mode") != "replace":
+            return None
+        m = HA.main_of(s.get("anchors") or [])
+        if m is None:
+            return None
+        root, name, fits = _anchors_root(work), m.get("gen"), False
+        if m["kind"] == "main":
+            try:
+                rmask, inside = None, True
+                if m.get("auto"):
+                    frames = _target_frames(s) or []
+                    inside = m["frame"] in frames
+                    if inside:
+                        w, h = plate_size()
+                        rm, keep = _alpha_loaders(s, w, h)
+                        rmask = cu.gen_mask_fn(s, rm, keep)
+                got = HA.usable_gen(root, m, m, _anchor_want(s, rmask, m["frame"])) if inside else None
+                name, fits = got or name, got is not None
+            except Exception:  # noqa: BLE001 – no mask yet: the picture is shown, the run decides
+                pass
+        g = next((x for x in HA.gens(root, m["id"]) if x["name"] == name), None)
+        if g is None:
+            return None
+        v = _gen_view(root, m["id"], g, bool(s.get("anchor_raw")))
+        return {"frame": m["frame"], "gen": name, "url": v["url"], "time": g.get("time"), "auto": bool(m.get("auto")),
+                "prompt": g.get("prompt") or "", "mode": g.get("mode") or "remove", "box": (g.get("box") or [])[:4] or None,
+                "fits": fits}
 
     def _gen_image(work: Path, a: Dict[str, Any]) -> Optional[np.ndarray]:
         from engine import h3_anchors as HA
@@ -745,7 +842,10 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                                       plate_denoise=own_dn, what=_removed_noun(s) if init is None else None,
                                       feather_px=feather)
         ok, buf = cv2.imencode(".png", img)
-        meta = {"prompt": text, "mode": mode, "seed": sd, "ref": ref, "frame": a["frame"], "kind": a["kind"]}
+        meta = {"prompt": text, "mode": mode, "seed": sd, "ref": ref, "frame": a["frame"], "kind": a["kind"],
+                "box": HA.mask_box(rmask(a["frame"])), **HA.mask_shape(rmask, a["frame"])}
+        if s.get("input_plate"):
+            meta["input"] = s["input_plate"]
         if feather:
             meta["feather_px"] = round(feather, 1)   # the soft edge it was made with (Pas łaty x ANCHOR_FEATHER_MULT)
         if a["kind"] in ("main", "own") and how != "warp" and float(s.get("anchor_denoise", 1.0)) < 1.0:
@@ -777,8 +877,11 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
             if HA.valid_gen(_anchors_root(work), a, None) is None:
                 HA.snapshot_projection(work, _anchors_root(work), a, linear)
             return _gen_image(work, a)
-        if HA.valid_gen(_anchors_root(work), a, HA.main_of(anchors)) is None:
+        got = HA.usable_gen(_anchors_root(work), a, HA.main_of(anchors), _anchor_want(s, rmask if a.get("auto") else None, a["frame"]))
+        if got is None:
             _generate(work, s, a, anchors, plate, rmask, linear, frames=frames)
+        else:
+            a["gen"] = got                 # maybe an earlier one: the description was put back
         if s.get("anchor_raw"):   # Qwen-Image-2.1's whole picture (user test 2026-11-11); none saved = the pasted one
             raw = _raw_image(work, a)
             if raw is not None:
@@ -803,7 +906,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         out = []
         for a in anchors:
             gl = HA.gens(root, a["id"])
-            vg = HA.valid_gen(root, a, main)
+            vg = HA.valid_gen(root, a, main, _anchor_want(s))
             out.append({**a, "valid": a["kind"] == "original" or vg is not None,
                         "gens": [_gen_view(root, a["id"], g, raw_on) for g in reversed(gl)],
                         "derived_prompt": h3_fill.derived_prompt(s.get("prompt") or "", s.get("prompt_mode") or "remove", _removed_noun(s))
@@ -820,7 +923,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         clashes = []
         if s.get("model") == "h3":   # two anchors in one MiniMax-H3 token: only one holds (HA.token_clashes)
             try:
-                clashes = [{**c, "note": HA.clash_note(c)} for c in HA.token_clashes(anchors, _target_frames(s))]
+                clashes = [{**c, "note": HA.clash_note(c)} for c in _token_clashes(anchors, _target_frames(s))]
             except Exception:  # noqa: BLE001 – no work range: no warning
                 clashes = []
         return {"anchors": out, "main": main["id"] if main else None, "transition": HA.is_transition(anchors),
@@ -853,8 +956,8 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         order = sorted(anchors, key=lambda a: a["kind"] != "main")   # the main first: the linked ones reference it
         src_of = {}
         for a in order:
-            if a["kind"] in ("original", "projection") or HA.gens(root, a["id"]):
-                continue
+            if a["kind"] in ("original", "projection") or a.get("auto") or HA.gens(root, a["id"]):
+                continue        # an auto one is made for the current description, never taken from an older version
             v = next((d for d in vers if (d / "anchors" / f"anchor_{a['frame']:04d}.png").exists()), None)
             if v is None:
                 continue
@@ -874,8 +977,8 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         work, manifest = _need()
         s = cu.load_settings(work)
         if s.get("anchor") == "frame" and not s.get("anchors"):
-            frames, _p, rmask, _l = _anchor_ctx(work, manifest, s)
-            await asyncio.get_running_loop().run_in_executor(None, lambda: _ensure_anchors(work, s, frames, rmask))
+            frames, pl, rmask, _l = _anchor_ctx(work, manifest, s)
+            await asyncio.get_running_loop().run_in_executor(None, lambda: _ensure_anchors(work, s, frames, rmask, pl))
         if _import_from_versions(work, s):
             s = cu.save_settings(work, s)
         return _anchors_view(work, s)
@@ -960,6 +1063,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         work, _ = _need()
         s = cu.load_settings(work)
         a = _find(s, aid)
+        a.pop("auto", None)                      # the user's from now on
         root = _anchors_root(work)
         if req.frame is not None and int(req.frame) != a["frame"]:
             # anchors are locked to their frame (user 2026-11-11): a generation fits only the frame it was made at –
@@ -980,6 +1084,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                 raise HTTPException(status_code=400, detail="Zły rodzaj kotwicy")
             if req.kind == "main":
                 for x in s["anchors"]:
+                    x.pop("auto", None)
                     if x["kind"] == "main":
                         x["kind"] = "linked"
             if req.kind == "projection":   # the C5 render of its frame becomes the chosen generation
@@ -1008,7 +1113,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         a = _find(s, aid)
         gone = {aid} | ({x["id"] for x in s["anchors"] if x["kind"] == "linked"} if a["kind"] == "main" else set())
         freed = sum(HA.delete(HA.anchor_dir(_anchors_root(work), x)) for x in gone)
-        s["anchors"] = HA.normalize([x for x in s["anchors"] if x["id"] not in gone])
+        s["anchors"] = HA.normalize(HA.keep_list([x for x in s["anchors"] if x["id"] not in gone]))
         if not s["anchors"]:
             s["anchor"] = "none"
         s = cu.save_settings(work, s)
@@ -1047,6 +1152,46 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         s = cu.save_settings(work, s)
         return _anchors_view(work, s)
 
+    @router.post("/api/cleanup/look")
+    @long_job("Podgląd wyglądu (Qwen-Image-2.1)")
+    async def cleanup_look():
+        """„👁 Podgląd wyglądu” of Zastąp (user decision 2026-12-26): the main anchor alone, before the whole clip. The one
+        there is still right = another variant (a new random seed). The run uses it as it is."""
+        import random
+        from engine import h3_anchors as HA
+        work, manifest = _need()
+        s = cu.load_settings(work)
+        if s.get("prompt_mode") != "replace":
+            raise HTTPException(status_code=409, detail="Podgląd wyglądu jest dla „Zastąp obiekt”")
+        if not (s.get("prompt") or "").strip():
+            raise HTTPException(status_code=409, detail="Wpisz opis: czym zastąpić obiekt")
+        qi = next((m for m in _models_info() if m["id"] == "qwen21"), {})
+        if not qi.get("available"):
+            raise HTTPException(status_code=409, detail=f"Qwen-Image-2.1 niedostępny: {qi.get('reason') or 'brak modelu'} – Doktor → Zainstaluj")
+        s["anchor"] = "frame"
+        frames, plate, rmask, linear = _anchor_ctx(work, manifest, s)
+
+        def go():
+            _ensure_anchors(work, s, frames, rmask, plate)
+            m = HA.main_of(s["anchors"])
+            if m is None:
+                raise RuntimeError("Obiekt nie ma maski w obszarze roboczym")
+            if m["kind"] != "main" or m["frame"] not in frames:
+                raise RuntimeError(f"Kotwica główna F{m['frame']} jest poza obszarem roboczym – ustaw inną w palecie kotwic")
+            got = HA.usable_gen(_anchors_root(work), m, m, _anchor_want(s, rmask, m["frame"]))
+            if got is not None and got != m.get("gen"):
+                m["gen"] = got                        # made for this description before: shown at once
+                return
+            same = got is not None
+            m["auto"] = m.get("auto") or "image"      # made here = made again by the run when the description changes
+            _generate(work, s, m, s["anchors"], plate, rmask, linear, None, random.randrange(2 ** 31) if same else None, frames=frames)
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, go)
+        except (RuntimeError, ValueError) as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        s = cu.save_settings(work, s)
+        return {"settings": s, "look": _look(work, s)}
+
     @router.post("/api/cleanup/anchors/{aid}/generate")
     @long_job("Kotwica Qwen-Image-2.1")
     async def cleanup_anchor_generate(aid: str, req: AnchorGen):
@@ -1057,6 +1202,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         a = _find(s, aid)
         if a["kind"] == "original":
             raise HTTPException(status_code=409, detail="Kotwica-oryginał to klatka plate'u – nie generuje się")
+        a.pop("auto", None)                      # generated by hand: the run never replaces it on its own
         frames, plate, rmask, linear = _anchor_ctx(work, manifest, s)
         seed = req.seed if req.seed is not None else random.randrange(2 ** 31)
         try:
@@ -1089,6 +1235,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
             img = cv2.resize(img, (int(w), int(h)), interpolation=cv2.INTER_AREA if img.shape[1] > w else cv2.INTER_CUBIC)
         if a["kind"] in ("linked", "original"):
             a["kind"] = "own"
+        a.pop("auto", None)
         ok, buf = cv2.imencode(".png", img)
         a["gen"] = HA.add_gen(_anchors_root(work), aid, buf.tobytes(),
                               {"prompt": a.get("prompt") or s.get("prompt") or "", "seed": None, "ref": None,
@@ -1226,7 +1373,8 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
     def _restore_version(work: Path, vdir: Path) -> Dict[str, Any]:
         import json as _json
         try:
-            vs = (_json.loads((vdir / "run.json").read_text(encoding="utf-8")).get("settings") or {})
+            rj = _json.loads((vdir / "run.json").read_text(encoding="utf-8"))
+            vs = rj.get("settings") or {}
         except (OSError, ValueError):
             return cu.load_settings(work)
         s = cu.load_settings(work)
@@ -1236,7 +1384,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         from engine import inpaint_recompose as IR
         fields = {k: vs[k] for k in cu.PER_TARGET if k in vs and k not in IR.BAND_FIELDS + IR.TARGET_FIELDS}
         fields["anchors"] = _version_anchors(work, vdir, vs)
-        fields["anchor"] = "frame" if fields["anchors"] else (vs.get("anchor") if vs.get("anchor") in ("none", "frame") else "none")
+        fields["anchor"] = "frame" if fields["anchors"] or rj.get("anchors_skipped") else (vs.get("anchor") if vs.get("anchor") in ("none", "frame") else "none")
         who = (vs.get("remove") or [None])[0]
         cur = (s.get("remove") or [None])[0]
         if who is None or who == cur:
@@ -1316,7 +1464,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                             keep_alphas=lambda f: [fn(f) for fn in keep], clean=None, auto_clean=None,
                             inpaint=_inpainter(work, vs), progress=lambda t, d, n: job_progress(t, d, n),
                             keep_names=cu.names_of(keep), key_fill=fill, plate_file=src,
-                            clear=_clear_patch(clear_fn, plate, vs, rm, keep, linear))
+                            clear=_clear_patch(clear_fn, plate, vs, rm, keep, linear), source=cu.source_of(rm))
             cl.report["upscaled_from"] = version
             _held(rm, frames, cl)
             if rj.get("anchors"):
@@ -1431,7 +1579,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                         tuple(s.get("holdout_off") or []), _masks_stamp(s)))
         plate = _pv_wrap(ck, "plate", plate0)
         rm_hold = rm   # the cleanup_hold loaders themselves: `_held` scans them, the wrappers below use their plan
-        rm = [cu.Named(_pv_wrap(ck, f"rm{i}", fn), getattr(fn, "name", "")) if hasattr(fn, "name") else _pv_wrap(ck, f"rm{i}", fn)
+        rm = [cu.Named(_pv_wrap(ck, f"rm{i}", fn), getattr(fn, "name", ""), getattr(fn, "source", None)) if hasattr(fn, "name") else _pv_wrap(ck, f"rm{i}", fn)
               for i, fn in enumerate(rm)]
         keep = [cu.Named(_pv_wrap(ck, f"keep{i}", fn), fn.name) if hasattr(fn, "name") else _pv_wrap(ck, f"keep{i}", fn)
                 for i, fn in enumerate(keep)]
@@ -1442,7 +1590,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
             return cu.Cleaner(s, w, h, linear, plate=plate, remove_alphas=lambda f: [fn(f) for fn in rm],
                               keep_alphas=lambda f: [fn(f) for fn in keep], clean=None, auto_clean=None, inpaint=None,
                               progress=progress, keep_names=cu.names_of(keep), key_fill=fill,
-                              plate_file=src, clear=clear,
+                              plate_file=src, clear=clear, source=cu.source_of(rm_hold),
                               gen_mask=clear.hole_mask(gm, s["gen_margin_px"]) if clear is not None else gm)
         return {"work": work, "vdir": vdir, "rj": rj, "s": s, "frames": frames, "rm": rm_hold, "beauty": beauty,
                 "linear": linear, "w": w, "h": h, "cleaner": cleaner, "cache": ck}
@@ -1603,9 +1751,10 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         reach = cu.engine_reach_px(s.get("model"), s, w, h)
         m = cu.comp_mask_fn(s, rm, keep, reach)(frame)
         if s.get("model") in cu.C1_MODELS:   # the engine's own mask of this frame (MiniMax-H3: its latent token, ±2 fr.)
-            gfn = cu.gen_mask_fn(s, rm, keep)
+            gfn, one = cu.gen_mask_fn(s, rm, keep), cu.source_of(rm)
+            pics = sorted({one(f) for f in _target_frames(s)})
             g = cu.drawn_area(np.max(np.stack([np.asarray(gfn(k), np.float32)
-                                               for k in cu.model_frames(s.get("model"), frame, _target_frames(s))]), axis=0), reach)
+                                               for k in cu.model_frames(s.get("model"), one(frame), pics)]), axis=0), reach)
         else:
             g = np.zeros_like(m, bool)
         sc = proxy_scale()
@@ -1615,8 +1764,10 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         ok, buf = cv2.imencode(".png", cv2.merge([np.zeros_like(r8), g8, r8]))
         return Response(content=buf.tobytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
-    def _need_model(s: Dict[str, Any]) -> None:
-        """409 when the chosen model or the anchors it needs are not available (no silent LaMa)."""
+    def _need_model(s: Dict[str, Any]) -> Optional[str]:
+        """409 when the chosen model or the anchors it needs are not available (no silent LaMa). Remove with the program's
+        own anchors and no Qwen-Image-2.1 goes on WITHOUT anchors (user decision 2026-12-26): `s["anchor"]` = none for this run,
+        the returned note says so. Replace never does – its look would be random."""
         infos = _models_info() if s["model"] != "lama" else []
         if s["model"] != "lama":   # a model that is not installed: the panel's install card says how (no silent LaMa)
             mi = next((m for m in infos if m["id"] == s["model"]), {})
@@ -1625,20 +1776,29 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
         if s["model"] in cu.ANCHOR_MODELS and s.get("anchor", "none") != "none":
             qi = next((m for m in infos if m["id"] == "qwen21"), {})
             if not qi.get("available"):
-                raise HTTPException(status_code=409, detail=f"Kotwica Qwen-Image-2.1 niedostępna: {qi.get('reason') or 'brak modelu'} "
-                                                            "– wyłącz kotwicę albo zainstaluj / uruchom ponownie ComfyUI")
+                why = qi.get("reason") or "brak modelu"
+                if (s.get("prompt_mode") or "remove") != "replace" and all(a.get("auto") for a in s.get("anchors") or []):
+                    s["anchor"] = "none"
+                    return f"Policzono bez kotwic – Qwen-Image-2.1 niedostępny: {why}"
+                raise HTTPException(status_code=409, detail=f"Kotwica Qwen-Image-2.1 niedostępna: {why} – Doktor → Zainstaluj / zrestartuj "
+                                                            "ComfyUI (albo wyłącz kotwice w „Zaawansowane”)")
+        return None
 
     @router.post("/api/cleanup/run")
     @long_job("Czyszczenie plate'u")
     async def cleanup_run():
         work, manifest = _need()
         s = cu.load_settings(work)
+        if s.get("prompt_mode") == "replace" and not (s.get("prompt") or "").strip() and not (s.get("h3_prompt") or "").strip():
+            raise HTTPException(status_code=409, detail="Zastąp: najpierw opis, czym zastąpić obiekt – bez niego model tylko go usunie")
         w, h = plate_size()
         beauty = (manifest.get("plates") or {}).get("beauty") or ""
         linear = beauty.lower().endswith(".exr")
         rm, keep = _alpha_loaders(s, w, h)
         clean, auto, info = _fill_sources(work, manifest, w, h, linear)
         frames = _need_frames(s)
+        one = cu.source_of(rm)            # held frames: the video model gets every picture once, its copies the same result
+        pics = sorted({one(f) for f in frames})
         from engine.comfy_io import job_progress
         if s["model"] not in cu.C1_MODELS:
             raise HTTPException(status_code=409, detail="Inpaint liczy MiniMax-H3 albo Wan 2.2 Fun VACE – usuwanie LaMą / "
@@ -1650,8 +1810,9 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
             raise HTTPException(status_code=409, detail="„Tylko clear plate”: projekt nie ma clear plate'u – wczytaj go "
                                                         "(Projekt → Plate'y…) albo wybierz źródło z modelem")
 
+        no_anchor: List[Optional[str]] = []
         if not use_clear:          # with a clear plate: asked only when it leaves something for the model
-            _need_model(s)
+            no_anchor.append(_need_model(s))
 
         src = cu.input_frame_fn(work, s, lambda f: frame_file(beauty, f))   # „Wejście” (2026-11-15)
         in_miss = cu.input_missing(work, s, frames)
@@ -1676,7 +1837,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                 run_model = not only_clear and holes["share"] > CC.HOLE_MODEL_SHARE
                 clear.prepare(frames)
                 if run_model:
-                    _need_model(s)
+                    no_anchor.append(_need_model(s))
             if not run_model:
                 pass
             elif s["model"] == "void":   # VOID once over the work range, then its frames fill the mask (LaMa the rest)
@@ -1716,7 +1877,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                 if ref_only and s["model"] not in cu.REF_ONLY_MODELS:
                     raise RuntimeError("LTX-2.5 nie ma wejścia referencji całego klipu – wyłącz „tylko referencja” "
                                        "(kotwice przypięte w klatkach działają) albo wybierz MiniMax-H3 / Wan 2.2 Fun VACE")
-                lst = [a for a in _ensure_anchors(work, s, frames, rmask) if a["frame"] in frames]
+                lst = [a for a in _ensure_anchors(work, s, frames, rmask, mplate) if a["frame"] in frames]
                 lst.sort(key=lambda a: a["kind"] != "main")   # the main one first (= the <Picture 1> reference)
                 transition = HA.transition_of(s, lst)
                 morph = HA.morphs(s, lst) and not HA.is_transition(lst)   # a morph of linked anchors: the description
@@ -1727,31 +1888,35 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                     cu.save_settings(work, s)                 # generations made here are now the chosen ones
                 text = (s.get("h3_prompt") or s.get("prompt")) if transition and not morph else s.get("prompt")
                 pm = s.get("prompt_mode") or "remove"
+                pinned: Dict[int, Any] = {}
+                for af, img in anchors.items():      # an anchor in any copy stands for the picture; the main one first
+                    pinned.setdefault(one(af), img)
                 if s["model"] == "vace":   # engine/vace_fill.py: the anchors are given frames of its control video
                     from engine import vace_fill
-                    got = vace_fill.run(comfy_client(), work / "comfy_io", load_config(), frames, mplate, rmask,
+                    got = vace_fill.run(comfy_client(), work / "comfy_io", load_config(), pics, mplate, rmask,
                                         vace_fill.prompt_for(text, pm, transition, morph), linear=linear,
-                                        progress=lambda t, d, n: job_progress(t, d, n), anchors=anchors, ref_only=ref_only,
+                                        progress=lambda t, d, n: job_progress(t, d, n), anchors=pinned, ref_only=ref_only,
                                         seed=int(s.get("seed") or 42), short_edge=int(s.get("vace_res") or 720),
                                         reference=not transition, fast=s.get("vace_speed") != "quality",
                                         negative=_removed_noun(s))   # the removed object, negative prompt only
                     key_fill = vace_fill.VaceFill(got, w, h, linear)
                 elif s["model"] == "ltx":   # engine/ltx_fill.py: IC-LoRA inpaint, the anchors as keyframe guides
                     from engine import ltx_fill
-                    got = ltx_fill.run(comfy_client(), work / "comfy_io", load_config(), frames, mplate, rmask,
+                    got = ltx_fill.run(comfy_client(), work / "comfy_io", load_config(), pics, mplate, rmask,
                                        ltx_fill.prompt_for(text, pm, transition, morph), linear=linear,
-                                       progress=lambda t, d, n: job_progress(t, d, n), anchors=anchors,
+                                       progress=lambda t, d, n: job_progress(t, d, n), anchors=pinned,
                                        seed=int(s.get("seed") or 42))
                     key_fill = ltx_fill.LtxFill(got, w, h, linear)
                 else:
-                    clash_notes = [HA.clash_note(c) for c in HA.token_clashes(lst, frames)]
-                    got = h3_fill.run(comfy_client(), work / "comfy_io", load_config(), frames, mplate, rmask,
+                    clash_notes = [HA.clash_note(c) for c in _token_clashes(lst, frames)]
+                    got = h3_fill.run(comfy_client(), work / "comfy_io", load_config(), pics, mplate, rmask,
                                       h3_fill.h3_prompt(text, pm, transition, morph), linear=linear,
-                                      progress=lambda t, d, n: job_progress(t, d, n), anchors=anchors, ref_only=ref_only,
+                                      progress=lambda t, d, n: job_progress(t, d, n), anchors=pinned, ref_only=ref_only,
                                       seed=int(s.get("seed") or 42), reference=not transition,
                                       strength=h3_fill.run_strength(s.get("h3_strength"), pm))
                     key_fill = h3_fill.H3Fill(got, w, h, linear)
                     key_fill.clash_notes = clash_notes
+                got.update({f: got[one(f)] for f in frames})      # in place: the key fill reads the same dict
                 # the model's own frames next to the version (its canvas size): „⤴ Upscale” works from them
                 (out / "model").mkdir(parents=True, exist_ok=True)
                 for mf, img in got.items():
@@ -1766,7 +1931,13 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                             inpaint=None if only_clear else _inpainter(work, s),
                             progress=lambda t, d, n: job_progress(t, d, n),
                             keep_names=cu.names_of(keep), key_fill=key_fill,
-                            plate_file=src, gen_mask=gen_mask, clear=clear)
+                            plate_file=src, gen_mask=gen_mask, clear=clear, source=one)
+            held_groups = _pictures().within(frames)
+            if held_groups:
+                cl.report["held_frames"] = held_groups
+            if any(no_anchor):
+                cl.notes.extend(n for n in no_anchor if n)
+                cl.report["anchors_skipped"] = True       # this run only: „show version” does not switch them off
             if clear is not None:
                 cl.report["clear"] = {"holes": holes}
                 if run_model:
@@ -1774,7 +1945,7 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
                                     f"{cu.MODEL_LABEL.get(s['model'], s['model'])}")
                 else:
                     cl.report.update(clear_only=True, backend="clear plate")
-            out_a = [a["frame"] for a in cu.active_anchors(s) if a["frame"] not in frames] if run_model and s.get("anchor") == "frame" else []
+            out_a = [a["frame"] for a in cu.active_anchors(s) if a["frame"] not in frames and not a.get("auto")] if run_model and s.get("anchor") == "frame" else []
             if out_a:
                 cl.notes.append(f"Kotwice poza zakresem obiektu pominięte: {cu.frame_ranges(sorted(out_a))}")
             if isinstance(key_fill, cu.VoidKeyFill):
@@ -1801,4 +1972,4 @@ def make(*, STATE, objects, plate_size, work_frames, proxy_scale, comfy_client, 
     # what api/cleanup3d.py shares with this router (the same plates, alphas and fill sources for both renders)
     return router, {"need": _need, "alpha_loaders": _alpha_loaders, "held": _held, "fill_sources": _fill_sources,
                     "inpainter": _inpainter, "set_cleaned": _set_cleaned, "read_plate": _read_plate,
-                    "frame_file": frame_file, "plate": CLEANED_PLATE, "work_frames": _target_frames}
+                    "frame_file": frame_file, "pictures": _pictures, "plate": CLEANED_PLATE, "work_frames": _target_frames}

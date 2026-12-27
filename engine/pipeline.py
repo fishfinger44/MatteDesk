@@ -370,6 +370,9 @@ class ObjectPipeline:
         # core cache hash and of core.json (stage "core" goes stale when the project setting changes)
         self.use_mplate = bool(use_mplate)
         self.work_frames: Optional[List[int]] = None   # the work area (app sets it): the mask 1+2 of the previews
+        # held frames (stop motion, engine/held.py): SAM 3.1 and the core stabilisation work on the different pictures
+        from engine.held import Pictures
+        self.pictures = Pictures()
         self.last_mask12_approx = False                # the last preview mask was the one-frame stand-in
         self.store = ObjectStore(self.work)
         self.w, self.h = plate_w, plate_h
@@ -451,6 +454,8 @@ class ObjectPipeline:
                    cleanplate_pattern=plates.get("cleanplate_align") or plates.get("cleanplate") or None,
                    io_mode=io_mode_for(m))
         pipe.shutter_source = shutter_src
+        from engine.held import pictures
+        pipe.pictures = pictures(proj.data, m)
         pipe.work_frames = list(work_frames) if work_frames is not None else None   # band previews = work-area batch
         from engine.align_state import aux_plate_state
         pipe.aux_plates = aux_plate_state(work, plates)
@@ -562,7 +567,8 @@ class ObjectPipeline:
                 if not (s.last < lo or s.first > hi) and bisect.bisect_left(fs, s.first) < bisect.bisect_right(fs, s.last)]
         if not segs:
             raise ValueError(f"brak odcinka kadru w zakresie F{lo}–{hi}")
-        return segs
+        P = self.core_pictures(name)
+        return P.snap(segs, frames) if P else segs
 
     def keys(self, name: str) -> Dict[int, np.ndarray]:
         """Key masks; keys outside the object's life range are ignored (the object is not there)."""
@@ -632,13 +638,18 @@ class ObjectPipeline:
         pic = self.picture(name, "core")    # what SAM 3.1 sees; tracking below stays on the beauty
         before_stage("comfy", self.client, "SAM 3.1")
         keys_sig = keys_signature(self.store, name)   # inputs of this run (stage "core" goes stale when keys change)
-        segs = self.segments(name)
-        engines = self.store.get(name)["tool"].get("interval_engines", {})
+        # held frames: everything up to the written files runs on picture numbers (P.of(frame); no groups = the frames
+        # themselves), every frame of a group then gets the mask of its picture
+        P = self.pictures
+        from dataclasses import replace
+        segs = [replace(s, first=P.of(s.first), last=P.of(s.last)) for s in self.segments(name)] if P else self.segments(name)
+        engines = {P.interval(k): v for k, v in self.store.get(name)["tool"].get("interval_engines", {}).items()}
         pp = None
         if "points" in engines.values():
             from engine.segment import PointPropagator
             from engine.tracking import make_point_tracker
-            pp = PointPropagator(self.point_tracker or make_point_tracker(), self.loader.frame, self.w, self.h)
+            pp = PointPropagator(self.point_tracker or make_point_tracker(), lambda i: self.loader.frame(P.first(i)),
+                                 self.w, self.h)
         soft_ok = bool(getattr(self.runner, "soft_available", lambda: False)())   # PlateMatte SAM3_VideoTrackSoft in Comfy
         # Z21: previous core + delta masks of the correction keys + region tracker (CoTracker3, fallback LK) -> a
         # recomputed interval changes the core only in the tracked correction region (object option, default on)
@@ -654,38 +665,51 @@ class ObjectPipeline:
         vis = [f for f in frames if is_visible(f, life)]
         if not vis:
             raise ValueError(f"obiekt niewidoczny w klatkach F{frames[0]}–{frames[-1]} (zakres życia)")
+        infos = {f: k for f, k in self.store.keys(name).items() if is_visible(f, life)}
+        key_at = P.keys(infos)                          # picture -> its key frame
+        shown: Dict[int, List[int]] = {}                # picture -> the frames of this run that show it
+        for f in vis:
+            shown.setdefault(P.of(f), []).append(f)
+        user = {i for i, f in key_at.items() if infos[f].get("author") == "user"}
+        sel = self._selection_keys(name)
+        keys_p = {i: sel[f] for i, f in key_at.items() if f in sel}
         old_core: Dict[int, np.ndarray] = {}
         deltas: Dict[int, np.ndarray] = {}
         region_fn = None
         if region_only:
             from engine.correct_region import load_deltas
             deltas = load_deltas(self.store.dir(name), self.store.keys(name))
+            deltas = {i: deltas[f] for i, f in key_at.items() if f in deltas} if P else deltas
             if deltas:
                 cdir0 = self.store.dir(name) / "core"
-                for f in vis:
+                for i, fs in shown.items():
+                    f = key_at[i] if key_at.get(i) in fs else fs[0]
                     m = cv2.imread(str(cdir0 / f"c_{f:04d}.png"), cv2.IMREAD_GRAYSCALE)
                     if m is None:
                         old_core = {}
                         break
-                    old_core[f] = m > 127
+                    old_core[i] = m > 127
                 if old_core:
-                    region_fn = self._region_tracker_fn()
-        prop = CorePropagator(self.runner, segs, self.w, self.h, lambda f, s: pic.crop(f, s),
-                              cache_dir=self.store.dir(name) / "cache",
-                              params=self._core_params(pic),
+                    track_f = self._region_tracker_fn()
+
+                    def region_fn(k, span, region):
+                        regs, info = track_f(P.first(k), [P.first(i) for i in span], region)
+                        return {P.of(f): r for f, r in regs.items()}, info
+        load = lambda i, s: pic.crop(P.first(i), s)
+        prop = CorePropagator(self.runner, segs, self.w, self.h, load, cache_dir=self.store.dir(name) / "cache",
+                              params={**self._core_params(pic), **({"held": P.repeats} if P else {})}, frame_of=P.first,
                               point_propagator=pp, interval_engines=engines, soft=soft_ok,
                               old_core=old_core, deltas=deltas, region_fn=region_fn, region_only=region_only)
         if life is None:
-            res = prop.propagate(frames, self._selection_keys(name), progress_cb)
-            pieces = [[int(frames[0]), int(frames[-1])]]
+            res = prop.propagate(P.numbers(frames), keys_p, progress_cb)
+            pieces = [[P.of(frames[0]), P.of(frames[-1])]]
         else:
             # no propagation across invisible frames (the tracker would jump onto another object); keys outside the
             # life are ignored
-            keys_v = {k: m for k, m in self._selection_keys(name).items() if is_visible(k, life)}
-            pieces = intervals_from_frames(vis)
+            pieces = intervals_from_frames(P.numbers(vis))
             res = CoreResult(core={})
             for a, b in pieces:
-                part = prop.propagate(list(range(a, b + 1)), keys_v, progress_cb)
+                part = prop.propagate(list(range(a, b + 1)), keys_p, progress_cb)
                 res.core.update(part.core)
                 res.soft.update(part.soft)
                 res.fwd_bwd_iou.update(part.fwd_bwd_iou)
@@ -700,7 +724,8 @@ class ObjectPipeline:
         # lupa on thin parts (5.2 pkt 5b) – part of step (1) of the pipeline
         obj = self.store.get(name)
         lupa_mode = obj.get("thin_lens", "auto")
-        start = obj["tool"].get("start_frame") or min(res.core)
+        start = obj["tool"].get("start_frame")
+        start = P.of(start) if start else min(res.core)
         if start not in res.core:      # start frame outside the object's life
             start = min(res.core)
         from engine.lupa import THIN_SCORE_THR, run_lupa, thin_score
@@ -709,10 +734,9 @@ class ObjectPipeline:
             merged, lsegs = {}, []
             for a, b in pieces:            # one piece = the whole run without a life range
                 m_, l_ = run_lupa(self.runner, res.core, list(range(a, b + 1)), self.w, self.h,
-                                  lambda f, s: pic.crop(f, s), manual_box=box)
+                                  load, manual_box=box)
                 merged.update(m_)
                 lsegs += l_
-            user = {f for f, k in self.store.keys(name).items() if k.get("author") == "user"}
             res.core.update({f: m for f, m in merged.items() if f not in user})  # auto keys may be refined
             write_json(self.store.dir(name) / "lupa.json", [s.to_dict() for s in lsegs], indent=1)
         if inv:
@@ -729,15 +753,14 @@ class ObjectPipeline:
                 continue
             fdir = self.store.dir(o["name"]) / "core"
             missing = []
-            for f in list(res.core):
-                fm = cv2.imread(str(fdir / f"c_{f:04d}.png"), cv2.IMREAD_GRAYSCALE)
+            for f in list(res.core):                       # f = picture number
+                fm = cv2.imread(str(fdir / f"c_{shown[f][0]:04d}.png"), cv2.IMREAD_GRAYSCALE)
                 if fm is None:
-                    missing.append(int(f))
+                    missing += shown[f]
                     continue
                 # engine/front_subtract.py: the front object's interior out of this core (user keys stay)
-                kf = self.store.keys(name).get(f)
                 core_f, soft_f, flag = subtract_front(res.core[f], fm > 127, res.soft.get(f),
-                                                      user_key=bool(kf and kf.get("author") == "user"),
+                                                      user_key=f in user,
                                                       front_name=o["name"])
                 res.core[f] = core_f
                 if f in res.soft:
@@ -747,11 +770,21 @@ class ObjectPipeline:
             if missing:
                 missing.sort()
                 n = len(missing)
-                where = "w żadnej klatce" if n == len(res.core) else f"w {n} kl. (F{missing[0]}–{missing[-1]})"
+                where = "w żadnej klatce" if n == len(vis) else f"w {n} kl. (F{missing[0]}–{missing[-1]})"
                 res.front_missing.append({
                     "object": o["name"], "frames": n, "first": missing[0], "last": missing[-1],
                     "message": f"Obiekt z przodu „{o['name']}” nie ma policzonego rdzenia {where} – nie został odjęty, "
                                f"maska może go objąć. Policz najpierw „{o['name']}”, potem przelicz ten obiekt."})
+        if P:                              # from picture numbers back to the frames that show them
+            each = lambda d: {f: d[i] for i, fs in shown.items() if i in d for f in fs}
+            span = lambda ab: (shown[ab[0]][0], shown[ab[1]][-1])
+            res.core, res.soft, res.fwd_bwd_iou, res.front_flags = (each(d) for d in (res.core, res.soft, res.fwd_bwd_iou,
+                                                                                      res.front_flags))
+            res.uncertain = [f for i in res.uncertain for f in shown[i]]
+            res.suggested_keys = [shown[i][0] for i in res.suggested_keys]
+            res.recomputed_intervals = [span(x) for x in res.recomputed_intervals]
+            res.cached_intervals = [span(x) for x in res.cached_intervals]
+            pieces = intervals_from_frames(vis)
         # hint: the core gets empty right after touching the frame border (object leaves / enters) -> life range
         st = {f: mask_stats(m) for f, m in res.core.items()}
         res.life_hints = [] if inv else life_hints({f: v[0] for f, v in st.items()}, {f: v[1] for f, v in st.items()}, life)
@@ -770,7 +803,7 @@ class ObjectPipeline:
             same = (old.get("keys_sig") == keys_sig and bool(old.get("mask_plate_denoise", True)) == bool(self.use_mplate)
                     and (not crops_p.exists() or crops_p.stat().st_mtime <= cj0.stat().st_mtime)
                     and old.get("life") == life and (old.get("exposure") or "") == pic.tag
-                    and bool(old.get("invert")) == inv)
+                    and bool(old.get("invert")) == inv and (old.get("held") or []) == P.repeats)
             if same:
                 coverage = union(coverage, core_coverage(self.store.dir(name), legacy_whole=False))
         cdir.mkdir(parents=True, exist_ok=True)
@@ -803,9 +836,42 @@ class ObjectPipeline:
             "mask_plate_denoise": self.use_mplate, "exposure": pic.tag, "soft_frames": len(res.soft),
             "correction_regions": getattr(res, "region_stats", {}), "coverage": coverage,
             "frames": [int(frames[0]), int(frames[-1])], "life": life, "life_hints": res.life_hints,
-            "front_missing": res.front_missing, **({"invert": True} if inv else {})}, indent=1)
+            "front_missing": res.front_missing, "held": P.repeats, **({"invert": True} if inv else {})}, indent=1)
         self.store.update(name, tool={"status": "rdzeń gotowy", "final_valid": False})
         return res
+
+    def core_pictures(self, name: str):
+        """The held pictures when the core on disk was computed with them, else every frame its own (an older core has
+        another mask in each copy)."""
+        from engine.held import Pictures
+        if not self.pictures:
+            return self.pictures
+        from engine.stages import _core_json
+        used = [_core_json(self.store.dir(n)).get("held") == self.pictures.repeats for n in self.group_members(name) or [name]]
+        return self.pictures if all(used) else Pictures()
+
+    def _spread(self, run_dir: Path, segs: Sequence[CropSegment], frames: Sequence[int], P: Any) -> None:
+        """A version computed on the different pictures only: the files of each picture copied to its other frames
+        (copies, not links: a version may be rewritten in place), run.json covers every frame and names the groups."""
+        import shutil
+        groups = P.within(frames)
+        if not groups:
+            return
+        for seg in segs:
+            for sub in ("alpha", "alpha_base", "vmm_raw", "ltx_raw", "core"):
+                d = run_dir / sub / seg.seg_id
+                for a, b in groups if d.is_dir() else ():
+                    for src in d.glob(f"?_{a:04d}.*"):
+                        for f in range(a + 1, b + 1):
+                            dst = d / src.name.replace(f"_{a:04d}.", f"_{f:04d}.")
+                            alpha = run_dir / "alpha" / seg.seg_id / src.name
+                            if sub == "alpha_base" and alpha.exists() and os.path.samefile(src, alpha):
+                                _link_or_copy(alpha.with_name(dst.name), dst)      # one file, as in the first frame
+                            else:
+                                shutil.copyfile(src, dst)
+        rj = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        rj.update(frames=[int(frames[0]), int(frames[-1])], held=groups)
+        write_json(run_dir / "run.json", rj, indent=2, ensure_ascii=False)
 
     def load_core(self, name: str, frames: Sequence[int]) -> Dict[int, np.ndarray]:
         cdir = self.store.dir(name) / "core"
@@ -898,11 +964,22 @@ class ObjectPipeline:
                 job_progress("Stabilizacja rdzenia", d, t)
         # SAM3 soft probabilities (run_core with the PlateMatte soft node) -> probability mode; missing frames = binary
         probs = self.load_core_soft(name, frames, core)
-        stab, stats = stabilize_core(core, gray, radius=radius, band_px=band_px, keys=user_keys, probs=probs or None,
-                                     progress=tick, probs_out=po, only=only,
-                                     emit=job_thumb if only is None and check is None else None,
+        # held frames: the vote runs over the different pictures, every frame of a group gets the same result
+        P = self.core_pictures(name)
+        shown = {}
+        for f in frames:
+            shown.setdefault(P.of(f), []).append(f)
+        emit = job_thumb if only is None and check is None else None
+        po_p: Dict[int, np.ndarray] = {}
+        stab, stats = stabilize_core({i: core[fs[0]] for i, fs in shown.items()}, lambda i: gray(shown[i][0]),
+                                     radius=radius, band_px=band_px, keys=[P.of(f) for f in user_keys],
+                                     probs={i: probs[fs[0]] for i, fs in shown.items() if fs[0] in probs} or None,
+                                     progress=tick, probs_out=po_p, only=None if only is None else [P.of(f) for f in only],
+                                     emit=(lambda i, *a: emit(shown[i][0], *a)) if emit else None,
                                      # in the background: fewer threads (same bits), the UI stays responsive
                                      workers=min(4, max(1, (os.cpu_count() or 2) // 4)) if check is not None else None)
+        stab = {f: stab[i] if f == fs[0] else stab[i].copy() for i, fs in shown.items() if i in stab for f in fs}
+        po.update({f: po_p[i] if f == fs[0] else po_p[i].copy() for i, fs in shown.items() if i in po_p for f in fs})
         # the edge against an object in front is the run_core front subtraction, not SAM jitter: it must follow the
         # front object in every frame – the temporal vote dragged it after the moving front object and opened seams
         # in the export union (E6 synthetic: 5 -> 14 px). Within band_px of a front core the frame keeps its own value
@@ -948,6 +1025,9 @@ class ObjectPipeline:
                              int(radius), int(band_px), list(fronts), str(self.loader.pattern),
                              str(self.loader.gain_pattern), getattr(disp, "__name__", repr(disp)),
                              getattr(disp, "lut_white", None)]).encode())
+        P = self.core_pictures(name)
+        if P:
+            h.update(json.dumps(["held", P.repeats]).encode())
 
         def st(p: Path):
             try:
@@ -1047,8 +1127,9 @@ class ObjectPipeline:
             core, self._corestab_stats = self.stabilized_core(name, frames, core, keys, probs_out=soft, only=only)
         else:
             soft = {f: consistent_soft(p, core[f]) for f, p in self.load_core_soft(name, frames, core).items()}
-        kset = set(keys or {})
-        return core, {f: p for f, p in soft.items() if f not in kset}
+        P = self.core_pictures(name)          # a key is hard in every frame of its picture
+        kset = {P.of(f) for f in keys or {}}
+        return core, {f: p for f, p in soft.items() if P.of(f) not in kset}
 
     def _final_core(self, name: str, frames: Sequence[int], obj: Dict[str, Any], keys: Dict[int, np.ndarray],
                     kinds: Optional[Sequence[str]] = None, only: Optional[Sequence[int]] = None):
@@ -1266,6 +1347,9 @@ class ObjectPipeline:
                       group_outside_crop_px=self._crop_outside(segs, frames, core2))
         if self._life(name) is not None:
             rj["coverage"] = intervals_from_frames(frames)
+        held = self.core_pictures(name).within(frames)
+        if held:
+            rj["held"] = held
         write_run_json(run_dir, rj)
         self.store.update(name, tool={"stage_runs": {**(self.store.get(name)["tool"].get("stage_runs") or {}),
                                                      "core_base": run_dir.name}})
@@ -1369,6 +1453,8 @@ class ObjectPipeline:
         from concurrent.futures import ThreadPoolExecutor
         from engine.comfy_io import pipelined
         from engine.qa import default_workers
+        # held frames: the model still gets EVERY frame – on the different ones only its matte was worse (SH180_010,
+        # 2026-12-26, docs/FUTURE_MODULES.md 7); one matte per picture afterwards (_spread)
         items = [(seg, chunk) for seg in segs
                  for chunk in contiguous_chunks([f for f in frames if seg.first <= f <= seg.last]) if chunk]
 
@@ -1412,6 +1498,7 @@ class ObjectPipeline:
         if self._life(name) is not None:
             rj["coverage"] = intervals_from_frames(frames)
         write_run_json(run_dir, rj)
+        self._spread(run_dir, segs, frames, self.core_pictures(name))
         self.store.update(name, tool={"stage_runs": {**(self.store.get(name)["tool"].get("stage_runs") or {}),
                                                      "ltx": run_dir.name}})
         if progress_cb:
@@ -1510,7 +1597,7 @@ class ObjectPipeline:
               "exposure": srj.get("exposure") or "",      # the raw alpha was computed from that picture
               "refinished_from": from_run, "auto_refinish": bool(auto), "seconds": round(time.time() - t0, 1),
               "created_at": datetime.now().isoformat(timespec="seconds")}
-        for k in ("group", "group_seam_px", "group_outside_crop_px", "coverage"):
+        for k in ("group", "group_seam_px", "group_outside_crop_px", "coverage", "held"):
             if k in srj:
                 rj[k] = srj[k]
         if "coverage" not in rj and self._life(name) is not None:
@@ -1667,8 +1754,10 @@ class ObjectPipeline:
         steps: Dict[str, float] = {}
         from engine.comfy_io import pipelined
         from engine.videomama import assemble
+        # held frames: the model and the writes on the different pictures only, the copies get the same files (_spread)
+        P = self.core_pictures(name)
         items = [(seg, chunk) for seg in segs
-                 for chunk in contiguous_chunks([f for f in frames if seg.first <= f <= seg.last]) if chunk]
+                 for chunk in contiguous_chunks([f for f in P.reps(frames) if seg.first <= f <= seg.last], P.of) if chunk]
         guide = lambda f, sg: extract_crop(core2[f].astype(np.uint8), sg)   # > 0.5 = the mask (no float32 copy)
 
         def prepare(it):        # helper thread, one segment ahead: plate crops + guides at the model's size
@@ -1702,6 +1791,7 @@ class ObjectPipeline:
             pipelined(items, prepare, run, finish, timings=tm)
         tq = time.perf_counter()
         self._vmm_run_json(run_dir, name, obj, frames, segs, s, base_run, gen.log, t0, members, core2)
+        self._spread(run_dir, segs, frames, P)
         _tick(tm, "run_json_state", tq)
         self._write_timings(run_dir, tm, t_all, len(frames), frame_steps=steps)
         if progress_cb:
@@ -1765,7 +1855,7 @@ class ObjectPipeline:
                     job_progress("VideoMaMa: suwaki na wynik", n, len(frames))
                     _merge_times(steps, st)
         tq = _tick(tm, "write_frames", tq)
-        extra = {k: srj[k] for k in ("coverage",) if k in srj}
+        extra = {k: srj[k] for k in ("coverage", "held") if k in srj}
         extra["refinished_from"] = from_run
         extra["auto_refinish"] = bool(auto)
         tq = time.perf_counter()
@@ -2064,6 +2154,17 @@ class ObjectPipeline:
         run_dir = run_dir if run_dir is not None else next_run_dir(self.store.dir(name))
         fin = self._finalizer(name)
         fin.extra_anchors = self._brush_anchors(name, frames, core) if mode == "matanyone" else {}
+        # held frames: the engine gets the different pictures only (a key / anchor moves to its picture's first frame),
+        # their copies get the same files (_spread)
+        P = self.core_pictures(name)
+        todo, fs = P.reps(frames), set(frames)
+        if P:
+            fin.number = P.of
+            at = lambda f: P.source(f, fs)
+            fin.extra_anchors = {at(f): core[at(f)] for f in fin.extra_anchors}
+            info = self.store.keys(name)
+            newest = set(P.keys({f: info.get(f) or {} for f in keys}).values())
+            keys, start = {at(f): m for f, m in keys.items() if f in newest}, at(start)
         keep = None
         if zres:
             keep = {f: zres.removed[f] for f in frames}
@@ -2076,12 +2177,16 @@ class ObjectPipeline:
         band_fn = self._band_fn(obj, frames)     # band points: CoTracker3 tracking awaited here
         tq = _tick(tm, "prep_band_points", tq)
         from engine.refine import ZONE_FEATHER_PX
-        full, rep = fin.finalize(obj, segs, frames, core, keys, start, run_dir, mode, progress_cb,
+        full, rep = fin.finalize(obj, segs, todo, core, keys, start, run_dir, mode, progress_cb,
                                  exclude=zres.removed if zres else None, soft_override=zres.soft if zres else None,
                                  band_fn=band_fn, keep_holes=keep, core_soft=core_soft,
                                  soft_feather=(zres.feather_px if zres and zres.feather_px else ZONE_FEATHER_PX),
                                  soft_weights=zres.weights if zres else None, timings=tm)
         tq = time.perf_counter()
+        if P:
+            full = {f: full[at(f)] for f in frames}
+            if with_qa:
+                self._spread(run_dir, segs, frames, P)
         if not with_qa:   # stage preview: the alpha only
             return full, rep, run_dir, None
         qa_t: Dict[str, float] = {}
@@ -2606,6 +2711,8 @@ class ObjectPipeline:
                "cores": [int(core[f].sum()) for f in frames[::max(1, len(frames) // 16)]]}
         if local or excl_names:            # absent = the old signature (old caches stay valid)
             sig.update(track="local" if local else "rigid", point_exclude=excl_names)
+        if brush:                          # 2026-12-23: points on the painted thing (zones._stroke_points)
+            sig["points"] = "stroke1"
         tr_sig = _sha(sig)[:16]
         tcache: Dict[str, Dict[int, Any]] = {}
         if outline_without_drawing(z):
@@ -2734,8 +2841,14 @@ class ObjectPipeline:
         pts = s.band_points
         if not pts or not s.active:
             return None
+        P = self.core_pictures(name)
+        keyed = {int(k) for p in pts for k in p["keys"]} if P else ()     # a point's key acts on the whole held group
         if frames is None:   # a preview without a frame span: the points of each frame resolved on demand
-            return lambda f: self.band_points_fn(name, s, [f], [f])(f)
+            at = lambda f: P.source(f, keyed=keyed)
+            return lambda f: self.band_points_fn(name, s, [at(f)], [at(f)])(at(f))
+        fs = set(frames)
+        src = lambda f: P.source(f, fs, keyed)
+        only = [src(f) for f in only] if only is not None else None
         tracker = self._zone_tracker()
         front_fn, _ = self.front_holdout(name, frames, need=False)
         if only is None and tracker is not None:
@@ -2746,7 +2859,7 @@ class ObjectPipeline:
                               ZoneCache(self.store.dir(name), s.owner_id).dir, core_at=self.band_core_at(name),
                               occluder_at=front_fn, resolve=only, wait=only is None)
         so, si = s.scales
-        return lambda f: points_at(pts, f, pos.get(f, {}), so, si)
+        return lambda f: points_at(pts, src(f), pos.get(src(f), {}), so, si)
 
     def zone_band(self, name: str, z) -> "BandSettings":
         """The band a whole-outline zone works with (objband.band_for: the shared object band of the group unless the
@@ -3161,7 +3274,7 @@ class ObjectPipeline:
         corrections, stage 4 brush + matte, stage 5 („Przelicz finalnie”) everything."""
         from engine.stages import zone_kind
         from engine.zonecache import ZoneCache
-        from engine.zones import apply_zones, follow_transforms, load_zones
+        from engine.zones import apply_zones, follow_transforms, load_zones, zone_keys
         zones = [z for z in load_zones(self.store.dir(name)) if z.enabled and (kinds is None or zone_kind(z) in kinds)]
         if not zones:
             return None
@@ -3228,12 +3341,29 @@ class ObjectPipeline:
                     fg_by_zone[z.zone_id] = fg_fn
         prep["prep_parts"] = time.perf_counter() - tq
         tq = time.perf_counter()
-        res = apply_zones(frames, core, pic.frame, zones, tr, user_keys=user, holdout=holdout,
+        # held frames: each picture is corrected once (ViTMatte / BiRefNet get it once, their smoothing in time works over
+        # the different pictures), in the frame the user drew in, else the first; its copies take the result below
+        P = self.core_pictures(name)
+        drawn: Dict[int, str] = {}
+        for z in zones:
+            for f in zone_keys(z) if P and zone_kind(z) == "brush" else ():
+                drawn[f] = max(drawn.get(f, ""), str(((z.params or {}).get("drawn") or {}).get(str(f)) or ""))
+        fs = set(frames)
+        of = {f: P.source(f, fs, drawn) for f in frames} if P else {}
+        res = apply_zones(sorted(set(of.values())) if P else frames, core, pic.frame, zones, tr, user_keys=user, holdout=holdout,
                           progress=job_progress, clean=clean_fn, ma_run=ma_run,
                           regions_by_zone=regions_by_zone, bg_by_zone=bg_by_zone,
                           cache_for=lambda zid: ZoneCache(self.store.dir(name), zid),
                           plate_sig=lambda f: self.plate_sig(f, pic),
                           probs=probs, base_alpha=base_alpha, fg_by_zone=fg_by_zone or None)
+        if P:
+            for f in frames:
+                a = of[f]
+                for d in (res.core, res.removed, res.soft, res.flags, res.weights) if a != f else ():
+                    if a in d:
+                        d[f] = d[a]
+                    else:
+                        d.pop(f, None)
         prep["apply_zones_call"] = time.perf_counter() - tq     # all zones + composing (each zone's own phases inside)
         prep.update(getattr(res, "timings", None) or {})
         # shared preparation (holdout of objects in front, parts) is reported in every zone; the region (band area,

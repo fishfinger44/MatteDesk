@@ -520,6 +520,10 @@
     (f === 'exposure_jump' && r.ev_dev != null ? ` ${r.ev_dev > 0 ? '+' : ''}${(+r.ev_dev).toFixed(2)} EV` : '') +
     (f === 'image_jump' && r.shift_dev_px ? ` (odchylenie ruchu ${(+r.shift_dev_px).toFixed(0)} px)` : '')).join(', ');
 
+  // held frames (stop motion): a picture is flagged once, on its first frame; the decision counts for every copy
+  const copiesOf = (f) => Object.entries((qaRep && qaRep.copy_of) || {}).filter(([c, r]) => +r === f && !(qaRep.flagged || []).includes(+c)).map(([c]) => +c);
+  const qaFrames = (f) => { const g = [f, ...copiesOf(f)]; return g.length > 1 ? `F${Math.min(...g)}–${Math.max(...g)}` : `F${f}`; };
+
   // anomaly per frame, 1 = threshold of its measure (the chart): exposure, interpolation error, one-frame shift
   function qaScore(r, thr) {
     if ((r.flags || []).some((f) => ['missing', 'unreadable', 'nan', 'size', 'duplicate'].includes(f))) return 3;
@@ -535,7 +539,7 @@
     const w = c.clientWidth || 300, h = c.height; c.width = w;
     const ctx = c.getContext('2d');
     const fr = Object.keys(qaRep.frames).map(Number).sort((a, b) => a - b);
-    const thr = qaRep.thresholds || {}, flagged = new Set(qaRep.flagged || []);
+    const thr = qaRep.thresholds || {}, flagged = new Set((qaRep.flagged || []).flatMap((f) => [f, ...copiesOf(f)]));
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = 'rgba(18,18,20,.6)'; ctx.fillRect(0, 0, w, h);
     const bw = w / Math.max(1, fr.length), top = 3;
@@ -580,6 +584,7 @@
     if (rep) {
       t = rep.still ? `Plate to jedna klatka użyta na całym ujęciu – sprawdzony jeden plik${(rep.flagged || []).length ? `: <b>${window.MD.esc(flagText(rep.frames[String(rep.flagged[0])] || {}))}</b>` : ', bez uszkodzeń'}.`
         : `${rep.n || Object.keys(rep.frames).length} kl. sprawdzone w ${rep.seconds} s · oflagowane: <b>${(rep.flagged || []).length}</b>`;
+      if (Object.keys(rep.copy_of || {}).length) t += '<br>Zatrzymane klatki = jeden obraz: jedna flaga i jedna decyzja na całą grupę.';
       if (g.state === 'other') t += '<br>Plate wskazuje teraz inny plik niż sprawdzony – „Sprawdź klatki” ponownie.';
       if (g.state === 'undecided') t += '<br>Wycinanie zablokowane, dopóki każda oflagowana klatka nie ma decyzji (naprawa albo „zostaw”).';
       if (g.state === 'pending') t += '<br>Decyzje gotowe – „Zapisz _fix” (wycinanie czeka na zapis).';
@@ -596,7 +601,7 @@
       const r = rep.frames[String(f)] || {}, d = dec[String(f)], sug = (rep.suggested || {})[String(f)] || 'keep';
       const val = d || sug;
       return `<div class="row-item p0qa-row ${qaSel === f ? 'cur' : ''} ${d ? 'decided' : 'undecided'}" data-f="${f}" title="Kliknij: skok do klatki ${f} i podgląd przed / po">
-        <span class="p0qa-f">F${f}</span><span class="p0qa-why">${window.MD.esc(flagText(r))}</span>
+        <span class="p0qa-f">${qaFrames(f)}</span><span class="p0qa-why">${window.MD.esc(flagText(r))}${(rep.copy_of || {})[f] != null ? ` → kopia F${rep.copy_of[f]}` : ''}</span>
         <select class="input-sm p0qa-m" data-f="${f}">${Object.entries(METHOD).map(([k, v]) => `<option value="${k}" ${k === val ? 'selected' : ''}>${v}${k === sug ? ' · propozycja' : ''}</option>`).join('')}</select>
         ${d ? '<span class="pill ok">✔</span>' : `<button class="btn btn-secondary btn-xs p0qa-ok" data-f="${f}" title="Zatwierdź wybraną metodę dla tej klatki">✔</button>`}
       </div>`;
@@ -708,7 +713,9 @@
       c.title = `F${f}${(r.flags || []).length ? ` · ${flagText(r)}` : ''}${r.ev_dev != null ? ` · ΔEV ${(+r.ev_dev).toFixed(2)}` : ''}${r.shift_dev_px != null ? ` · odchylenie ruchu ${(+r.shift_dev_px).toFixed(1)} px` : ''} – kliknij: skok do klatki`;
     });
     c.addEventListener('click', (e) => {
-      const f = at(e); if (f == null) return;
+      let f = at(e); if (f == null) return;
+      const src = (qaRep.copy_of || {})[f];
+      if (src != null && !(qaRep.flagged || []).includes(f) && qaRep.flagged.includes(src)) f = src;
       if ((qaRep.flagged || []).includes(f)) selectFlag(f, true);
       else { if (V().activePlate !== qaPlate) V().setActivePlate(qaPlate); V().goToFrame(f); }
     });

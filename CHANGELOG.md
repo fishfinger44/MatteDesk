@@ -1,5 +1,25 @@
 # MatteDesk – changelog
 
+## 0.73 – 2026-12-27
+- **Roto (beta)** – a new optional stage in Fixes. A finished matte becomes a few Bézier shapes with the same points through
+  the whole shot; you correct them in key frames and the matte follows the dragged point live in Alpha / Comp. Every shape
+  is a layer with its own keys, softness per point, copy / paste of keys, box selection and "Split" between two points.
+  People can be split into body parts and fingers (Sapiens2-pose-0.4B, installed from Doctor).
+  Export: Nuke Roto node with keys only where you set them, After Effects `.jsx`, Resolve / Fusion `.setting`.
+  *Beta: new and little tested on real shots; the After Effects and Resolve exports have not been opened in those programs
+  yet. Please report what breaks with "Report a problem".*
+- **Stop motion: held frames.** Repeated pictures are found by themselves and shown as groups on the timeline (kind of
+  footage: auto / ordinary film / stop motion). SAM 3.1, MatAnyone2, VideoMaMa, ViTMatte / BiRefNet_HR-matting and Inpaint
+  compute each picture once and give the whole group one result: no jitter on a held pose and less waiting. Keys and
+  corrections act on the whole group.
+- **Simpler Inpaint (Cleanup, beta).** The program picks the way itself: a clear plate when there is one, otherwise
+  anchors (Qwen-Image-2.1) and MiniMax-H3. Replace has "Preview the look" before the long run. Band points and the patch
+  inset are on the left toolbar.
+- **Core fixes:** every layer keeps its own strokes and keys (a Remove stroke could make a new layer disappear), and a
+  Remove stroke on an object in front is tracked on what you painted.
+- **Deflicker** on strongly flickering plates leaves about half of the flicker it left before.
+- Fixes: the first stroke or point no longer resets the zoom; the zoomed-in mask refreshes after Update frame.
+
 ## 0.72 – 2026-12-22
 - **Repair is its own mode** next to Cut-out and Cleanup: pick a plate on the bar, then frame check → denoise / deflicker →
   alignment to the beauty in one palette, the next step lit. "Repair" in the project dialog is off by default.

@@ -72,8 +72,8 @@ def test_nk_text_structure():
     assert "{layer koniec_wtopienia_zewn {f 0} {t 0} {a vis 0}" in t
     pas = t[t.index("{layer pas"):]
     assert pas.index("pas_wewn_1") < pas.index("pas_zewn_1")              # holes first (= on top)
-    assert re.search(r"\{a bm 12 ltn 1001 ltm 1005 ltt 3 str 1\}", t)     # hole: blending mode out + lifetime
-    assert "{a ltn 1001 ltm 1005 ltt 3 str 1}" in t
+    assert re.search(r"\{a bm 12 ltn 1001 ltm 1005 ltt 4 str 1\}", t)     # hole: blending mode out + lifetime
+    assert "{a ltn 1001 ltm 1005 ltt 4 str 1}" in t
     assert t.count("{cc {f 8192}") == 2 * len(shp)                         # every curvegroup has its feather block
     assert "{{1001 " in t and t.count("{") == t.count("}")
 

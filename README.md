@@ -10,7 +10,7 @@ Repair the plates once. Generate alpha mattes for multiple objects – the tool 
 
 `SAM3.1` · `CoTracker3` · `MatAnyone2` · `VideoMaMa` · `BiRefNet / ViTMatte` · `Sapiens2` · `LTX 2.5 Alpha Gen` · `ComfyUI` · `Nuke / After Effects` · `Agent API + CLI` · `100% local, no cloud, no LLM required`
 
-[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download%20for%20Windows-installer-e8a33d?style=for-the-badge)](https://github.com/fishfinger44/MatteDesk/releases/download/v0.72/MatteDesk-0.72-setup.exe)
+[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download%20for%20Windows-installer-e8a33d?style=for-the-badge)](https://github.com/fishfinger44/MatteDesk/releases/download/v0.73/MatteDesk-0.73-setup.exe)
 
 Windows 10 / 11 · NVIDIA GPU (CUDA): **12 GB VRAM minimum, 24 GB recommended** (stage 7 LTX-2.5 needs 24 GB + 64 GB RAM) · the button downloads the installer – all versions: [Releases](https://github.com/fishfinger44/MatteDesk/releases/latest) – the green **Code → Download ZIP** button gives the source code only (see [INSTALL_WINDOWS.txt](INSTALL_WINDOWS.txt))
 
@@ -84,7 +84,7 @@ flowchart LR
     A[New project<br/>folder + Beauty] --> P[Plate repair<br/>QA · denoise · deflicker<br/>align · camera · depth]
     P --> S[1 Select<br/>SAM 3.1 · CoTracker3]
     S --> E[2 Edge<br/>MatAnyone2 · VideoMaMa<br/>ViTMatte / BiRefNet · LTX-2.5]
-    E --> F[3 Fixes<br/>Final Touch]
+    E --> F[3 Fixes<br/>Final Touch · Roto beta]
     F --> X[4 Export<br/>alpha + Nuke]
     S -.->|bad frame: key| S
 ```
@@ -154,6 +154,9 @@ The `_fix` sequence is a complete, repaired RGB plate – read it directly in Nu
 - **LTX-2.5 Alpha-Gen** (optional) – generative alpha for semi-transparent and thin things,
 - **Final Touch** – manual alpha fixes on any version before export: brush (add / remove / erase, frame by frame), black / white /
   gamma, erode, blur and motion blur measured from the plate motion,
+- **Roto (beta)** – turns a finished matte into a few Bézier shapes that follow it through the shot; corrections in key frames, body parts and
+  fingers as separate shapes (people only), export to Nuke, After Effects and Resolve (Fusion). New and little tested on real shots; the After
+  Effects and Resolve exports have not been opened in those programs yet
 - **"👁 Preview frames"** in the model stages – a few frames around the current one before the long run on the whole shot,
 - **multiple objects** computed front to back, and **object parts** (e.g. a dress as part of a character) with their own mask and seamless export,
 - **loupe** for thin elements, alpha motion blur, temporal smoothing; mask overlays, outlines, Alpha view and comp drawn on the GPU.
@@ -208,6 +211,7 @@ whether an edge is good) stay with the artist in the UI. Exports and other write
 | 💇 Stage 4 VideoMaMa (hair strands) · stage 5 BiRefNet / ViTMatte · stage 6 Experiments · shared edge band, Sapiens2 band proposal | ✅ works; tested on real shots, being refined |
 | 🧪 Stage 7 LTX-2.5 Alpha-Gen (optional, generative) | ✅ works; needs 24 GB VRAM |
 | 🖌 Stage 8 Final Touch (manual alpha fixes before export) | ✅ works (since v0.35) |
+| ➰ Roto (the matte as Bézier curves, optional) | 🧪 beta |
 | 🐞 Report a problem (anonymised, with consent) | ✅ works (since v0.35) |
 | 🌿 "Local matting" zone | 🚧 in progress |
 
@@ -225,6 +229,7 @@ whether an edge is good) stay with the artist in the UI. Exports and other write
 | **ViTMatte** weights ("hair" zones / `vitmatte` engine; runs in ComfyUI's Python) | Hugging Face `hustvl/vitmatte-base-composition-1k` (+ `transformers`, only if missing) | 390 MB | ❌ optional (weights **non-commercial only** – Adobe-trained) |
 | **BiRefNet_HR-matting / Lucida** weights (stage 5 edge engine, MIT – also for commercial work; ComfyUI's Python) | Hugging Face `ZhengPeng7/BiRefNet_HR-matting`, `egeorcun/lucida` (+ `timm`, only if missing) | 444 + 885 MB | ✅ for stage 5 |
 | **Sapiens2-seg-0.4B** weights (optional „Propose band” – body parts → band points, people only; Sapiens2 License, commercial use allowed; ComfyUI's Python with transformers ≥ 5) | Hugging Face `facebook/sapiens2-seg-0.4b` | 1.63 GB | ❌ optional |
+| **Sapiens2-pose-0.4B** weights (optional „Split into body parts” and „Fingers” in Roto, people only; Sapiens2 License, commercial use allowed; ComfyUI's Python with transformers ≥ 5) | Hugging Face `facebook/sapiens2-pose-0.4b` | 1.63 GB | ❌ optional |
 | **Plate alignment on the GPU** (`engine/align_gpu_worker.py` in ComfyUI's Python; check only – uses ComfyUI's torch and CUDA) | – | 0 | no (speed-up; CPU otherwise) |
 | **VideoHelperSuite** nodes (`VHS_LoadImagesPath` – 8-bit PNG/JPG shots in SAM 3.1, MatAnyone2, zones) | GitHub `Kosinkadink/ComfyUI-VideoHelperSuite` + its requirements (`imageio-ffmpeg` ~30 MB) | ~1 MB | ✅ for 8-bit shots |
 | **DepthCrafter** nodes ("Depth" feature) | GitHub `akatz-ai` (the 4–6 GB model downloads on first use) | < 1 MB | optional |
@@ -233,7 +238,7 @@ whether an edge is good) stay with the artist in the UI. Exports and other write
 | **LTX-2.5 Alpha-Gen** models (stage 7 "LTX-2.5": int8 transformer, int8 Gemma, video + audio VAE, IC-LoRA Alpha-Gen; the nodes are in ComfyUI core ≥ 0.39) | Hugging Face `Lightricks/LTX-2.5` + `Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen` – "gated" repos: first `hf auth login` and "Agree and Access" (LTX-2.x licence); downloads resume after an interruption; not part of "Install all"; once the empty prompt has been encoded (`ltx_conditioning`, written by the first run) the 15.4 GB Gemma is no longer needed | ~40 GB (~25 GB without Gemma) | optional (24 GB VRAM + ≥ 64 GB RAM) |
 | **FLUX 3 Image Klein** models (Cleanup mode: key fill engine "FLUX 3 Image Klein + LoRA Restore"; model `flux3-image-klein-bf16` 11.1 GB → `diffusion_models/`, Qwen3-VL text encoder `qwen3vl_4b_bf16` 8.9 GB → `text_encoders/`, VAE `flux2-vae` 0.34 GB → `vae/`; needs ComfyUI ≥ 0.41 – the Doctor checks the version) | Hugging Face `black-forest-labs/flux-3-image-klein-comfy` – "gated" repo: first `hf auth login` and accept access on the model page; downloads resume after an interruption; not part of "Install all" | ~20.3 GB | optional (FLUX Kommunity License: **commercial use only below USD 5M annual revenue**) |
 | **LoRA Restore** for FLUX 3 Image Klein (same engine; `flux-3-image-klein-restore.safetensors` → `loras/`) | Hugging Face `ausboss/FLUX-3-Image-Klein-Restore-LoRA` (public); not part of "Install all" | 161 MB | optional (FLUX Kommunity License, as above) |
-| **Qwen-Image-2.1** models (Cleanup mode: key regeneration engine "Qwen-Image-2.1" – an instruction edit of the crop around the marked area, recommended for removing an object from large areas; model `qwen_image_2.1_int8_convrot` 7.3 GB → `diffusion_models/`, Qwen3-VL 8B text encoder `qwen3vl_8b_int8_convrot` 9.4 GB → `text_encoders/`, VAE `qwen_image_2.1_vae_bf16` 0.68 GB → `vae/`; needs ComfyUI with the `TextEncodeQwenImage21` node, checked on 0.44.2) | Hugging Face `Comfy-Org/Qwen-Image-2.1`; downloads resume after an interruption; not part of "Install all" | ~17.3 GB | optional (Qwen Research License: **non-commercial only**) |
+| **Qwen-Image-2.1** models (Inpaint: the automatic look anchors – "Remove" runs without them when it is missing, "Replace" needs it; Cleanup 3D: key regeneration engine "Qwen-Image-2.1" – an instruction edit of the crop around the marked area, recommended for removing an object from large areas; model `qwen_image_2.1_int8_convrot` 7.3 GB → `diffusion_models/`, Qwen3-VL 8B text encoder `qwen3vl_8b_int8_convrot` 9.4 GB → `text_encoders/`, VAE `qwen_image_2.1_vae_bf16` 0.68 GB → `vae/`; needs ComfyUI with the `TextEncodeQwenImage21` node, checked on 0.44.2) | Hugging Face `Comfy-Org/Qwen-Image-2.1`; downloads resume after an interruption; not part of "Install all" | ~17.3 GB | optional (Qwen Research License: **non-commercial only**) |
 | **COLMAP (CUDA)** (future camera solve of Cleanup 3D) | official GitHub release `colmap-x64-windows-cuda.zip` 4.2.1, SHA-256 checked, unpacked to `bin/colmap`; not part of "Install all" | ~415 MB | optional (BSD) |
 | **VOID** (Cleanup 3D: „VOID – wypełnienie ujęcia” – the moving object removed from the whole shot once, key fills taken from it; natively in ComfyUI ≥ 0.45 since 2026-11-11: `VOIDQuadmaskPreprocess` / `VOIDInpaintConditioning` / `VOIDSampler`, pass 1) | Hugging Face `Comfy-Org/void-model`: `void_pass1` into `models/diffusion_models`, `cogvideox_vae` into `models/vae`, `t5xxl_fp16` into `models/text_encoders` only when no t5xxl is there; no repo / venv (the old `bin/void` setup is still used when complete); not part of "Install all" | ~11.6 GB (+9.8 GB T5 when missing) | optional (CogVideoX License: **commercial use after a free registration**; on 12 GB the model loads partly from RAM) |
 | **SeedVR2** (Cleanup 3D: „SeedVR2: podbij klucze karty” – the key patches of a card upscaled as one clip; `inference_cli.py`, 7B sharp fp8 + VAE) | `git clone` GitHub `numz/ComfyUI-SeedVR2_VideoUpscaler` into ComfyUI's `custom_nodes` + its `requirements.txt` in ComfyUI's Python with ComfyUI's PyTorch pinned (`pip -c`), weights from Hugging Face `numz/SeedVR2_comfyUI` into `models/SEEDVR2`; MatteDesk runs the CLI with ComfyUI's Python (no ComfyUI restart); `seedvr2_python` / `seedvr2_repo` / `seedvr2_models` override; not part of "Install all" | ~8.1 GB | optional (Apache-2.0; ≥ 16 GB VRAM advised – no block swap) |

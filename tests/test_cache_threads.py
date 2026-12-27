@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import app as app_module
+from engine import held
 from engine import groups
 from engine.lru import LockedLRU
 from engine.objects import ObjectStore
@@ -161,9 +162,10 @@ def test_stabilize_gray_cache_survives_another_thread(tmp_path, monkeypatch):
     s = ObjectStore(tmp_path)
     s.create("o")
     p = ObjectPipeline.__new__(ObjectPipeline)
+    p.pictures = held.Pictures()
     p.store, p.loader = s, Loader()
     p.load_core_soft = lambda name, frames, core: {}
-    p.stabilized_core("o", [1], {}, {}, only=[1])
+    p.stabilized_core("o", list(range(40)), {f: np.zeros((2, 2), bool) for f in range(40)}, {}, only=[1])
     gray = grays[0]
     assert isinstance(p._stab_gray, LockedLRU)
 

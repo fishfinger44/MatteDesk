@@ -106,6 +106,7 @@ VHS_FIX = ("Wymagane teraz: TAK – ujęcia 8-bitowe (PNG/JPG, np. CLIP2_A, SH02
 
 BIREFNET_LABEL = "Model: BiRefNet_HR-matting / Lucida"
 SAPIENS2_LABEL = "Model: Sapiens2-seg-0.4B"
+SAPIENS2_POSE_LABEL = "Model: Sapiens2-pose-0.4B"
 
 # Licences of third-party components (not part of MatteDesk; the user downloads them and accepts them).
 # key = LINKS key -> (text, non-commercial). Keep in sync with THIRD_PARTY_LICENSES.md.
@@ -121,6 +122,7 @@ LICENSES = {
     "vitmatte": ("wagi trenowane na zbiorze Adobe", True),
     "birefnet": ("MIT", False),
     "sapiens2": ("Sapiens2 License (bez nadzoru / biometrii / deepfake)", False),
+    "sapiens2_pose": ("Sapiens2 License (bez nadzoru / biometrii / deepfake)", False),
     "depthcrafter": ("Tencent, tylko badawczo", True),
     "local_nodes": ("GPL-3.0 (MatteDesk)", False),
     "inpaint_lama": ("Apache-2.0 / GPL-3.0", False),
@@ -165,6 +167,7 @@ LICENSE_LIMITED = {"flux3_klein", "void"}
 LICENCE_SUMMARY = [
     ("ComfyUI", "comfyui", "commercial"), ("SAM 3.1", "sam3", "commercial"),
     ("BiRefNet_HR-matting / Lucida", "birefnet", "commercial"), ("Sapiens2-seg-0.4B", "sapiens2", "commercial"),
+    ("Sapiens2-pose-0.4B", "sapiens2_pose", "commercial"),
     ("LaMa", "inpaint_lama", "commercial"),
     ("LTX-2.5 Alpha-Gen", "ltx", "commercial"), ("VideoHelperSuite", "vhs", "commercial"),
     ("MatAnyone2", "matanyone2_weights", "research"), ("CoTracker3", "cotracker3", "research"),
@@ -201,6 +204,8 @@ LINKS = {
                  "https://github.com/hustvl/ViTMatte"],
     "birefnet": ["https://huggingface.co/ZhengPeng7/BiRefNet_HR-matting (444 MB)",
                  "https://huggingface.co/egeorcun/lucida (885 MB)"],
+    "sapiens2_pose": ["https://huggingface.co/facebook/sapiens2-pose-0.4b (1,63 GB)",
+                      "https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md (Sapiens2 License)"],
     "sapiens2": ["https://huggingface.co/facebook/sapiens2-seg-0.4b (1,63 GB)",
                  "https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md (Sapiens2 License)"],
     "depthcrafter": ["https://github.com/akatz-ai/ComfyUI-DepthCrafter-Nodes (model pobiera się sam przy 1. użyciu)",
@@ -264,8 +269,8 @@ PROMPT_ASSIST_ITEM = "Model: Qwen3-VL-4B (asystent opisu)"
 PROMPT_ASSIST_NEED = ("Wymagane teraz: NIE – tylko przycisk „✨ Popraw opis” w palecie Inpaint (C1): tłumaczy opis na "
                       "angielski i przepisuje go według zasad MiniMax-H3 / Wan 2.2 Fun VACE / Qwen-Image-2.1, patrząc na "
                       "klatkę z zaznaczonym obiektem. Bez niego zostaje sprawdzanie opisu bez modelu.")
-QWEN21_NEED = ("Wymagane teraz: NIE – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „Qwen-Image-2.1”, zalecany "
-               "do usuwania obiektu z dużych obszarów; bez niego zostają LaMa i FLUX 3 Image Klein + LoRA Restore).")
+QWEN21_NEED = ("Wymagane teraz: NIE – automatyczne kotwice wyglądu w Inpaint („Usuń” bez niego liczy bez kotwic, „Zastąp” "
+               "go potrzebuje) i dogenerowanie klucza w Czyszczeniu 3D (tam zostają LaMa i FLUX 3 Image Klein + LoRA Restore).")
 # Which MatteDesk module needs the component (user 2026-11-10: the Doctor splits the models by module – Alpha = masks /
 # mattes, Cleanup = plate cleanup / Cleanup 3D; "both" = shown under either; anything not listed = "system", the base
 # runtime: Python, ComfyUI, ffmpeg, Git, GPU, disk). A new Doctor item for a model = add it here
@@ -275,7 +280,7 @@ MODULE_OF = {
     "ComfyUI-PlateMatte": "alpha", "ComfyUI-MatAnyone2-Keyframes": "alpha", "Węzły MatteDesk (pliki)": "alpha",
     "Custom Nodes (Filesystem)": "alpha", "ComfyUI-MatAnyone2": "alpha", "MatAnyone2 VRAM Patch": "alpha",
     "Model: MatAnyone2": "alpha", VHS_LABEL: "alpha", "Model: LTX-2.5 Alpha-Gen": "alpha", "Model: VideoMaMa": "alpha",
-    "Model: ViTMatte": "alpha", BIREFNET_LABEL: "alpha", SAPIENS2_LABEL: "alpha",
+    "Model: ViTMatte": "alpha", BIREFNET_LABEL: "alpha", SAPIENS2_LABEL: "alpha", SAPIENS2_POSE_LABEL: "alpha",
     "Model: CoTracker3": "both", "ComfyUI-DepthCrafter-Nodes": "both", "Inpaint LaMa (comfyui-inpaint-nodes)": "both",
     "Model: LaMa (big-lama.pt)": "both", "Wyrównanie na GPU": "both",
     "Wersja ComfyUI (FLUX 3 Image Klein)": "cleanup", "Model: FLUX 3 Image Klein": "cleanup",
@@ -310,6 +315,7 @@ DOCTOR_GROUPS: List[tuple] = [
     ("edge", "vitmatte", "ViTMatte", False, ["Model: ViTMatte"]),
     ("edge", "ltx", "LTX-2.5 Alpha-Gen", False, ["Model: LTX-2.5 Alpha-Gen"]),
     ("edge", "sapiens2", "Propozycja pasa (Sapiens2)", False, [SAPIENS2_LABEL]),
+    ("edge", "sapiens2_pose", "Roto: części ciała (Sapiens2)", False, [SAPIENS2_POSE_LABEL]),
     ("cleanup", "lama", "LaMa", False, ["Inpaint LaMa (comfyui-inpaint-nodes)", "Model: LaMa (big-lama.pt)"]),
     ("cleanup", "flux3_klein", "FLUX 3 Image Klein + LoRA Restore", False, [COMFY_VERSION_ITEM, KLEIN_ITEM, KLEIN_LORA_ITEM]),
     ("cleanup", "qwen21", "Qwen-Image-2.1", False, [QWEN21_ITEM]),
@@ -325,7 +331,7 @@ GROUP_OF = {n: g[1] for g in DOCTOR_GROUPS for n in g[4]}
 # What one install action downloads, GB (upper bound: card-dependent variants and shared encoders counted as missing) –
 # the same figures as the action texts in static/app.js DOCTOR_ACTIONS; shown on the block and in „Pobierz całość”
 INSTALL_GB: Dict[str, float] = {
-    "ffmpeg": 0.1, "git": 0.06, "nodes": 0.01, "cotracker": 0.1, "vitmatte": 0.39, "birefnet": 1.33, "sapiens2": 1.63,
+    "ffmpeg": 0.1, "git": 0.06, "nodes": 0.01, "cotracker": 0.1, "vitmatte": 0.39, "birefnet": 1.33, "sapiens2": 1.63, "sapiens2_pose": 1.63,
     "sam3": 1.7, "matanyone2_weights": 0.14, "matanyone2_node": 0.02, "lama": 0.2, "depthcrafter_nodes": 5.0,
     "vhs_nodes": 0.03, "inpaint_nodes": 0.01, "videomama": 7.1, "flux3_klein": 20.3, "klein_restore_lora": 0.16,
     "prompt_assist": 8.9, "qwen21": 17.3, "colmap": 0.42, "seedvr2": 8.7, "vace": 30.6, "ltx_inpaint": 1.31,
@@ -441,6 +447,7 @@ class EnvironmentDoctor:
                          "Model: VideoMaMa": "install_videomama",
                          "Model: CoTracker3": "install_cotracker", "Model: ViTMatte": "install_vitmatte", "Model: SAM 3.1": "install_sam3",
                          BIREFNET_LABEL: "install_birefnet", SAPIENS2_LABEL: "install_sapiens2",
+                         SAPIENS2_POSE_LABEL: "install_sapiens2_pose",
                        "Model: MatAnyone2": "install_matanyone2_weights", "Model: LaMa (big-lama.pt)": "install_lama",
                          KLEIN_ITEM: "install_flux3_klein", KLEIN_LORA_ITEM: "install_klein_restore_lora",
                          QWEN21_ITEM: "install_qwen21", PROMPT_ASSIST_ITEM: "install_prompt_assist"}
@@ -482,7 +489,7 @@ class EnvironmentDoctor:
                      "SAM 3.1 Core Nodes": "comfyui", "SAM 3.1 Node Signatures": "comfyui", "Model: SAM 3.1": "sam3",
                      "ComfyUI-MatAnyone2": "matanyone2_node", "Model: MatAnyone2": "matanyone2_weights",
                      "Model: CoTracker3": "cotracker3", "Model: ViTMatte": "vitmatte", "ComfyUI-DepthCrafter-Nodes": "depthcrafter",
-                     BIREFNET_LABEL: "birefnet", SAPIENS2_LABEL: "sapiens2",
+                     BIREFNET_LABEL: "birefnet", SAPIENS2_LABEL: "sapiens2", SAPIENS2_POSE_LABEL: "sapiens2_pose",
                      "ComfyUI-PlateMatte": "local_nodes", "ComfyUI-MatAnyone2-Keyframes": "local_nodes",
                      "Custom Nodes (Filesystem)": "local_nodes",
                      "Inpaint LaMa (comfyui-inpaint-nodes)": "inpaint_lama", "Model: LaMa (big-lama.pt)": "inpaint_lama",
@@ -1213,7 +1220,7 @@ class EnvironmentDoctor:
             return
         jobs =[lambda: vm.check_worker_python(py, [vm.DEFAULT_MODEL]),
                 lambda: vm.check_worker_python(py, list(birefnet.MODELS.values()), worker=birefnet.WORKER),
-                lambda: vm.check_worker_python(py, [sapiens2.DEFAULT_MODEL], worker=sapiens2.WORKER),
+                lambda: vm.check_worker_python(py, [sapiens2.DEFAULT_MODEL, sapiens2.POSE_MODEL], worker=sapiens2.WORKER),
                 lambda: align_gpu.check_worker(py),
                 lambda: check_tracker_python(py)]
         with ThreadPoolExecutor(len(jobs)) as ex:
@@ -1395,8 +1402,8 @@ class EnvironmentDoctor:
 
         # 4b. BiRefNet_HR-matting / Lucida – the REQUIRED stage-5 edge engine (MIT weights; ViTMatte optional since 2026-10-23)
         items.append(self.check_birefnet())
-        # 4c. Sapiens2-seg-0.4B – optional „Zaproponuj pas” (body parts -> band points, 2026-10-22)
-        items.append(self.check_sapiens2())
+        # 4c. Sapiens2 – optional: seg = „Zaproponuj pas” (2026-10-22), pose = Roto „Podziel na części ciała” (2026-12-27)
+        items.extend(self.check_sapiens2())
 
         # 5. Plate alignment on the GPU (engine/align_gpu_worker.py in ComfyUI's Python; numpy + torch only)
         items.append(self.check_align_gpu())
@@ -1678,31 +1685,38 @@ class EnvironmentDoctor:
                                  "liczy tylko ViTMatte",
                          details={"reason": dev}, fix_suggestion=need)
 
-    def check_sapiens2(self) -> CheckItem:
-        """Sapiens2-seg-0.4B in ComfyUI's Python (engine/sapiens2_worker.py): transformers with Sapiens2 + weights in the
-        HF cache. Optional: the „Zaproponuj pas (Sapiens2)” button of the band (people only)."""
+    def check_sapiens2(self) -> List[CheckItem]:
+        """Sapiens2 in ComfyUI's Python (engine/sapiens2_worker.py): transformers with Sapiens2 + weights in the HF cache. Two
+        optional models, people only: seg = „Zaproponuj pas (Sapiens2)” of the band, pose = „Podziel na części ciała” of Roto."""
         from engine import sapiens2
-        need = ("Wymagane teraz: NIE – opcjonalny przycisk „Zaproponuj pas (Sapiens2)” przy punktach pasa (etapy 3 / 4 / 5 / 7): "
-                "rozpoznaje części ciała (włosy, skóra, ubranie) i ustawia pas sam – tylko dla ludzi. Pobiera: wagi "
-                "Sapiens2-seg-0.4B 1,63 GB do cache Hugging Face; potrzebuje transformers ≥ 5 w Pythonie ComfyUI (Doktor go nie "
+        tail = ("do cache Hugging Face; potrzebuje transformers ≥ 5 w Pythonie ComfyUI (Doktor go nie "
                 "aktualizuje). Licencja Sapiens2 License (Meta): praca komercyjna dozwolona, zakaz nadzoru / biometrii / deepfake. "
                 "Kliknij „Zainstaluj”.")
+        models = [(SAPIENS2_LABEL, "Sapiens2-seg-0.4B", sapiens2.DEFAULT_MODEL,
+                   "Wymagane teraz: NIE – opcjonalny przycisk „Zaproponuj pas (Sapiens2)” przy punktach pasa (etapy 3 / 4 / 5 / 7): "
+                   "rozpoznaje części ciała (włosy, skóra, ubranie) i ustawia pas sam – tylko dla ludzi. Pobiera: wagi "
+                   "Sapiens2-seg-0.4B 1,63 GB " + tail),
+                  (SAPIENS2_POSE_LABEL, "Sapiens2-pose-0.4B", sapiens2.POSE_MODEL,
+                   "Wymagane teraz: NIE – opcjonalne „Podziel na części ciała” w Roto: znajduje stawy i dzieli maskę na głowę, tułów, "
+                   "ręce i nogi, a dłonie na palce – tylko dla ludzi. Pobiera: wagi Sapiens2-pose-0.4B 1,63 GB " + tail)]
         try:
             from engine.installer import comfy_python
             from engine.vitmatte import check_worker_python
-            ok, dev, cached = check_worker_python(comfy_python(self.config), [sapiens2.DEFAULT_MODEL], worker=sapiens2.WORKER)
+            ok, dev, cached = check_worker_python(comfy_python(self.config), [m[2] for m in models], worker=sapiens2.WORKER)
         except Exception as e:
             ok, dev, cached = False, str(e), []
-        if ok and sapiens2.DEFAULT_MODEL in cached:
-            return CheckItem(name=SAPIENS2_LABEL, category="Models", status="ok",
-                             message=f"Sapiens2-seg-0.4B gotowy (liczy w Pythonie ComfyUI na {dev})",
-                             details={"device": dev, "cached": cached})
-        if ok:
-            return CheckItem(name=SAPIENS2_LABEL, category="Models", status="info",
-                             message="Opcjonalne: brak wag Sapiens2-seg-0.4B", details={"device": dev}, fix_suggestion=need)
-        return CheckItem(name=SAPIENS2_LABEL, category="Models", status="info",
-                         message=f"Opcjonalne: Sapiens2 niedostępny w Pythonie ComfyUI ({dev})",
-                         details={"reason": dev}, fix_suggestion=need)
+        out = []
+        for label, name, mid, need in models:
+            if ok and mid in cached:
+                out.append(CheckItem(name=label, category="Models", status="ok", message=f"{name} gotowy (liczy w Pythonie ComfyUI na {dev})",
+                                     details={"device": dev, "cached": cached}))
+            elif ok:
+                out.append(CheckItem(name=label, category="Models", status="info", message=f"Opcjonalne: brak wag {name}",
+                                     details={"device": dev}, fix_suggestion=need))
+            else:
+                out.append(CheckItem(name=label, category="Models", status="info",
+                                     message=f"Opcjonalne: Sapiens2 niedostępny w Pythonie ComfyUI ({dev})", details={"reason": dev}, fix_suggestion=need))
+        return out
 
     def check_align_gpu(self) -> CheckItem:
         """Alignment worker in ComfyUI's Python: optional speed-up, the CPU code works without it."""

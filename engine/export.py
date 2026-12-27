@@ -39,10 +39,11 @@ logger = logging.getLogger(__name__)
 
 CORE_RUN = "core"     # export source "rdzeń (1+2)" (2026-10-15): the mask 1+2 of core_fix/ instead of a run version
 
-EXPORT_SOURCES = ("active", "core", "matanyone", "videomama", "vitmatte", "ltx", "version", "final_touch")
+EXPORT_SOURCES = ("active", "core", "matanyone", "videomama", "vitmatte", "ltx", "version", "final_touch", "roto")
 EXPORT_SOURCE_LABEL = {"active": "aktywna wersja", "core": "rdzeń + poprawki", "matanyone": "MatAnyone2 (etap 3)",
                        "videomama": "VideoMaMa", "vitmatte": "ViTMatte", "ltx": "LTX-2.5 Alpha-Gen",
-                       "version": "wybrana wersja", "final_touch": "Final Touch (baza + korekty)"}
+                       "version": "wybrana wersja", "final_touch": "Final Touch (baza + korekty)",
+                       "roto": "Roto (krzywe)"}
 # when an object of a full export / of the context has no result of the chosen source (e.g. a hand without ViTMatte
 # zones): the next source down, reported in the warning – a written object chosen by name never falls back
 EXPORT_FALLBACK = {"vitmatte": ["vitmatte", "videomama", "matanyone", "active", "core"],
@@ -51,7 +52,7 @@ EXPORT_FALLBACK = {"vitmatte": ["vitmatte", "videomama", "matanyone", "active", 
                    "ltx": ["ltx", "vitmatte", "videomama", "matanyone", "active", "core"],
                    "core": ["core"], "version": ["version", "active"], "active": ["active"],
                    # an object without its own corrections: base = the result of the last computed stage
-                   "final_touch": ["final_touch"]}
+                   "final_touch": ["final_touch"], "roto": ["roto", "final_touch"]}
 
 
 def core_fix_holes(obj_dir: Path, frames: Sequence[int]) -> List[int]:
@@ -111,8 +112,11 @@ def run_alpha_loader(obj_dir: Path, run: str, w: int, h: int, sub: str = "alpha"
     rd = obj_dir / "runs" / run
     rj = json.loads((rd / "run.json").read_text(encoding="utf-8"))
     segs = [CropSegment.from_dict(d) for d in rj["segments_def"]]
+    # held frames (engine/held.py): one alpha for all copies of a picture – also where two crops cross-fade
+    first = {f: int(a) for a, b in rj.get("held") or [] for f in range(int(a), int(b) + 1)}
 
     def load(f: int) -> np.ndarray:
+        f = first.get(int(f), f)
         cover = [s for s in segs if s.first <= f <= s.last]
         per = {}
         for s in cover:

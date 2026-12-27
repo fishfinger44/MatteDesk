@@ -23,9 +23,8 @@ def test_inpaint_one_palette_like_the_cutout_stages_2026_12_22():
     the cleaned thing, the protection."""
     js = (STATIC / "cleanup.js").read_text(encoding="utf-8")
     pal, panel = _fn(js, "paletteHtml"), _fn(js, "panelHtml")
-    order = ["cuEmpty", "cuPromptMode", "cuPrompt", "cuH3Prompt", "cuFill", "cuModel", "cuModelInfo", "cuAnchor",
-             "cuBandPv", "cuGrow", "cuSoft", "cuBandAdd", "cuLive", "cuRecompose", "cuAdv", "cuInput", "cuVaceRes",
-             "cuStrength", "cuSeed", "cuGen", "cuGrain", "cuGrainStrength", "cuMaskCv", "cuPreview", "cuRun"]
+    order = ["cuEmpty", "cuPromptMode", "cuPrompt", "cuH3Prompt", "cuSourcesHow", "cuModelInfo", "cuLook", "cuBandPv", "cuGrow", "cuInset", "cuSoft", "cuBandClear", "cuLive", "cuRecompose", "cuMaskCv", "cuAdv", "cuFill", "cuModel", "cuAnchor", "cuAncOpen", "cuInput", "cuVaceRes",
+             "cuStrength", "cuSeed", "cuGen", "cuGrain", "cuGrainStrength", "cuPreview", "cuRun"]
     pos = [pal.index(f'id="{i}"') for i in order]
     assert pos == sorted(pos), "Inpaint palette order"
     assert 'class="pts-palette cu-pal empty" id="cuPal"' in pal and "compPaletteHtml" not in js and "cuCompPal" not in js
@@ -40,8 +39,8 @@ def test_inpaint_one_palette_like_the_cutout_stages_2026_12_22():
     # UI v4 (2026-12-04): „Co robi / Najlepsze do” behind the (i) of the panel title, text unchanged
     assert "${tip('cu.intro')}" in panel and "Co robi:" not in panel
     assert "<b>Co robi:</b> <span>usuwa obiekt z ujęcia albo zastępuje go czymś z opisu.</span>" in js
-    # no inset slider in the C1 band, the old wording is gone
-    assert "Wcięcie" not in pal and "Powiększ (px)" not in js and "Miękkość (px)" not in js
+    # the band sliders of the cut-out (the inset too, user 2026-12-23), the old wording is gone
+    assert "Wcięcie łaty" in pal and "Wcięcie w rdzeń" not in js and "Powiększ (px)" not in js and "Miękkość (px)" not in js
     assert "Pas na zewnątrz" in pal and "Wtopienie zewn" in pal
     # the engine list stays server-driven (another session adds engines): no hard-coded <option> in the model select
     assert '<select id="cuModel" class="form-input"></select>' in pal
@@ -50,6 +49,20 @@ def test_inpaint_one_palette_like_the_cutout_stages_2026_12_22():
     assert "body:not(.mode-clean) #cuPal" in css and ".md-folded > :not(.md-fold-head)" in css
     v5 = (STATIC / "css" / "v5_lamps.css").read_text(encoding="utf-8")
     assert "#cuPal > .cu-foot { position: sticky; bottom: 0;" in v5 and "body.mode-clean #hudMask" in v5
+
+
+def test_band_point_tools_on_the_left_rail_2026_12_23():
+    """User 2026-12-23: the band points are added like in the cut-out – buttons on the left rail, G / R – and the two
+    width sliders are the two sides of one patch edge."""
+    js = (STATIC / "cleanup.js").read_text(encoding="utf-8")
+    pal, rail = _fn(js, "paletteHtml"), _fn(js, "bandToolsEl")
+    assert "cuBandAdd" not in pal and "cuBandRemove" not in pal
+    assert 'class="tool-btn" id="cuBandAdd"' in rail and 'class="tool-btn" id="cuBandRemove"' in rail
+    assert "$('drawTools')" in rail and "e.code === 'KeyG' ? 'band_add' : 'band_remove'" in js
+    assert "bandSlider('cuInsetR', 'cuInset', 'grow_px', -1);" in js
+    assert js.count("$('cuGrow').value") == 1          # everything else reads the signed value (growNow)
+    bp = (STATIC / "bandpoints.js").read_text(encoding="utf-8")
+    assert "const outOnly = () => isC3d() && !isC1();" in bp and "!!e.shiftKey && !isC1()" in bp
 
 
 def test_only_clear_plate_hides_the_model_rows_2026_12_22():
@@ -86,7 +99,7 @@ def test_anchor_palette_head_edit_field_and_popup():
     anc = (STATIC / "cleanup_anchors.js").read_text(encoding="utf-8")
     head = anc[anc.index('<div class="cu-anc-head">'):anc.index('<div id="cuAncBody">')]
     assert 'id="cuAnchorInfo"' in head and 'id="cuAnchor"' not in anc   # on / off = the Inpaint palette (2026-12-22)
-    assert "A.ctx.h3 && A.ctx.anchor !== 'none' && c1()" in anc           # its own palette opens only when on
+    assert "A.ctx.h3 && A.ctx.anchor !== 'none' && isOpen() && c1()" in anc           # its own palette opens only when on
     edit = _fn(anc, "editHtml")
     assert "Opis: z palety Inpaint" in edit                       # main: no second field
     assert re.search(r"kind === 'linked'.*disabled", edit, re.S)  # linked: disabled until ⛓ Odłącz

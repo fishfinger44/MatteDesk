@@ -18,14 +18,15 @@
     "cu.grain": "Ziarno łaty: obraz modelu wideo (MiniMax-H3, Wan 2.2 Fun VACE, LTX-2.5) jest gładszy od plate'u – wtedy dokładamy łacie ziarno o widmie plate'u, nowe w każdej klatce (ten sam seed = ten sam wynik). Mierzone obok łaty, tam gdzie model i plate pokazują to samo tło",
     "cu.fill": "Skąd łata: auto = najpierw clear plate (poziom i ziarno dopasowane do beauty), model liczy się tylko wtedy, gdy clear plate nie pokrywa całej łaty, i wypełnia tylko dziury; tylko clear plate = bez modelu i bez ComfyUI; tylko model = clear plate pominięty. „Zastąp obiekt” zawsze liczy model",
     "cu.t1": "Wejście czyszczenia (2026-11-15): na czym liczy Inpaint – oryginalny plate Beauty (domyślnie) albo wynik wcześniejszej wersji Inpaint (np. usuń kolczyki z wersji z podmienioną twarzą). Piksele poza łatą też idą z wejścia; klatki, których ta wersja nie ma, z Beauty. Maski obiektów są z Wycinania na oryginale",
+    "cu.look": "Podgląd wyglądu: Qwen-Image-2.1 rysuje z opisu jedną klatkę (kotwicę główną), zanim policzysz całe ujęcie. Kliknięcie jeszcze raz = inny wariant. „Policz Inpaint” bierze obraz, który tu widać; po zmianie opisu robi nowy sam. Krok nieobowiązkowy",
     "cu.t2": "Zastąp obiekt: w masce pojawia się nowa rzecz z opisu. Nowa rzecz mieści się w masce – większy kształt = większy „Zapas generowania” (model rysuje w nim), a pas łaty decyduje, ile z tego wchodzi w obraz. Opisz wygląd, nie przemianę („Transform into…” MiniMax-H3 zrobi jako zdarzenie w połowie klipu)",
     "cu.t3": "Popraw opis lokalnym asystentem (Qwen3-VL-4B): przetłumaczy na angielski i przepisze według zasad modeli, patrząc na klatkę z zaznaczonym obiektem. Możesz pisać po polsku. Nic nie zapisuje się bez „Wstaw”",
     "cu.t4": "Prompt klipu wideo przy przejściu (kotwica własna albo oryginał) – dostaje go wybrany silnik (MiniMax-H3 albo Wan 2.2 Fun VACE); opisz, co się dzieje w czasie, np. „her natural face slowly turns into white porcelain with gold filigree”",
     "cu.t5": "MiniMax-H3, „Zastąp”: od czego model zaczyna w masce. 1,0 = od dziury (czysty szum – model nie widzi, co było pod maską, mimikę zgaduje). Mniej = startuje z zaszumionego plate'u: trzyma kształt, pozę i mimikę twarzy, zmienia wygląd (np. faktura skóry). Za mało = zostaje stary wygląd. „Usuń z ujęcia” zawsze liczy od dziury – model nie może widzieć obiektu, który usuwa",
     "cu.t6": "Zapas generowania: o ile px POZA pasem łaty model wideo rysuje jeszcze nowy obraz (maska modelu = obiekt + cały pas łaty z punktami i wtopieniem, poszerzone o tyle, twardo, także na chronione obiekty – złożenie przywraca je z ich alfą). 0 zwykle wystarcza: zakres wyznacza pas łaty, a silnik i tak dokłada swój rozrost (Wan 2.2 Fun VACE ~46 px, MiniMax-H3 ~87 px, LTX-2.5 ~98 px na 6K). Liczy się przed „▶ Policz Inpaint” – po liczeniu zmienia go tylko nowe liczenie",
-    "cu.t7": "Pas łaty – co z wygenerowanego materiału wchodzi w obraz. Ten sam system pasa co w etapach wycinania, tylko strona zewnętrzna: łata musi przykryć cały obiekt, więc nie ma wcięcia. Pas jest własny dla czyszczonego obiektu (niezależny od pasa etapów wycinania). Wyznacza też, gdzie rysuje model (maska modelu = pas + zapas generowania); w wersjach sprzed 2026-11-23 sięga najwyżej do granicy tego, co narysował model",
-    "cu.t8": "Dodaj punkt pasa: klik przy obrysie obiektu = nowy punkt (klucz tej klatki); przeciągnij żółty wąs = jak daleko łata sięga na zewnątrz w tym miejscu. Między kluczami punkt jedzie za obiektem. Esc = koniec",
-    "cu.t9": "Pas na zewnątrz = Erode / Dilate: plus – o ile px poza obrys obiektu łata jest pełna (rozmycie ruchu, miękka krawędź, poświata); minus – łata zwężona do środka obiektu, jego własna krawędź zostaje z plate'u (Zastąp: np. włosy na brzegu twarzy). Przerywana linia = krawędź pasa. Punkty pasa poszerzają / zwężają go wzdłuż obrysu (tylko przy plusie), suwak skaluje cały pas",
+    "cu.t7": "Pas łaty – co z wygenerowanego materiału wchodzi w obraz. Punkty działają jak w etapach wycinania, suwaki inaczej: łata ma jedną krawędź, na zewnątrz obrysu („Pas na zewnątrz”) albo w środku obiektu („Wcięcie łaty”) – ustawienie jednego zeruje drugi, a wtopienie jest tylko zewnętrzne. Pas jest własny dla czyszczonego obiektu (niezależny od pasa etapów wycinania). Wyznacza też, gdzie rysuje model (maska modelu = pas + zapas generowania); w wersjach sprzed 2026-11-23 sięga najwyżej do granicy tego, co narysował model. Punkty pasa: ⊕ / ⊖ na lewym pasku narzędzi [G / R].",
+    "cu.t8": "Wcięcie łaty: o ile px łata jest zwężona do środka obiektu na całym obrysie – jego własna krawędź zostaje z plate'u (Zastąp: np. włosy na brzegu twarzy; przy „Usuń” zostaje widoczna obwódka). Tylko w jednym miejscu, np. tam, gdzie rig styka się z aktorem: dodaj punkt pasa [G] i przeciągnij niebieski wąs do środka obiektu. Jeśli to, czego łata nie może ruszyć, masz jako osobny obiekt, włącz mu też ochronę w prawym panelu.",
+    "cu.t9": "Pas na zewnątrz: o ile px poza obrys obiektu łata jest pełna (rozmycie ruchu, miękka krawędź, poświata). Przerywana linia = krawędź pasa. Punkty pasa kształtują go wzdłuż obrysu: żółty wąs = dalej na zewnątrz, niebieski = łata wcięta w obiekt w tym miejscu. Suwak skaluje żółte wąsy.",
     "cu.t10": "Sam obraz modelu tej wersji w bieżącej klatce – to, co model narysował, zanim pas łaty i ochrona go złożyły z plate'em (całe jego płótno, rozciągnięte na plate jak przy złożeniu). Pozwala odróżnić, czy coś jest w obrazie modelu, czy powstaje przy złożeniu",
     "cu.t11": "Pozostałe obiekty projektu zostają z oryginału: łata wchodzi pod nie tylko tam, gdzie są przezroczyste (ich alfa – miękka krawędź włosów zostaje miękka). Linie pasa pokazują pas samego czyszczonego obiektu, przed tym wycięciem",
     "cu.t12": "Gdy obiekt chroniony wygląda na zgubiony (jego maska nagle wielokrotnie większa albo leży na krawędzi usuwanego obiektu), w tych klatkach łata go nie omija. Domyślnie wyłączone: wtedy tylko ostrzeżenie",
@@ -95,27 +96,23 @@
         <details class="cu-final" id="cuFinal"><summary title="Dokładne teksty, które program wyśle do każdego modelu – Twój opis w opakowaniu programu">Co dostaje który model</summary><div id="cuFinalBody"></div></details>
       </div>
       <label id="cuH3Row" class="cu-h3row" style="display:none"><span>Prompt klipu <span id="cuH3Eng">MiniMax-H3</span> (przejście)</span>${tip('cu.t4')}<textarea id="cuH3Prompt" class="form-input" rows="3" placeholder="np. „her natural skin slowly turns into polished white porcelain with gold filigree”"></textarea></label>
-      <label class="cu-row">Źródło ${tip('cu.fill')}<select id="cuFill" class="form-input">
-        <option value="auto">auto (clear plate → model)</option><option value="cleanplate">tylko clear plate</option><option value="lama">tylko model</option></select></label>
       <div class="pp-hint muted" id="cuSourcesHow"></div>
-      <label class="cu-row" id="cuModelRow" title="Model, który wypełnia to, czego nie pokrywa clear plate – porównanie modeli pod (i)">Model ${tip('cu.models')}<select id="cuModel" class="form-input"></select></label>
       <div id="cuModelInfo"></div>
-      <div class="pp-hint warn" id="cuVaceNote" style="display:none"></div>
-      <label class="cu-row" id="cuAnchorRow" style="display:none">Kotwice ${infoBtn('ca.t2')}<select id="cuAnchor" class="form-input">
-        <option value="none">brak</option><option value="frame">kotwice (Qwen-Image-2.1)</option></select></label>
+      <div class="cu-look" id="cuLookRow" style="display:none">
+        <div class="cu-look-h"><button type="button" class="btn btn-secondary btn-sm" id="cuLook">👁 Podgląd wyglądu</button>${tip('cu.look')}</div>
+        <img id="cuLookImg" alt="" style="display:none" title="Klik = duży podgląd">
+        <div class="pp-hint muted" id="cuLookNote"></div>
+      </div>
       <div class="pp-sec cu-band">
         <div class="cu-band-h"><span class="pp-sub">Pas łaty</span> ${tip('cu.t7')} ${UI.exportBtn({ bandexp: "1" }, "Pas łaty (krawędzie pasa + koniec wtopienia, wszystkie klatki obszaru roboczego) jako Roto w Nuke'u (schowek / plik .nk) albo maski w After Effects (skrypt .jsx)")}</div>
         <label class="chk" title="Linie pasa na podglądzie (krawędź pasa i koniec wtopienia) i punkty pasa"><input type="checkbox" id="cuBandPv" title="Podgląd pasa wł. / wył."> 👁 podgląd pasa</label>
-        <label class="edge-px cu-row">Pas na zewnątrz ${tip('cu.t9')}<input type="range" id="cuGrowR" min="-100" max="120" step="1" title="Pas na zewnątrz (px) – podgląd na żywo, zapis po puszczeniu"><input type="number" id="cuGrow" class="form-input edge-num" min="-100" max="200" step="1" title="Pas na zewnątrz (px) – wpisz i Enter"></label>
+        <label class="edge-px cu-row">Pas na zewnątrz ${tip('cu.t9')}<input type="range" id="cuGrowR" min="0" max="120" step="1" title="Pas na zewnątrz (px) – podgląd na żywo, zapis po puszczeniu"><input type="number" id="cuGrow" class="form-input edge-num" min="0" max="200" step="1" title="Pas na zewnątrz (px) – wpisz i Enter"></label>
+        <label class="edge-px cu-row">Wcięcie łaty ${tip('cu.t8')}<input type="range" id="cuInsetR" min="0" max="40" step="1" title="Wcięcie łaty (px) – podgląd na żywo, zapis po puszczeniu"><input type="number" id="cuInset" class="form-input edge-num" min="0" max="100" step="1" title="Wcięcie łaty (px) – wpisz i Enter"></label>
         <label class="edge-px cu-row" title="Wtopienie zewnętrzne: na ilu px ZA pasem łata miękko przechodzi w plate (cieńsza przerywana linia = koniec łaty). 0 = twarda krawędź">Wtopienie zewn. <input type="range" id="cuSoftR" min="0" max="80" step="1" title="Wtopienie zewnętrzne (px) – podgląd na żywo, zapis po puszczeniu"><input type="number" id="cuSoft" class="form-input edge-num" min="0" max="100" step="1" title="Wtopienie zewnętrzne (px) – wpisz i Enter"></label>
         <div class="muted pp-hint" id="cuBandInfo"></div>
         <div class="pp-hint warn" id="cuBandLimit" style="display:none"></div>
         <div class="pp-hint warn" id="cuGrowWarn" style="display:none"></div>
-        <div class="cu-band-row"><span class="cu-band-pts">Punkty pasa</span>
-          <button type="button" class="btn btn-ghost btn-xs" id="cuBandAdd">⊕ Punkt</button>${tip('cu.t8')}
-          <button type="button" class="btn btn-ghost btn-xs" id="cuBandRemove" title="Usuń punkt pasa: klik na punkt (albo PPM na punkcie). Esc = koniec">⊖ Punkt</button>
-          <button type="button" class="btn btn-ghost btn-xs" id="cuBandClear" style="display:none" title="Usuń klucze pasa w tej klatce">🔑✕</button>
-        </div>
+        <button type="button" class="btn btn-ghost btn-xs" id="cuBandClear" style="display:none" title="Usuń klucze pasa w tej klatce">🔑✕ klucze pasa tej klatki</button>
         <div class="cu-recomp" id="cuRecompRow" style="display:none">
           <div class="pp-hint"><span id="cuRecompInfo"></span> ${tip('cu.recomp')}</div>
           <div class="pp-chk">
@@ -125,15 +122,24 @@
           <button type="button" class="btn btn-secondary btn-sm" id="cuRecompose" title="Złóż pokazaną wersję ponownie z obecnym pasem łaty – nowa wersja (pokazana zostaje), bez liczenia modelu">Zastosuj (nowa wersja)</button>
         </div>
       </div>
+      <canvas id="cuMaskCv" style="display:none"></canvas>
       <details class="zp-adv md-adv" id="cuAdv"><summary>Zaawansowane</summary>
         <div class="cu-adv">
+          <label class="cu-row">Źródło ${tip('cu.fill')}<select id="cuFill" class="form-input">
+            <option value="auto">auto (clear plate → model)</option><option value="cleanplate">tylko clear plate</option><option value="lama">tylko model</option></select></label>
+          <label class="cu-row" id="cuModelRow" title="Model, który wypełnia to, czego nie pokrywa clear plate – porównanie modeli pod (i)">Model ${tip('cu.models')}<select id="cuModel" class="form-input"></select></label>
+          <div id="cuModelVram"></div>
+          <div class="pp-hint warn" id="cuVaceNote" style="display:none"></div>
+          <label class="cu-row" id="cuAnchorRow" style="display:none">Kotwice ${infoBtn('ca.t2')}<select id="cuAnchor" class="form-input">
+            <option value="none">brak</option><option value="frame">kotwice (Qwen-Image-2.1)</option></select></label>
+          <button type="button" class="btn btn-ghost btn-xs" id="cuAncOpen" style="display:none" title="Paleta kotwic: klatki wzorcowe, ich generacje, własny opis, import obrazu. Kotwice robi samo „Policz Inpaint” – paleta jest do poprawek">⚓ Pokaż kotwice</button>
           <label class="cu-row">Wejście ${tip('cu.t1')}<select id="cuInput" class="form-input"></select></label>
           <div class="cu-adv" id="cuVaceRow" style="display:none" title="Wan 2.2 Fun VACE: rozdzielczość klipu i liczba kroków">
             <label class="cu-row">Rozdzielczość<select id="cuVaceRes" class="form-input" title="Rozdzielczość liczenia Wan 2.2 Fun VACE: 720p = najwięcej szczegółu; 480p = ok. 2–2,5× szybciej i mniej pamięci"><option value="720">720p</option><option value="480">480p</option></select></label>
             <label class="cu-row">Kroki<select id="cuVaceSpeed" class="form-input" title="Szybko = LoRA Lightning: 4 kroki przy CFG 1 (ok. 5–10× szybciej, trochę mniej szczegółu); dokładnie = 20 kroków przy CFG 3,5"><option value="fast">szybko – 4 kroki</option><option value="quality">dokładnie – 20 kroków</option></select></label>
           </div>
           <label class="zone-slider cu-row" id="cuStrengthRow" style="display:none">Siła zmiany ${tip('cu.t5')}<input type="range" id="cuStrength" min="0.3" max="1" step="0.05"><span id="cuStrengthVal" class="muted"></span></label>
-          <label class="zone-slider cu-row" id="cuSeedRow" style="display:none" title="Seed silnika wideo (MiniMax-H3 / Wan 2.2 Fun VACE) i kotwic Qwen-Image-2.1 – ten sam seed + te same ustawienia = ten sam wynik; 🎲 = nowy losowy">Seed<input type="number" id="cuSeed" class="form-input" min="0" step="1"><button type="button" class="btn btn-ghost btn-xs" id="cuSeedRnd" title="Nowy losowy seed (kotwice policzą się od nowa)">🎲</button></label>
+          <label class="zone-slider cu-row" id="cuSeedRow" style="display:none" title="Seed silnika wideo – ten sam seed + te same ustawienia = ten sam wynik; 🎲 = nowy losowy. Gotowych kotwic nie zmienia: nowe robisz w „⚓ Pokaż kotwice” → „↻ Generuj”">Seed<input type="number" id="cuSeed" class="form-input" min="0" step="1"><button type="button" class="btn btn-ghost btn-xs" id="cuSeedRnd" title="Nowy losowy seed przebiegu wideo (kotwice zostają)">🎲</button></label>
           <label class="edge-px cu-row" id="cuGenRow">Zapas generowania ${tip('cu.t6')}<input type="range" id="cuGenR" min="0" max="200" step="1" title="Zapas generowania (px) – zapis po puszczeniu"><input type="number" id="cuGen" class="form-input edge-num" min="0" max="300" step="1" title="Zapas generowania (px) – wpisz i Enter"></label>
           <label class="cu-row" title="auto = ziarno tylko gdy plate jest wyraźnie bardziej zaszumiony od łaty (odszumiony plate = bez zmian); wł. = zawsze dokładaj brakujące ziarno; wył. = nigdy">Ziarno łaty ${tip('cu.grain')}<select id="cuGrain" class="form-input">
             <option value="auto">auto</option><option value="on">wł.</option><option value="off">wył.</option></select></label>
@@ -142,7 +148,6 @@
           <div class="muted pp-hint cu-sources" id="cuSources"></div>
         </div>
       </details>
-      <canvas id="cuMaskCv" style="display:none"></canvas>
       <div class="pp-btns md-run-pair cu-foot">
         <button type="button" class="btn btn-secondary btn-sm" id="cuPreview" title="Maska usuwania bieżącej klatki (czerwone = łata) – ta sama, której użyje „Policz”">👁 Maska klatki</button>
         <button type="button" class="btn btn-secondary btn-sm" id="cuRun" title="Liczy klatki, w których obiekt jest widoczny (zakres życia z Wycinania, w granicach zakresu pracy) → nowa wersja w <work>/inpaint i plate „cleaned”">▶ Policz Inpaint</button>
@@ -210,7 +215,29 @@
   // band points = the one editor static/bandpoints.js (owner „c1”, /api/cleanup/band/…), lines drawn by MD_BANDPTS
   const bandPv = () => { try { return localStorage.getItem('md_cu_bandpv') !== '0'; } catch (e) { return true; } };
   const bandOwner = () => (phShown(1) && C.info && target() && (objOf(target()) || {}).mask && objOf(target()).mask.run ? 'c1' : null);
-  const bandVals = () => ({ grow_px: +$('cuGrow').value || 0, soft_px: +$('cuSoft').value || 0 });
+  // the patch has ONE edge: „Pas na zewnątrz” / „Wcięcie łaty” (user 2026-12-23) are the two sides of one signed
+  // grow_px (> 0 outside the outline, < 0 inside) – setting one side zeroes the other
+  const growNow = () => (+$('cuGrow').value || 0) - (+$('cuInset').value || 0);
+  function showGrow(g, skipFocus) {
+    for (const [id, v] of [['cuGrow', Math.max(0, g)], ['cuInset', Math.max(0, -g)]]) {
+      if (!skipFocus || document.activeElement !== $(id)) $(id).value = v;
+      $(`${id}R`).value = v;
+    }
+  }
+  const bandVals = () => ({ grow_px: growNow(), soft_px: +$('cuSoft').value || 0 });
+  // the band point tools on the LEFT RAIL, as in the cut-out stages (user 2026-12-23): same buttons, same keys G / R
+  function bandToolsEl() {
+    const box = $('cuBandTools'); if (box) return box;
+    const draw0 = $('drawTools'); if (!draw0) return null;
+    draw0.insertAdjacentHTML('afterend', `<div class="tool-section-title" id="cuBandToolsTitle">Punkty pasa</div><div id="cuBandTools">
+      <button type="button" class="tool-btn" id="cuBandAdd" title="Dodaj punkt pasa łaty [G]: klik przy obrysie = nowy punkt (klucz tej klatki); żółty wąs = łata dalej na zewnątrz, niebieski = łata wcięta w obiekt w tym miejscu. Esc = koniec"><span class="tool-icon">⊕</span><span class="tool-label">Dodaj punkt G</span></button>
+      <button type="button" class="tool-btn" id="cuBandRemove" title="Usuń punkt pasa łaty [R]: klik na punkt (albo PPM na punkcie) = usuń go ze wszystkimi kluczami; Ctrl+Z cofa. Esc = koniec"><span class="tool-icon">⊖</span><span class="tool-label">Usuń punkt R</span></button></div>`);
+    $('cuBandAdd').addEventListener('click', () => setBandTool('band_add'));
+    $('cuBandRemove').addEventListener('click', () => setBandTool('band_remove'));
+    const pan = $('toolSelectBtn');
+    if (pan) pan.addEventListener('click', () => { if (C.bandTool) setBandTool(C.bandTool); });   // ✋ = no tool
+    return $('cuBandTools');
+  }
   function setBandTool(t) {
     C.bandTool = C.bandTool === t ? null : t;
     if (C.bandTool && !bandPv()) { $('cuBandPv').checked = true; try { localStorage.setItem('md_cu_bandpv', '1'); } catch (e) { /* storage blocked */ } }
@@ -218,8 +245,12 @@
     const B = window.MD_BANDPTS; if (B && B.ready) B.onTool();
   }
   function bandUi() {
-    if (!$('cuBandAdd')) return;
+    if (!$('cuBandPv')) return;
+    const rail = bandToolsEl(); if (!rail) return;
+    const hadTool = C.bandTool;
     if (!bandOwner() && C.bandTool) C.bandTool = null;
+    rail.style.display = $('cuBandToolsTitle').style.display = phShown(1) ? '' : 'none';
+    if ((C.bandTool || hadTool) && $('toolSelectBtn')) $('toolSelectBtn').classList.toggle('active', !C.bandTool);
     $('cuBandPv').checked = bandPv();
     $('cuBandAdd').classList.toggle('active', C.bandTool === 'band_add');
     $('cuBandRemove').classList.toggle('active', C.bandTool === 'band_remove');
@@ -233,26 +264,31 @@
     if (!B || !B.ready || !bandOwner() || !bandPv() || !v) return;
     B.drawLines(ctx, img, v.currentFrame, bandVals(), { live: !!C.bandDrag });
   }
-  function bandSlider(rid, nid, field) {
+  function bandSlider(rid, nid, field, sign = 1) {   // sign −1 = the inset side of grow_px
     const r = $(rid), n = $(nid);
+    const grow = field === 'grow_px';
+    // a side set to 0 while the other one is in use leaves that one as it is
+    const put = (v) => { if (!grow) { n.value = v; r.value = v; } else if (v > 0) showGrow(sign * v); else { n.value = 0; r.value = 0; } };
     r.addEventListener('input', () => {
-      if (!C.bandDrag) C.bandDrag = { out0: +n.value || 0 };
-      n.value = r.value;
+      if (!C.bandDrag) C.bandDrag = { out0: Math.max(0, growNow()) };
+      put(+r.value || 0);
       const B = window.MD_BANDPTS;
-      if (B && B.ready && field === 'grow_px') B.setLive(C.bandDrag.out0, 0, +r.value || 0, 0);
+      if (B && B.ready && grow) B.setLive(C.bandDrag.out0, 0, Math.max(0, growNow()), 0);
       else if (window.viewer) window.viewer.render();
       bandLimitUi();
       if (liveOn()) liveRequest();
     });
-    const commit = (val) => {
+    const commit = (v) => {
+      put(v);
       C.bandDrag = null;
       const B = window.MD_BANDPTS; if (B && B.ready) { B.setLive(0, 0, 0, 0); B.dirty(); }
+      const val = grow ? growNow() : v;
       bandKeySet(field, val);      // a key of the current frame (user 2026-11-15), not one value for the shot
       bandLimitUi();
       if (window.viewer) window.viewer.render();
     };
-    r.addEventListener('change', () => { n.value = r.value; commit(+r.value || 0); });
-    n.addEventListener('change', () => { r.value = n.value; commit(+n.value || 0); });
+    r.addEventListener('change', () => commit(+r.value || 0));
+    n.addEventListener('change', () => commit(Math.max(0, Math.min(+n.max, +n.value || 0))));
   }
   async function reloadBand() {   // a band point edit (static/bandpoints.js): the preview lines again
     C.liveBump = (C.liveBump || 0) + 1;   // … and the live composite (the points are saved, the preview reads them)
@@ -270,7 +306,7 @@
   const liveOn = () => !!(C.liveOn && c1Shown() && shownRec() && onCleaned());
   function liveKey(f) {
     const v = shownRec();
-    return v ? `${v.version}|${f}|${+$('cuGrow').value || 0}|${+$('cuSoft').value || 0}|${C.liveBump || 0}` : null;
+    return v ? `${v.version}|${f}|${growNow()}|${+$('cuSoft').value || 0}|${C.liveBump || 0}` : null;
   }
   function recompUi() {
     const row = $('cuRecompRow'); if (!row) return;
@@ -290,7 +326,7 @@
     if (C.liveBusy) { C.liveAgain = true; return; }
     C.liveBusy = true;
     try {
-      const img = await loadImg(`/api/cleanup/versions/${encodeURIComponent(v.version)}/preview/${f}?grow_px=${+$('cuGrow').value || 0}&soft_px=${+$('cuSoft').value || 0}&t=${Date.now()}`);
+      const img = await loadImg(`/api/cleanup/versions/${encodeURIComponent(v.version)}/preview/${f}?grow_px=${growNow()}&soft_px=${+$('cuSoft').value || 0}&t=${Date.now()}`);
       C.live = { key, f, img }; C.liveErr = '';
     } catch (e) { C.live = null; C.liveErr = 'nie udało się policzyć klatki'; }
     finally {
@@ -343,6 +379,7 @@
     const s = (C.info && C.info.settings) || {};
     const B = window.MD_BANDPTS;
     if (!B || !B.keyedAt) return [+s.grow_px || 0, +s.soft_px || 0];
+    if (window.MD_HELD) f = window.MD_HELD.key(f, (x) => bandKeys()[x], true);   // held frames: the band of the picture
     const v = B.keyedAt(bandKeys(), f, { grow_px: +s.grow_px || 0, soft_px: +s.soft_px || 0 });
     return [v.grow_px, v.soft_px];
   }
@@ -350,9 +387,9 @@
     if (C.bandDrag || !C.info || !$('cuGrow')) return;
     const v = window.viewer; const [g, sf] = bandAt(v ? v.currentFrame : 0);
     const gi = Math.round(g * 10) / 10, si = Math.round(sf * 10) / 10;
-    if (document.activeElement !== $('cuGrow')) $('cuGrow').value = gi;
+    showGrow(gi, true);
     if (document.activeElement !== $('cuSoft')) $('cuSoft').value = si;
-    $('cuGrowR').value = gi; $('cuSoftR').value = si;
+    $('cuSoftR').value = si;
   }
   function renderBandKeysLane() { const B = window.MD_BANDPTS; if (B && B.ready) B.renderLane(); }
   function bandKeysAfter(r) {
@@ -393,17 +430,17 @@
     const d = C.info; const el = $('cuBandLimit'); if (!d || !el) return;
     const s = d.settings;
     // erode (user 2026-11-15): with Usuń the object's own rim stays from the plate; the band points rest while eroding
-    const g = +$('cuGrow').value || 0; const gw = $('cuGrowWarn');
+    const g = growNow(); const gw = $('cuGrowWarn');
     if (gw) {
       const hasPts = !!(s.band_points || []).length;
       // a negative band: the points act locally (2026-11-15) – at a point the patch reaches its whisker from the outline
-      const txt = g < 0 ? [s.prompt_mode === 'replace' ? '' : `Pas ${g} px przy „Usuń”: brzeg obiektu (${-g} px) zostanie z plate'u – widoczna obwódka usuwanego obiektu.`,
-        hasPts ? 'Pas ujemny: punkty działają lokalnie – przy punkcie łata sięga długość wąsa od obrysu, dalej od punktów = suwak.' : ''].filter(Boolean).join(' ') : '';
+      const txt = g < 0 ? [s.prompt_mode === 'replace' ? '' : `Wcięcie ${-g} px przy „Usuń”: brzeg obiektu (${-g} px) zostanie z plate'u – widoczna obwódka usuwanego obiektu.`,
+        hasPts ? 'Przy wcięciu punkty działają lokalnie – przy punkcie krawędź łaty idzie przez koniec wąsa, dalej od punktów = suwak.' : ''].filter(Boolean).join(' ') : '';
       gw.style.display = txt ? '' : 'none'; gw.textContent = txt;
     }
     const eng = (d.engine_reach || {})[s.model] || 0;
     const lim = (+$('cuGen').value || 0) + eng;
-    const reach = (+$('cuGrow').value || 0) + (+$('cuSoft').value || 0);
+    const reach = growNow() + (+$('cuSoft').value || 0);
     const cut = !clearFirst(d) && reach > lim + 0.5;   // the clear plate covers the whole frame
     el.style.display = cut ? '' : 'none';
     el.textContent = cut ? `Pas (${Math.round(reach)} px) sięga dalej niż model rysuje (zapas ${Math.round(+$('cuGen').value || 0)} + silnik ${Math.round(eng)} px) – łata zostanie ucięta na tej granicy. Zwiększ „Zapas generowania” przed liczeniem.` : '';
@@ -442,7 +479,7 @@
       </div>`;
     }).join('');
   }
-  function keptKey(n, f) { return `${n}|${f}|${+$('cuGrow').value || 0}|${+$('cuSoft').value || 0}|${C.ho.bump}`; }
+  function keptKey(n, f) { return `${n}|${f}|${growNow()}|${+$('cuSoft').value || 0}|${C.ho.bump}`; }
   // the overlay of one kept object: alpha tinted in its colour, the cut hatched with an outline (stronger when protected)
   function tintHoldout(png, col, on) {
     const cv = document.createElement('canvas'); cv.width = png.width; cv.height = png.height;
@@ -471,7 +508,7 @@
     C.ho.busy[n] = true;
     const key = keptKey(n, f);
     try {
-      const r = await fetch(`/api/cleanup/holdout/${encodeURIComponent(n)}/${f}?grow_px=${+$('cuGrow').value || 0}&soft_px=${+$('cuSoft').value || 0}&t=${Date.now()}`, { cache: 'no-store' });
+      const r = await fetch(`/api/cleanup/holdout/${encodeURIComponent(n)}/${f}?grow_px=${growNow()}&soft_px=${+$('cuSoft').value || 0}&t=${Date.now()}`, { cache: 'no-store' });
       if (!r.ok) throw new Error(String(r.status));
       const on = r.headers.get('X-Holdout-On') === '1';
       const cutPx = +(r.headers.get('X-Holdout-Cut-Px') || 0);
@@ -740,11 +777,10 @@
     const o = objOf(target());
     const m = curModel(d);
     $('cuModel').innerHTML = (d.model_info || []).map((x) => `<option value="${esc(x.id)}"${x.id === s.model ? ' selected' : ''}>${esc(x.label)}${x.available ? '' : x.state === 'comfy_restart' ? ' – zrestartuj ComfyUI' : x.state === 'comfy_old' ? ' – wymaga nowszego ComfyUI' : ' – nie zainstalowany'}</option>`).join('');
-    $('cuModelInfo').innerHTML = modelHtml(m);
     // „tylko clear plate” + Usuń: no model runs – its rows (model, description, anchors, seed …) go away (2026-12-22)
     const useModel = modelRuns(s);
     const show = (id, on) => { $(id).style.display = on ? '' : 'none'; };
-    show('cuModelRow', useModel); show('cuModelInfo', useModel); show('cuGenRow', useModel);
+    show('cuModelRow', useModel); show('cuModelVram', useModel); show('cuGenRow', useModel);
     const pr = $('cuPrompt');
     pr.style.display = m && m.prompt ? '' : 'none';
     show('cuPromptBox', useModel && m && m.prompt);
@@ -772,7 +808,7 @@
     const am = d.anchor_model;
     const anc = s.anchor || 'none';
     const anchorOk = !!(am && am.available);
-    show('cuAnchorRow', isH3);
+    show('cuAnchorRow', isH3); show('cuAncOpen', isH3 && anc !== 'none');
     if (document.activeElement !== $('cuAnchor')) $('cuAnchor').value = anc;
     $('cuSeedRow').style.display = isH3 ? '' : 'none';
     // „Siła zmiany” (user 2026-11-13): only MiniMax-H3 Replace starts from the plate; Remove keeps the hole
@@ -793,23 +829,31 @@
     $('cuVaceNote').style.display = noLightning ? '' : 'none';
     $('cuVaceNote').innerHTML = noLightning ? 'Brak LoRA Lightning – Wan 2.2 Fun VACE liczy teraz 20 kroków, nie 4. <button type="button" class="btn btn-primary btn-xs" id="cuLightningInstall" title="Pobiera LoRA lightx2v 4-step (high + low, 2 × 1,23 GB) z Comfy-Org/Wan_2.2_ComfyUI_Repackaged do models/loras; restart ComfyUI niepotrzebny">⬇ Zainstaluj LoRA Lightning (2 × 1,23 GB)</button>' : '';
     if (document.activeElement !== $('cuSeed')) $('cuSeed').value = s.seed ?? 42;
-    if (window.MD_CU_ANCHORS) window.MD_CU_ANCHORS.render({ on: isH3 && anc !== 'none' && !!(o && o.mask && o.mask.run), h3: isH3, anchor: anc, anchorModel: am, qwenOk: anchorOk,
+    if (window.MD_CU_ANCHORS) window.MD_CU_ANCHORS.render({ on: isH3 && anc !== 'none' && !!(o && o.mask && o.mask.run), h3: isH3, anchor: anc, anchorModel: am, qwenOk: anchorOk, target: target(),
       // live: save() / flush() swap C.info.settings for the server's copy – a snapshot here kept the anchor
       // checkboxes ticked after unticking (user 2026-11-13)
       get settings() { return (C.info && C.info.settings) || s; }, engine: m ? m.label : '' });
     syncH3();
-    const anchorBlocks = isH3 && anc !== 'none' && !anchorOk;
+    // no Qwen-Image-2.1 (user 2026-12-26): Usuń goes on without the program's own anchors, Zastąp / the user's own ones wait
+    const noQwen = isH3 && anc !== 'none' && !anchorOk;
+    const anchorBlocks = noQwen && (pm === 'replace' || (s.anchors || []).some((a) => !a.auto));
     // the clear plate goes first when something is removed (engine/cleanup_clear.clear_first, user 2026-12-16): the model /
     // its anchors then do not block the run – the server asks for them only when the clear plate leaves a hole
     const cleanSrc = (d.sources || {}).clean;
     const byClear = clearFirst(d);
     const noClear = !useModel && !cleanSrc;
-    $('cuRun').disabled = !(o && o.mask && o.mask.run) || noClear || (!byClear && (!(m && m.available) || replaceVoid || anchorBlocks));
-    $('cuRun').title = !(o && o.mask && o.mask.run) ? 'Obiekt nie ma maski – najpierw policz ją w Wycinaniu'
+    // what stops (or slows) the run is said on top; the rest of the model's card waits in „Zaawansowane”
+    const card = !useModel || byClear || !m ? '' : !m.available || (m.vram && m.vram.level !== 'ok') ? modelHtml(m) : anchorBlocks ? modelHtml(am) : '';
+    $('cuModelInfo').innerHTML = card; show('cuModelInfo', !!card);
+    $('cuModelInfo').dataset.which = m && m.available && anchorBlocks ? 'anchor' : '';
+    $('cuModelVram').innerHTML = card || !m ? '' : modelHtml(m);
+    C.runWhy = !(o && o.mask && o.mask.run) ? 'Obiekt nie ma maski – najpierw policz ją w Wycinaniu'
       : noClear ? 'Projekt nie ma clear plate\'u – wczytaj go (Projekt → Plate\'y…) albo wybierz inne źródło'
-      : !byClear && m && !m.available ? `${m.label} nie jest zainstalowany – zainstaluj go albo wybierz inny model`
-      : !byClear && anchorBlocks ? 'Kotwice Qwen-Image-2.1 niedostępne – wyłącz kotwice albo przygotuj Qwen-Image-2.1'
-        : 'Liczy klatki, w których obiekt jest widoczny (zakres życia z Wycinania, w granicach zakresu pracy) → nowa wersja w <work>/inpaint i plate „cleaned”';
+      : byClear ? ''
+      : !m ? 'Brak modelu Inpaint' : !m.available ? `${m.label} nie jest zainstalowany – zainstaluj go albo wybierz inny model`
+      : replaceVoid ? 'VOID tylko usuwa obiekt – do „Zastąp” wybierz inny model'
+      : anchorBlocks ? 'Zastąp potrzebuje Qwen-Image-2.1 (kotwice wyglądu) – Doktor → Zainstaluj, albo wyłącz kotwice w „Zaawansowane”' : '';
+    lookUi();
     $('cuPreview').disabled = !(o && o.mask && o.mask.run);
     syncBandSliders(); renderBandKeysLane();
     if (document.activeElement !== $('cuGen') && document.activeElement !== $('cuGenR')) { $('cuGen').value = s.gen_margin_px ?? 4; $('cuGenR').value = Math.min(200, s.gen_margin_px ?? 4); }
@@ -820,12 +864,18 @@
     renderKept();
     renderGrain(d);
     const src = d.sources || {};
-    const how = pm === 'replace' ? 'Zastąp: łatę rysuje model' : s.fill === 'lama' ? 'łatę rysuje model, clear plate pominięty'
-      : noClear ? 'brak clear plate\'u' : !cleanSrc ? 'brak clear plate\'u – łatę rysuje model'
-        : s.fill === 'cleanplate' ? 'łata z clear plate\'u, bez modelu' : 'łata z clear plate\'u, model tylko na dziury';
+    // one line: what „Policz” will do (user 2026-12-26: source, model and anchors are picked by the program)
+    const eng = m ? m.label : 'model';
+    const viaAnchors = isH3 && anc !== 'none' && !noQwen;
+    const how = noClear ? 'brak clear plate\'u'
+      : byClear ? (s.fill === 'cleanplate' ? 'Łata z clear plate\'u, bez modelu' : `Łata z clear plate'u, ${eng} tylko na dziury`)
+      : pm === 'replace' ? (viaAnchors ? `Kotwice z opisu (Qwen-Image-2.1) → ${eng}` : `Łatę rysuje ${eng} z opisu, bez kotwic`)
+      : noQwen && !anchorBlocks ? `Łatę rysuje ${eng}, bez kotwic – brak Qwen-Image-2.1`
+      : viaAnchors ? `Kotwice (Qwen-Image-2.1) → ${eng}` : `Łatę rysuje ${eng}, bez kotwic`;
     $('cuSourcesHow').textContent = how;
     $('cuSourcesHow').classList.toggle('warn', noClear);
-    $('cuSources').textContent = `clear plate: ${src.clean || 'brak'} · auto clean plate: ${src.auto || 'brak'} · LaMa: ${src.lama ? (src.lama_full ? 'gotowa (pełna rozdzielczość)' : 'gotowa') : 'brak (ComfyUI / Doktor)'}${src.lama ? '' : ' – wypełnienie OpenCV'}`;
+    const has = (x) => esc(x || 'brak');   // one element per part: the translation works on whole text nodes
+    $('cuSources').innerHTML = `<span>clear plate:</span> <span>${has(src.clean)}</span> · <span>auto clean plate:</span> <span>${has(src.auto)}</span> · <span>LaMa:</span> <span>${src.lama ? (src.lama_full ? 'gotowa (pełna rozdzielczość)' : 'gotowa') : 'brak (ComfyUI / Doktor) – wypełnienie OpenCV'}</span>`;
     $('cuVersions').innerHTML = versionsHtml(d);
     if (window.viewer && window.viewer.updateHudMode) window.viewer.updateHudMode();   // „cleaned · v016 …” in the HUD
     if (window.MD && window.MD.renderOthersPanel) window.MD.renderOthersPanel();   // 🧹 at the cleaned row
@@ -844,6 +894,58 @@
   const modelRuns = (s) => !(s.fill === 'cleanplate' && s.prompt_mode !== 'replace');
   // … and the clear plate goes first (engine/cleanup_clear.clear_first): the model only fills the holes it leaves
   const clearFirst = (d) => !!(d.sources || {}).clean && d.settings.fill !== 'lama' && d.settings.prompt_mode !== 'replace';
+  // ▶ waits for what `render` found (C.runWhy) and, for Zastąp, for a description: without one the model only removes
+  function runGate() {
+    const s = C.info.settings;
+    const noText = s.prompt_mode === 'replace' && !(s.prompt || '').trim() && !(s.h3_prompt || '').trim();
+    $('cuRun').disabled = !!C.runWhy || noText || !!C.running;
+    $('cuRun').title = C.runWhy || (noText ? 'Najpierw opis: czym zastąpić obiekt'
+      : 'Liczy klatki, w których obiekt jest widoczny (zakres życia z Wycinania, w granicach zakresu pracy) → nowa wersja w <work>/inpaint i plate „cleaned”');
+    runNext();
+  }
+  // „👁 Podgląd wyglądu” (Zastąp): the main anchor's picture, and whether it still fits the description being typed
+  function lookUi() {
+    const d = C.info; if (!d) return;
+    runGate();
+    const s = d.settings, m = curModel(d), am = d.anchor_model, l = d.look, o = objOf(target());
+    const on = s.prompt_mode === 'replace' && !!(m && m.anchors) && s.anchor !== 'none';
+    $('cuLookRow').style.display = on ? '' : 'none'; if (!on) return;
+    const txt = (s.prompt || '').trim();
+    const why = !(o && o.mask && o.mask.run) ? 'Obiekt nie ma maski – najpierw policz ją w Wycinaniu' : !txt ? 'Najpierw opis: czym zastąpić obiekt'
+      : !(am && am.available) ? 'Qwen-Image-2.1 niedostępny – Doktor → Zainstaluj' : '';
+    $('cuLook').disabled = !!why || !!C.looking;
+    $('cuLook').title = why || 'Qwen-Image-2.1 rysuje jedną klatkę z opisu – bez liczenia ujęcia';
+    const img = $('cuLookImg'); img.style.display = l ? '' : 'none';
+    if (l) { const u = `${l.url}${l.url.includes('?') ? '&' : '?'}view=1&t=${encodeURIComponent(l.time || '')}`; if (img.dataset.u !== u) { img.dataset.u = u; img.src = u; } }
+    img.style.objectViewBox = l ? lookCrop(l.box) : '';
+    // typed text not saved yet = another description; after the save the server says whether the run takes this picture
+    const typed = !!l && l.auto && l.prompt.trim() !== txt;
+    const ok = !!l && l.fits && !typed;
+    const other = !!l && !l.auto && (l.mode !== 'replace' || l.prompt.trim() !== txt);
+    const note = $('cuLookNote'); note.classList.toggle('warn', !!l && (!ok || other));
+    note.textContent = !l ? '' : other ? `Klatka F${l.frame} – z innego opisu, ale wybrana ręcznie: „Policz” użyje jej bez zmian`
+      : ok ? `Klatka F${l.frame} – tego wyglądu użyje „Policz”`
+        : typed ? `Klatka F${l.frame} – z poprzedniego opisu; „Policz” zrobi nową`
+          : `Klatka F${l.frame} – już nie pasuje (maska, zakres albo ustawienia); „Policz” zrobi nową`;
+  }
+  // the thumbnail shows the replaced place, not the whole frame (a small object was invisible in it); click = whole frame
+  function lookCrop(b) {
+    if (!b) return '';
+    const z = Math.min(1, Math.max(0.1, 2.5 * Math.max(b[2] - b[0], b[3] - b[1])));
+    const at = (a, e) => Math.min(1 - z, Math.max(0, (a + e) / 2 - z / 2));
+    const x = at(b[0], b[2]), y = at(b[1], b[3]), pc = (v) => `${(100 * v).toFixed(2)}%`;
+    return `inset(${pc(y)} ${pc(1 - z - x)} ${pc(1 - z - y)} ${pc(x)})`;
+  }
+  async function makeLook() {
+    await flush();
+    C.looking = true; lookUi();
+    try {
+      const r = await api('POST', '/api/cleanup/look');
+      if (C.info) { C.info.settings = r.settings; C.info.look = r.look; }
+      if (window.MD_CU_ANCHORS) window.MD_CU_ANCHORS.reload();
+    } catch (e) { window.UI.toast(`Podgląd wyglądu: ${e.message || e}`, 8000); }
+    finally { C.looking = false; lookUi(); }
+  }
   // the next step lit like in the cut-out stages (objects.js updateRunPairs): nothing computed for this thing yet = first
   // the mask of a frame, then the run; a version is there = nothing lit
   function runNext() {
@@ -912,10 +1014,10 @@
     C.pending = { ...(C.pending || {}), ...patch };
     C.saveT = setTimeout(async () => {
       const b = C.pending; C.pending = null;
-      try { const r = await api('PUT', '/api/cleanup', b); if (C.info) { C.info.settings = r.settings; if ('model' in b) render(); } } catch (e) { window.UI.toast(`Czyszczenie: ${e.message}`, 5000); }
+      try { const r = await api('PUT', '/api/cleanup', b); if (C.info) { C.info.settings = r.settings; C.info.look = r.look; if ('model' in b) render(); else lookUi(); } } catch (e) { window.UI.toast(`Czyszczenie: ${e.message}`, 5000); }
     }, 250);
   }
-  async function flush() { if (C.pending) { clearTimeout(C.saveT); const b = C.pending; C.pending = null; const r = await api('PUT', '/api/cleanup', b); if (C.info) C.info.settings = r.settings; } }
+  async function flush() { if (C.pending) { clearTimeout(C.saveT); const b = C.pending; C.pending = null; const r = await api('PUT', '/api/cleanup', b); if (C.info) { C.info.settings = r.settings; C.info.look = r.look; lookUi(); } } }
 
   async function previewMask() {
     const v = window.viewer; if (!v) return;
@@ -923,7 +1025,7 @@
     const f = v.currentFrame;
     const cv = $('cuMaskCv');
     try {
-      const g = +$('cuGrow').value || 0, sf = +$('cuSoft').value || 0;
+      const g = growNow(), sf = +$('cuSoft').value || 0;
       const [plate, mask, lines] = await Promise.all([loadImg(`/api/frame/${f}?plate=beauty`), loadImg(`/api/cleanup/mask/${f}?t=${Date.now()}`),
         api('GET', `/api/cleanup/band/${f}/lines?grow_px=${g}&soft_px=${sf}`).catch(() => null)]);
       cv.width = mask.width; cv.height = mask.height; cv.style.display = '';
@@ -1041,7 +1143,7 @@
 
   async function runCleanup() {
     await flush();
-    const btn = $('cuRun'); btn.disabled = true;
+    C.running = true; runGate();
     try {
       const r = await api('POST', '/api/cleanup/run');
       const c = r.counts || {};
@@ -1051,7 +1153,7 @@
       const v = window.viewer;
       if (v && r.plates) { v.updatePlateSelector(r.plates); if (v.bumpPlate) v.bumpPlate(r.plate || 'cleaned'); else if (v.frameCache) v.frameCache.clear(); v.setActivePlate(r.plate); }
       await load();   // reloads the anchors too (the run may have made generations)
-    } catch (e) { window.UI.toast(`Czyszczenie: ${e.message}`, 8000); } finally { btn.disabled = false; runNext(); }
+    } catch (e) { window.UI.toast(`Czyszczenie: ${e.message}`, 8000); } finally { C.running = false; if (C.info) runGate(); }
   }
 
   // 🔧 Naprawa (user 2026-12-14): the plates view (static/stage0.js, stage PLATES of the cutting mode) is the third tab of
@@ -1186,6 +1288,7 @@
     // the shared Objects palette picks what is cleaned (static/objects.js selectObject -> md-object-pick)
     window.addEventListener('md-object-pick', (e) => { if (mode === 'clean') pick(e.detail && e.detail.name); });
     bandSlider('cuGrowR', 'cuGrow', 'grow_px');
+    bandSlider('cuInsetR', 'cuInset', 'grow_px', -1);
     bandSlider('cuSoftR', 'cuSoft', 'soft_px');
     // „Zapas generowania” (2026-11-13): the model's mask before the run – no live lines, only the band's limit note
     $('cuLive').addEventListener('change', (e) => {
@@ -1204,14 +1307,14 @@
       if (!e.target.checked && C.bandTool) { C.bandTool = null; bandUi(); if (window.MD_BANDPTS) window.MD_BANDPTS.onTool(); }
       if (window.viewer) window.viewer.render();
     });
-    $('cuBandAdd').addEventListener('click', () => setBandTool('band_add'));
-    $('cuBandRemove').addEventListener('click', () => setBandTool('band_remove'));
     $('cuBandClear').addEventListener('click', () => { const v = window.viewer; if (window.MD_BANDPTS && v) window.MD_BANDPTS.deleteKeyAt(v.currentFrame); });
     document.addEventListener('keydown', (e) => {   // Esc ends the band tool, Ctrl+Z undoes a band edit (as C5)
       if (!bandOwner()) return;
       const tag = (e.target && e.target.tagName) || '';
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
-      if (e.key === 'Escape' && C.bandTool) { C.bandTool = null; bandUi(); if (window.MD_BANDPTS) window.MD_BANDPTS.onTool(); }
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (plain && (e.code === 'KeyG' || e.code === 'KeyR')) { e.preventDefault(); setBandTool(e.code === 'KeyG' ? 'band_add' : 'band_remove'); }
+      else if (e.key === 'Escape' && C.bandTool) { C.bandTool = null; $('toolSelectBtn') && $('toolSelectBtn').classList.add('active'); bandUi(); if (window.MD_BANDPTS) window.MD_BANDPTS.onTool(); }
       else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z') && window.MD_BANDPTS && window.MD_BANDPTS.ready && C.bandTool) {
         e.preventDefault(); e.stopPropagation(); window.MD_BANDPTS.undo();
       } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z') && window.MD_BANDPTS && window.MD_BANDPTS.ready) {
@@ -1261,11 +1364,17 @@
       const b = e.target.closest('[data-pm]'); if (!b || !C.info) return;
       C.info.settings.prompt_mode = b.dataset.pm; render(); save({ prompt_mode: b.dataset.pm });
     });
-    $('cuPrompt').addEventListener('input', (e) => { if (C.info) C.info.settings.prompt = e.target.value; save({ prompt: e.target.value }); if (window.MD_CU_ANCHORS) window.MD_CU_ANCHORS.promptChanged(e.target.value); });
-    $('cuModelInfo').addEventListener('click', (e) => {
+    $('cuPrompt').addEventListener('input', (e) => { if (C.info) C.info.settings.prompt = e.target.value; save({ prompt: e.target.value }); lookUi(); if (window.MD_CU_ANCHORS) window.MD_CU_ANCHORS.promptChanged(e.target.value); });
+    for (const id of ['cuModelInfo', 'cuModelVram']) $(id).addEventListener('click', (e) => {
       const b = e.target.closest('[data-cu-install]');
-      if (b) { b.disabled = true; installModel().finally(() => { b.disabled = false; }); }
+      if (b) { b.disabled = true; installModel($(id).dataset.which === 'anchor' ? C.info.anchor_model : undefined).finally(() => { b.disabled = false; }); }
     });
+    $('cuLook').addEventListener('click', () => makeLook());
+    $('cuLookImg').addEventListener('click', () => {
+      const l = C.info && C.info.look;
+      if (l && window.MD_POPVIEW) window.MD_POPVIEW.open({ title: `Podgląd wyglądu – F${l.frame}`, src: $('cuLookImg').src });
+    });
+    $('cuAncOpen').addEventListener('click', () => window.MD_CU_ANCHORS && window.MD_CU_ANCHORS.toggle());
     $('cuH3Prompt').addEventListener('input', (e) => window.MD_CLEANUP.setH3Prompt(e.target.value));
     $('cuVaceRes').addEventListener('change', (e) => { if (C.info) C.info.settings.vace_res = +e.target.value; save({ vace_res: +e.target.value }); });
     $('cuVaceNote').addEventListener('click', (e) => {
@@ -1295,8 +1404,8 @@
     get mode() { return mode; }, get target() { return target(); }, setMode, switchTo, reload: load, flush,
     shownLabel,   // the version on the plate „cleaned” for the viewer's HUD (app.js updateHudMode)
     get info() { return C.info; },
-    setPrompt(v) { if (!C.info) return; C.info.settings.prompt = v; if (document.activeElement !== $('cuPrompt')) $('cuPrompt').value = v; save({ prompt: v }); },
-    setH3Prompt(v) { if (!C.info) return; C.info.settings.h3_prompt = v; save({ h3_prompt: v }); },
+    setPrompt(v) { if (!C.info) return; C.info.settings.prompt = v; if (document.activeElement !== $('cuPrompt')) $('cuPrompt').value = v; save({ prompt: v }); lookUi(); },
+    setH3Prompt(v) { if (!C.info) return; C.info.settings.h3_prompt = v; save({ h3_prompt: v }); lookUi(); },
     // how linked anchors are made (the anchor palette, engine/anchor_warp.py)
     setLink(patch) { if (!C.info) return; Object.assign(C.info.settings, patch); save(patch); },
     // the anchor palette (static/cleanup_anchors.js): its head's on / off select and the Qwen-Image-2.1 card

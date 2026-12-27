@@ -49,11 +49,14 @@ def test_set_moves_and_applies(monkeypatch, tmp_path):
     assert c.post("/api/config/weights", json={"path": "relative/dir", "move": False}).status_code == 400
 
 
-def test_finds_a_model_already_in_comfy_models(tmp_path):
+def test_finds_a_model_already_in_comfy_models(tmp_path, monkeypatch):
     """A ComfyUI node's plain folder (models/vitmatte/vitmatte-base-composition-1k on the workstation) counts as
     installed and is what from_pretrained loads; an incomplete folder does not count."""
     from engine import weights_find as W
     from engine.stage_models import hf_cached
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")     # an empty HF cache, not the one of this machine
+    monkeypatch.delenv("HF_HOME", raising=False)
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
     W._find.cache_clear()
     md = tmp_path / "models"
     d = md / "vitmatte" / "vitmatte-base-composition-1k"

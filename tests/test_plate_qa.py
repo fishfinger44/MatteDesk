@@ -221,3 +221,116 @@ def test_still_plate_is_not_a_row_of_duplicates_2026_12_14(tmp_path):
         cv2.imwrite(str(tmp_path / f"seq.{f:04d}.png"), img)
     seq = str(tmp_path / "seq.####.png")
     assert not is_still(seq) and analyze_plate(seq, [1, 2, 3])["flagged"] == [2, 3]
+
+
+def _twos(step=20, n=14, noise=1e-5):
+    """A whole picture moving 20 px per pose, every pose held for two frames (F1–2, F3–4 …); the copies are not equal
+    byte for byte, as in a real plate."""
+    rng = np.random.default_rng(3)
+    big = cv2.GaussianBlur(rng.uniform(0.1, 0.9, (H, W + step * n, 3)).astype(np.float32), (0, 0), 3)
+    out = {}
+    for i in range(n):
+        pose = big[:, step * (i // 2):][:, :W]
+        out[i + 1] = (pose + (noise if i % 2 else 0)).astype(np.float32)
+    return out, [[a, a + 1] for a in range(1, n, 2)]
+
+
+def test_held_frames_are_pictures_not_damage_2026_12_27():
+    """Stop motion on twos: the held frames are neither duplicates nor image jumps; a fault of the picture is flagged once,
+    a broken copy alone is flagged and taken from the copy next to it, a copy that differs is still checked."""
+    from engine.plate_qa import with_copies
+    fr = list(range(1, 15))
+    ims, groups = _twos()
+    plain = analyze_frames(fr, lambda f: ims[f])
+    assert any("image_jump" in r["flags"] for r in plain["frames"].values())          # the false alarm of SH180_040
+    assert analyze_frames(fr, lambda f: ims[f], groups=groups)["flagged"] == []
+    same = {f: ims[f - 1 + f % 2] for f in fr}                                         # copies equal bit for bit
+    assert "duplicate" in analyze_frames(fr, lambda f: same[f])["frames"][2]["flags"]
+    assert analyze_frames(fr, lambda f: same[f], groups=groups)["flagged"] == []
+
+    lit = {**ims, 7: ims[7] * 3, 8: ims[8] * 3}                                        # the whole pose too bright
+    rep = analyze_frames(fr, lambda f: lit[f], groups=groups)
+    assert rep["flagged"] == [7] and "exposure_jump" in rep["frames"][7]["flags"] and with_copies([7], rep) == [7, 8]
+    rep = analyze_frames(fr, lambda f: None if f == 5 else ims[f], groups=groups)      # the first copy is missing
+    assert rep["flagged"] == [5] and rep["copy_of"][5] == 6
+    twitch = {f: ims[1].copy() for f in fr}                                            # the puppet twitches in one pose
+    spot = np.zeros((H, W), np.float32)
+    spot[30:90, 60:120] = 0.5
+    for f in (7, 8):
+        twitch[f] += cv2.GaussianBlur(spot, (0, 0), 12)[..., None]
+    assert analyze_frames(fr, lambda f: twitch[f], groups=groups)["flagged"] == []
+    twitch[8] = ims[1].copy()                                                          # the same in one file only = damage
+    assert analyze_frames(fr, lambda f: twitch[f], groups=groups)["flagged"] == [7]
+    one = {**ims, 6: ims[6] * 3}                                                       # one copy damaged in this plate
+    rep = analyze_frames(fr, lambda f: one[f], groups=groups)
+    assert 6 in rep["flagged"] and 6 not in rep["copy_of"]
+
+
+def test_the_repair_goes_to_the_whole_group_2026_12_27(tmp_path):
+    fr = list(range(1, 15))
+    ims, groups = _twos(noise=0)
+    bad = {**ims, 7: ims[7] * 3, 8: ims[8] * 3}
+    pattern = _write_png16(tmp_path / "plate", bad, skip=(11,))
+    rep = analyze_plate(pattern, fr, groups=groups)
+    assert rep["flagged"] == [7, 11]
+    save_report(tmp_path, "beauty", rep)
+    rep = load_report(tmp_path, "beauty")                                              # frame numbers back from JSON
+    plan = write_fixed_plate(pattern, fr, {7: "mean", 11: "mean"}, confirmed=False, rep=rep)["plan"]
+    assert sorted(plan["repair"]) == [7, 8, 11]
+    res = write_fixed_plate(pattern, fr, {7: "mean", 11: "mean"}, confirmed=True, rep=rep)
+    assert sorted(res["repaired"]) == [7, 8, 11] and res["repaired"][11]["method"] == "copy"
+    px = lambda f: cv2.imread(res["pattern"].replace("####", f"{f:04d}"), cv2.IMREAD_UNCHANGED).astype(np.float32) / 65535 * 4
+    assert np.array_equal(px(7), px(8)) and np.array_equal(px(11), px(12))
+    assert np.abs(px(7) - 0.5 * (ims[6] + ims[9])).max() < 2e-3                        # half-way between the POSES
+    assert analyze_plate(res["pattern"], fr, groups=groups)["flagged"] == []
+    kept = write_fixed_plate(pattern, fr, {7: "mean", 8: "keep"}, confirmed=False, rep=rep)["plan"]
+    assert sorted(kept["repair"]) == [7]                                               # an explicit „keep” of a copy stands
+
+
+def test_old_report_of_a_stop_motion_shot_does_not_lock_the_cut_out(tmp_path):
+    """Duplicates flagged before the groups were used are dropped when the shot is stop motion, kept in ordinary film."""
+    from engine.plate_qa import gate_state
+    pattern = str(tmp_path / "p_####.png")
+    man = tmp_path / "shot_manifest_S.json"
+    man.write_text(json.dumps({"first": 1, "last": 4, "plates": {"beauty": pattern}}), encoding="utf-8")
+    scan = {"pattern": pattern.replace("\\", "/"), "first": 1, "last": 4, "groups": [[1, 2], [3, 4]], "unread": []}
+    save_report(tmp_path, "beauty", {"pattern": pattern, "n": 4, "flagged": [2, 4], "suggested": {"2": "mean", "4": "mean"},
+                                     "frames": {f: {"flags": [] if f % 2 else ["duplicate"]} for f in range(1, 5)}})
+    for mode, state in (("auto", "clean"), ("off", "undecided")):
+        (tmp_path / "project.json").write_text(json.dumps({"manifest_path": str(man), "held_frames": {"mode": mode, "scan": scan}}),
+                                               encoding="utf-8")
+        assert gate_state(load_report(tmp_path, "beauty"), pattern, None)["state"] == state
+
+
+def test_api_check_and_repair_of_a_stop_motion_plate(tmp_path, monkeypatch):
+    """The check finds the held frames itself, before SAM 3.1; one decision repairs every copy and all of them are marked
+    as changed for the objects."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_zone_matte import _api_project
+    from engine.plate_qa import frame_path
+    app_module, api, shot, pipe, frames, start = _api_project(tmp_path, monkeypatch)
+    proj, pattern = app_module.STATE["shot_project"], app_module.STATE["manifest"]["plates"]["beauty"]
+    paths = [frame_path(pattern, f) for f in frames]
+    bak = [p.read_bytes() for p in paths]
+    k = len(frames) // 4 * 2                                            # first copy of a middle pose
+    try:
+        for i in range(0, len(frames) - 1, 2):
+            paths[i + 1].write_bytes(bak[i])
+        black = np.full_like(cv2.imread(str(paths[k]), cv2.IMREAD_UNCHANGED), 1)
+        for i in (k, k + 1):
+            cv2.imwrite(str(paths[i]), black)
+        proj.data["held_frames"] = {"mode": "auto"}
+        a, b = str(frames[k]), frames[k + 1]
+        r = api.post("/api/plate/qa", json={"plate": "beauty"}).json()
+        assert proj.data["held_frames"]["scan"]["groups"] and int(a) in r["flagged"] and b not in r["flagged"], r
+        dec = {str(f): "mean" if str(f) == a else "keep" for f in r["flagged"]}         # 3 pictures: the ends have no other neighbours
+        assert api.put("/api/plate/qa/beauty/decisions", json={"decisions": dec}).status_code == 200
+        assert api.get(f"/api/plate/qa/beauty/preview/{a}?method=mean").status_code == 200
+        r = api.post("/api/plate/fix", json={"plate": "beauty", "decisions": dec, "confirmed": True}).json()
+        assert sorted(r["repaired"]) == sorted([a, str(b)]), r
+        assert proj.data["plate_changed"]["beauty"]["frames"] == [int(a), b]
+        assert api.get("/api/plate/qa/beauty").json()["gate"]["state"] == "fixed"
+    finally:
+        for p, x in zip(paths, bak):
+            p.write_bytes(x)

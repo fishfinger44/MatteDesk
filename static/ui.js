@@ -212,7 +212,8 @@ window.UI = (() => {
   // {text, path} of the node(s); `off` = why it cannot be exported (items disabled with that reason).
   // `more` = further sections in the same menu (2026-11-23: the band's tracker): [{what, get, getAe, aeAs, off}],
   // each under its own heading; `aeAs` = what the .jsx makes in After Effects (default: masks)
-  function exportItems({ get, getAe, what, off = '', aeAs = 'maski' }, say) {
+  // `also` = more rows of the same kind: [{label, title, get, clip}] (clip: the text goes to the clipboard, else only the file)
+  function exportItems({ get, getAe, what, off = '', aeAs = 'maski', also = [] }, say) {
     return [
       { label: "⧉ Nuke – do schowka (Ctrl+V)", title: off || `${what} do schowka – w Nuke'u Ctrl+V w grafie węzłów (zapisany też jako plik .nk)`, disabled: !!off,
         run: async () => { try { const r = await get(); const ok = await copyText(r.text);
@@ -224,11 +225,15 @@ window.UI = (() => {
         ? { label: '🎞 After Effects – skrypt .jsx', title: off || `${what} jako ${aeAs} w After Effects: otwórz kompozycję z plate'em, potem File → Scripts → Run Script File… i wskaż plik .jsx`, disabled: !!off,
             run: async () => { try { const r = await getAe(); say(`${what} – skrypt After Effects: ${r.path} (w AE: File → Scripts → Run Script File… przy otwartej kompozycji z plate'em)`, 'ok'); } catch (e) { say(`${what} → After Effects: ${e.message || e}`, 'err'); } } }
         : { label: 'After Effects – wkrótce', title: 'Eksport do After Effects jeszcze nie jest zrobiony', disabled: true },
+      ...also.map((x) => ({ label: x.label, title: off || x.title, disabled: !!off,
+        run: async () => { try { const r = await x.get(); const ok = x.clip && await copyText(r.text);
+          say(ok ? `${what} w schowku (plik: ${r.path})` : `${what} – plik: ${r.path}`, 'ok');
+        } catch (e) { say(`${what}: ${e.message || e}`, 'err'); } } })),
     ];
   }
-  function exportMenu(anchor, { get, getAe, what, off = '', status, more = [] }) {
+  function exportMenu(anchor, { get, getAe, what, off = '', status, more = [], also = [] }) {
     const say = status || ((t, k) => toast(t, k));
-    let items = exportItems({ get, getAe, what, off }, say);
+    let items = exportItems({ get, getAe, what, off, also }, say);
     if (more.length) {
       items = [{ label: what, disabled: true, head: true }, ...items];
       for (const sec of more) items.push({ label: sec.what, disabled: true, head: true }, ...exportItems({ ...sec, off: sec.off || off }, say));

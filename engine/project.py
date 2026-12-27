@@ -78,6 +78,21 @@ def _relink_moved(work_dir: Path, data: Dict[str, Any], old_tool: str) -> None:
         write_json(op, _remap_tree(outputs, old, new_tool), indent=2, ensure_ascii=False)
 
 
+def merged_manifest(manifest: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
+    """The shot manifest with the changes kept in project.json (plates added / hidden, exposure, another clip)."""
+    m = copy.deepcopy(manifest)
+    plates = dict(m.get("plates") or {})
+    for name in data.get("plates_hidden", []):
+        plates.pop(name, None)
+    plates.update(data.get("plates_added", {}))
+    m["plates"] = plates
+    if data.get("plate_exposure"):   # EV + gamma of the picture shown and given to the models (engine/exposure.py)
+        m["plate_exposure"] = copy.deepcopy(data["plate_exposure"])
+    # the beauty replaced by another clip (engine/beauty_swap.py, 2026-12-08): its range / size / fps
+    m.update({k: v for k, v in (data.get("shot_override") or {}).items() if v is not None})
+    return m
+
+
 class ShotProject:
     """A shot opened in MatteDesk: read-only manifest + tool state in project.json."""
 
@@ -153,17 +168,7 @@ class ShotProject:
         return copy.deepcopy(self._manifest)
 
     def effective_manifest(self) -> Dict[str, Any]:
-        m = copy.deepcopy(self._manifest)
-        plates = dict(m.get("plates") or {})
-        for name in self.data.get("plates_hidden", []):
-            plates.pop(name, None)
-        plates.update(self.data.get("plates_added", {}))
-        m["plates"] = plates
-        if self.data.get("plate_exposure"):   # EV + gamma of the picture shown and given to the models (engine/exposure.py)
-            m["plate_exposure"] = copy.deepcopy(self.data["plate_exposure"])
-        # the beauty replaced by another clip (engine/beauty_swap.py, 2026-12-08): its range / size / fps
-        m.update({k: v for k, v in (self.data.get("shot_override") or {}).items() if v is not None})
-        return m
+        return merged_manifest(self._manifest, self.data)
 
     @property
     def plate_size(self) -> Tuple[int, int]:

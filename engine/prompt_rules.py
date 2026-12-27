@@ -91,6 +91,8 @@ def final_prompts(s: Dict[str, Any], what: Optional[str] = None) -> Dict[str, An
     pm = s.get("prompt_mode") or "remove"
     anchors = s.get("anchors") or []
     anchors_on = s.get("anchor") == "frame" and model in ("h3", "vace", "ltx")
+    if anchors_on and not anchors:      # none placed yet: the run places a main one and linked ones
+        anchors = HA.defaults(1, [2])
     transition = bool(anchors_on and HA.transition_of(s, anchors))
     morph = bool(anchors_on and HA.morphs(s, anchors) and not HA.is_transition(anchors))
     items: List[Dict[str, str]] = []

@@ -1005,6 +1005,8 @@ def install_component(what: str):
             res = installer.install_birefnet(cfg)
         elif what == "sapiens2":
             res = installer.install_sapiens2(cfg)
+        elif what == "sapiens2_pose":
+            res = installer.install_sapiens2(cfg, pose=True)
         elif what == "ltx":
             res = installer.install_ltx(cfg)
         elif what == "videomama":
@@ -1017,7 +1019,7 @@ def install_component(what: str):
             res = installer.install_git_node(cfg, what)
         else:
             installer.progress_end(False, "unknown")
-            raise HTTPException(status_code=404, detail="ffmpeg | git | nodes | cotracker | vitmatte | birefnet | sapiens2 | ltx | videomama | sam3 | matanyone2_weights | lama | flux3_klein | klein_restore_lora | qwen21 | colmap | matanyone2_node | inpaint_nodes | vhs_nodes | restart_comfy")
+            raise HTTPException(status_code=404, detail="ffmpeg | git | nodes | cotracker | vitmatte | birefnet | sapiens2 | sapiens2_pose | ltx | videomama | sam3 | matanyone2_weights | lama | flux3_klein | klein_restore_lora | qwen21 | colmap | matanyone2_node | inpaint_nodes | vhs_nodes | restart_comfy")
     except HTTPException:
         raise
     except Exception as e:  # report, the doctor re-checks afterwards
@@ -2938,6 +2940,7 @@ async def compute_all(name: str):
     if reason:
         JOBS.progress(f"Kadrowanie ({reason})")
         crops = await loop.run_in_executor(None, lambda: _compute_crops(name))
+    await loop.run_in_executor(None, _held_ready)
     pipe = _pipeline()
     cb = _ws_progress("object_progress", name)
     try:
@@ -2958,6 +2961,19 @@ async def compute_all(name: str):
             "life_hints": getattr(res, "life_hints", []), "front_missing": getattr(res, "front_missing", []),
             "uncertain": res.uncertain, "suggested_keys": res.suggested_keys,
             "recomputed": res.recomputed_intervals, "cached": res.cached_intervals}
+
+
+def _held_ready(proj=None) -> None:
+    """Held frames are found before SAM 3.1 starts (engine/held.py): the background comparison waits while a job runs."""
+    from engine.held import ensure
+    from engine.qa import default_workers
+
+    def step(done, total):
+        JOBS.progress("Porównanie klatek (zatrzymane klatki)", done, total)
+        return True
+    proj = proj or STATE.get("shot_project")
+    if proj is not None:
+        ensure(proj, max(1, default_workers() // 3), step)
 
 
 async def _auto_mask12(pipe, name: str) -> Optional[str]:
@@ -2993,6 +3009,7 @@ async def _auto_mask12(pipe, name: str) -> Optional[str]:
 async def run_object_core(name: str):
     """Core SAM 3.1 on the whole shot from the keys (7.2); intervals with unchanged inputs come from cache."""
     _require_stage(name, "core")
+    await asyncio.get_running_loop().run_in_executor(None, _held_ready)
     pipe = _pipeline()
     cb = _ws_progress("object_progress", name)
     frames = _core_frames(name)
@@ -4617,6 +4634,13 @@ def put_zone_key(name: str, zone_id: str, frame: int, req: ZoneKeyRequest):
     if len(req.polygon) < 3 and not req.strokes and not outline and not brush:
         raise HTTPException(status_code=400, detail="Klucz strefy: narysuj obszar (wielokąt albo pędzel +)")
     set_zone_key(z, frame, req.polygon, req.strokes, req.bg_strokes, req.prompt)
+    proj = STATE.get("shot_project")
+    from datetime import datetime
+    from engine import held
+    if brush and proj is not None and len(held.pictures(proj.data, STATE["manifest"]).frames_with(frame)) > 1:
+        # held frames: of two drawings in one group the newest counts (ObjectPipeline.apply_zones)
+        drawn = dict((z.params or {}).get("drawn") or {})
+        z.params = {**(z.params or {}), "drawn": {**drawn, str(int(frame)): datetime.now().isoformat(timespec="milliseconds")}}
     save_zone(_objects().dir(name), z)
     _objects().update(name, tool={"final_valid": False})
     return {"success": True, "zone": _zone_dict(name, z), "keys": list(zone_keys(z)),
@@ -4658,7 +4682,10 @@ def get_zone_region(name: str, zone_id: str, frame: int):
     try:
         # only frames with a core on disk (the work range): an object without an active version gave the whole shot and
         # the tracking stopped at the first frame past the range („brak rdzenia klatki 51”, user report 2026-10-30)
-        return _pipeline().zone_region(name, zone_id, _band_frames(name, frame), frame)
+        from engine.zones import zone_keys
+        pipe, frames = _pipeline(), _band_frames(name, frame)      # held frames: the area of the picture, as apply_zones
+        src = pipe.core_pictures(name).source(frame, set(frames), zone_keys(_load_zone_or_404(name, zone_id)))
+        return {**pipe.zone_region(name, zone_id, frames, src), "frame": frame}
     except (RuntimeError, FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -6060,6 +6087,12 @@ def _export_source_run(name: str, source: str, run: Optional[str] = None, build_
     if source == "final_touch":   # base + hand corrections (stage Final Touch): "ft:<base version>"
         b = _ft_base(name, build_core=build_core)
         return (FT_PREFIX + b["run"], "") if b["run"] else (None, b["why"])
+    if source == "roto":   # curves with corrections not written yet: the export writes them (as a stale core_fix)
+        from engine.roto import only_unsaved
+        r, ok, why = stage_run(store, name, "roto")
+        if r and (ok or (build_core and only_unsaved(store, name))):
+            return r, ""
+        return None, why or "maska nie jest zamieniona na krzywe (etap Roto)"
     st = {s["id"]: s["state"] for s in object_stages(store, name, Path(STATE["work_dir"]), mplate=_mask_plate_denoise())["stages"]}
     if st["core"] != "done":
         return None, "rdzeń SAM 3.1 nieaktualny albo nie policzony – „▶▶ Przelicz nieaktualne” (etap 1)"
@@ -6105,7 +6138,7 @@ async def _export_by_source(req: "ExportRequest"):
         if stale:
             raise HTTPException(status_code=409, detail=f"Najpierw „Przelicz finalnie” (eksport nie bierze rdzenia ani nieaktualnego wyniku): {', '.join(stale)}")
     one = req.objects[0] if (req.run and len(req.objects) == 1 and req.objects[0] in names) else None
-    runs, bad, fell = {}, {}, {}
+    runs, bad, fell, rotos = {}, {}, {}, set()
     for o in every:
         n = o["name"]
         if n not in needed:   # not written = not looked at (no matte depends on another one)
@@ -6120,9 +6153,11 @@ async def _export_by_source(req: "ExportRequest"):
                 chain = [gm] + [c for c in chain if c != gm]
         why0 = ""
         for src in chain:
-            r, why = _export_source_run(n, src, req.run if n == one else None, build_core=(src in ("core", "final_touch") and n in needed))
+            r, why = _export_source_run(n, src, req.run if n == one else None, build_core=(src in ("core", "final_touch", "roto") and n in needed))
             if r:
                 runs[n] = r
+                if src == "roto":
+                    rotos.add(n)
                 if src != req.source:
                     fell[n] = EXPORT_SOURCE_LABEL[src]
                 break
@@ -6135,6 +6170,11 @@ async def _export_by_source(req: "ExportRequest"):
     if bad:
         raise HTTPException(status_code=409, detail="Brak wyniku ze źródła „" + EXPORT_SOURCE_LABEL[req.source] + "”: " +
                             "; ".join(f"{n}: {w}" for n, w in sorted(bad.items())))
+    # stage Roto: corrections made after the last „Zapisz wynik” go into the export
+    from engine.roto import only_unsaved as roto_unsaved, write_run as roto_write
+    for n in sorted(rotos & needed):
+        if roto_unsaved(store, n):
+            runs[n] = await asyncio.get_running_loop().run_in_executor(None, lambda n=n: roto_write(store, n))
     # the mask 1+2 of the written objects: rebuilt when stale (stage 2 „Zastosuj poprawki” done on the way)
     from engine.stages import core_fix_state
     pipe = None
@@ -6814,6 +6854,7 @@ def _queue_worker(job: Dict[str, Any]) -> Dict[str, Any]:
     proj = data["shot_project"]
     m = proj.effective_manifest()
     frames = list(range(int(m["first"]), int(m["last"]) + 1))
+    _held_ready(proj)
     pipe = _pipeline_for(proj, None)
     pipe.run_core(job["object"], frames)
     _, rep, run_dir = pipe.finalize(job["object"], frames)
@@ -7245,11 +7286,37 @@ _r, _x = _make_exposure(STATE=STATE, when_idle=when_idle, refresh_manifest=lambd
 app.include_router(_r)
 del _r, _x
 
+# held frames of the shot (stop motion, user 2026-12-26): engine/held.py
+from api.held import make as _make_held   # noqa: E402
+_r, _x = _make_held(STATE=STATE)
+app.include_router(_r)
+del _r, _x
+
 # „Rdzeń z” / „Krawędź z”: beauty or backlit per object and phase (user 2026-12-21): engine/picture.py
 from api.picture import make as _make_picture   # noqa: E402
 _r, _x = _make_picture(STATE=STATE, object_edit=object_edit, objects=lambda: _objects(), plate_size=lambda: _plate_size())
 app.include_router(_r)
 del _r, _x
+
+# Stage Roto (user 2026-12-27, docs/PLAN_ROTO_KRZYWE.md): engine/roto.py
+from api.roto import make as _make_roto   # noqa: E402
+_r, _x = _make_roto(STATE=STATE, long_job=lambda *a, **k: long_job(*a, **k), object_edit=object_edit, objects=lambda: _objects(),
+                    shot_frames=lambda: _shot_frames(), plate_size=lambda: _plate_size(), proxy_scale=lambda: _proxy_scale(),
+                    require_stage=lambda *a: _require_stage(*a), pose=lambda: _roto_pose())
+app.include_router(_r)
+del _r, _x
+
+
+def _roto_pose():
+    """„Podziel na części ciała” of stage Roto: (frame -> the beauty as the models see it, (picture, matte) -> joints)."""
+    from engine import sapiens2
+    run = sapiens2.pose_runner()                      # RuntimeError with the Doctor's item when it cannot run
+    if not sapiens2.pose_cached():
+        raise RuntimeError(f"Brak wag {sapiens2.POSE_LABEL} – Doktor → „{run.doctor_item}”")
+    pipe = _pipeline()
+    pipe.release_comfy_gpu("sapiens2-pose")
+    return (lambda f: np.clip(np.asarray(pipe.loader.frame(f), np.float32), 0, 1)), run.joints
+
 
 # GPU memory forecast before a stage (2026-11-06, engine/vram_forecast.py): VideoMaMa run / frame preview vs the card
 from api.vram import make as _make_vram   # noqa: E402

@@ -1557,6 +1557,27 @@
   [
    "GET"
   ],
+  "/api/project/held",
+  "get_held"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/project/held/scan",
+  "scan_held"
+ ],
+ [
+  [
+   "PUT"
+  ],
+  "/api/project/held",
+  "put_held"
+ ],
+ [
+  [
+   "GET"
+  ],
   "/api/object/{name}/picture",
   "get_picture"
  ],
@@ -1566,6 +1587,97 @@
   ],
   "/api/object/{name}/picture",
   "put_picture"
+ ],
+ [
+  [
+   "GET"
+  ],
+  "/api/object/{name}/roto",
+  "get_roto"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/roto/convert",
+  "convert_roto"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/roto/save",
+  "save_roto"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/roto/export",
+  "export_roto"
+ ],
+ [
+  [
+   "PUT"
+  ],
+  "/api/object/{name}/roto",
+  "put_roto"
+ ],
+ [
+  [
+   "PUT"
+  ],
+  "/api/object/{name}/roto/shapes/{sid}",
+  "put_roto_shape"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/roto/shapes/{sid}/split",
+  "split_roto_shape"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/roto/unsplit",
+  "unsplit_roto"
+ ],
+ [
+  [
+   "GET"
+  ],
+  "/api/object/{name}/roto/curves/{frame}",
+  "get_roto_curves"
+ ],
+ [
+  [
+   "PUT"
+  ],
+  "/api/object/{name}/roto/shapes/{sid}/keys/{frame}",
+  "put_roto_key"
+ ],
+ [
+  [
+   "DELETE"
+  ],
+  "/api/object/{name}/roto/shapes/{sid}/keys/{frame}",
+  "delete_roto_key"
+ ],
+ [
+  [
+   "GET"
+  ],
+  "/api/object/{name}/roto/frame/{frame}",
+  "get_roto_frame"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/roto/live/{frame}",
+  "live_roto_frame"
  ],
  [
   [
@@ -1650,6 +1762,13 @@
   ],
   "/api/cleanup/anchors/linked/generate",
   "cleanup_anchor_generate_linked"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/cleanup/look",
+  "cleanup_look"
  ],
  [
   [

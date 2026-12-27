@@ -12,12 +12,19 @@
        layers: () => [{id, spline, color, dash, editable, label}],   // live objects - the editor edits spline in place
        onChange: (id, spline, final) => {},      // final = mouse released / key action (save / re-render then)
        enabled: () => true,                      // optional gate
+       events,                                   // element with the mouse events when `canvas` only shows the curves (the viewer
+                                                 //   below it): the editor claims a click only when it hits something
+       box: () => id,                            // a drag on the empty image draws a box and selects the points of this layer in it
+                                                 //   (Shift adds; Alt = the host's own drag); onSelect() = the selection changed
+       fixed: true,                              // the points are given (stage Roto): none inserted or deleted, undo is the host's;
+                                                 //   Ctrl + drag on the curve moves the whole shape
      });
      ed.draw(); ed.destroy(); ed.undo(); ed.redo(); ed.select(id, index);
 
    Mouse / keys (Nuke roto style):
      drag point                 move it (its handles go with it)
      Shift + drag point         soft move: neighbours follow with a smooth falloff (radius: Shift + wheel)
+     drag a selected point      with several selected (box / Shift + click): moves them all
      drag handle                move the tangent; the opposite one mirrors its direction unless the point is a cusp
      Alt + drag handle          break the tangent (point becomes a cusp)
      Ctrl + click point         toggle cusp / smooth (smooth = handles made collinear)
@@ -102,29 +109,38 @@
     constructor(o) {
       this.o = Object.assign({ enabled: () => true, onChange: () => {}, tol: 9, handleR: 4.5 }, o);
       this.sel = null;                        // {id, i}
+      this.many = new Set();                  // indices of the points selected on the layer sel.id (sel.i is one of them)
       this.drag = null;
       this.soft = 120;                        // soft-move radius, image px
       this.undoStack = []; this.redoStack = [];
-      const c = this.o.canvas;
+      const c = this.ev = this.o.events || this.o.canvas;
+      this.cap = c !== this.o.canvas;          // over somebody's canvas: before its own handlers
       this._md = e => this.mousedown(e); this._mm = e => this.mousemove(e); this._mu = e => this.mouseup(e);
       this._kd = e => this.keydown(e); this._wh = e => this.wheel(e);
-      c.addEventListener('mousedown', this._md);
+      c.addEventListener('mousedown', this._md, this.cap);
       window.addEventListener('mousemove', this._mm);
       window.addEventListener('mouseup', this._mu);
       window.addEventListener('keydown', this._kd);
-      c.addEventListener('wheel', this._wh, { passive: false });
+      c.addEventListener('wheel', this._wh, { passive: false, capture: this.cap });
     }
     destroy() {
-      const c = this.o.canvas;
-      c.removeEventListener('mousedown', this._md);
+      const c = this.ev;
+      c.removeEventListener('mousedown', this._md, this.cap);
       window.removeEventListener('mousemove', this._mm);
       window.removeEventListener('mouseup', this._mu);
       window.removeEventListener('keydown', this._kd);
-      c.removeEventListener('wheel', this._wh);
+      c.removeEventListener('wheel', this._wh, this.cap);
     }
     layers() { return (this.o.layers() || []).filter(l => l && l.spline); }
     layer(id) { return this.layers().find(l => l.id === id); }
-    select(id, i) { this.sel = id == null ? null : { id, i }; this.draw(); }
+    select(id, i) { this.pick(id, i == null || i < 0 ? [] : [i]); this.draw(); }
+    selected(id) { return this.sel && this.sel.id === id ? [...this.many].sort((a, b) => a - b) : []; }
+    pick(id, is) {                            // the selection = the points `is` of layer `id`
+      const was = this.sel && `${this.sel.id}:${[...this.many]}`;
+      this.many = new Set(is);
+      this.sel = is.length ? { id, i: is[is.length - 1] } : null;
+      if (this.o.onSelect && was !== (this.sel && `${this.sel.id}:${[...this.many]}`)) this.o.onSelect();
+    }
     evPos(e) { const r = this.o.canvas.getBoundingClientRect();
       const sx = (e.clientX - r.left) * this.o.canvas.width / r.width, sy = (e.clientY - r.top) * this.o.canvas.height / r.height;
       return { s: [sx, sy], img: this.o.toImage(sx, sy) }; }
@@ -159,14 +175,22 @@
     }
     mousedown(e) {
       if (e.button !== 0 || !this.o.enabled()) return;
-      const { s, img } = this.evPos(e), h = this.hit(s);
-      if (!h) { if (this.sel) { this.sel = null; this.draw(); } return; }
+      const { s, img } = this.evPos(e);
+      let h = this.hit(s);
+      if (h && this.o.fixed) h = e.ctrlKey || e.metaKey ? { type: 'all', id: h.id, i: -1 } : h.type === 'curve' ? null : h;   // Ctrl anywhere on the shape = move it whole
+      if (!h) {
+        const id = this.o.box && !(e.altKey || (window.mdAltHeld && window.mdAltHeld(e))) ? this.o.box() : null;
+        if (id == null || !this.layer(id)) { if (this.sel && !e.altKey) { this.pick(null, []); this.draw(); } return; }
+        e.preventDefault(); e.stopPropagation(); if (this.cap) { e.stopImmediatePropagation(); e.mdHandled = true; }
+        this.drag = { type: 'box', id, start: s, end: s, keep: e.shiftKey ? this.selected(id) : [] };
+        return;
+      }
       const l = this.layer(h.id);
-      e.preventDefault(); e.stopPropagation();
+      e.preventDefault(); e.stopPropagation(); if (this.cap) { e.stopImmediatePropagation(); e.mdHandled = true; }
       if (h.type === 'curve') {
         this.snapshot(h.id);
         const i = split(l.spline, h.par);
-        this.sel = { id: h.id, i }; this.changed(h.id, true);
+        this.pick(h.id, [i]); this.changed(h.id, true);
         this.drag = { type: 'point', id: h.id, i, start: img, orig: clone(l.spline), soft: false };
         return;
       }
@@ -174,24 +198,31 @@
         this.snapshot(h.id);
         const q = l.spline.pts[h.i];
         q.cusp = !q.cusp; if (!q.cusp) makeSmooth(q);
-        this.sel = { id: h.id, i: h.i }; this.changed(h.id, true); return;
+        this.pick(h.id, [h.i]); this.changed(h.id, true); return;
       }
       this.snapshot(h.id);
-      this.sel = { id: h.id, i: h.i };
-      this.drag = Object.assign({}, h, { start: img, orig: clone(l.spline), soft: h.type === 'point' && e.shiftKey, alt: e.altKey });
+      const group = h.type === 'point' && !e.shiftKey && this.selected(h.id).length > 1 && this.many.has(h.i);
+      const was = this.selected(h.id);
+      if (group || h.type === 'handle') this.sel = { id: h.id, i: h.i }; else this.pick(h.id, h.type === 'all' ? [] : [h.i]);
+      this.drag = Object.assign({}, h, { start: img, orig: clone(l.spline), soft: h.type === 'point' && e.shiftKey, alt: e.altKey, group, was });
       this.draw();
     }
     mousemove(e) {
       if (!this.drag) return;
+      if (this.drag.type === 'box') { this.drag.end = this.evPos(e).s; this.draw(); return; }
       const { img } = this.evPos(e), d = this.drag, l = this.layer(d.id);
       if (!l) return;
       const dv = sub(img, d.start), P = l.spline.pts, O = d.orig.pts;
-      if (d.type === 'point') {
+      if (this.o.fixed && !d.moved && len(sub(this.o.toScreen(img), this.o.toScreen(d.start))) < 3) return;   // a click is no edit
+      d.moved = true;
+      if (d.type === 'all') P.forEach((q, i) => { q.p = add(O[i].p, dv); });
+      else if (d.type === 'point') {
         if (d.soft) {                          // neighbours follow by distance along the original points
           const c = O[d.i].p;
           P.forEach((q, k) => { const r = len(sub(O[k].p, c)); let w = Math.max(0, 1 - r / this.soft); w = w * w * (3 - 2 * w);
             if (k === d.i) w = 1; q.p = add(O[k].p, mul(dv, w)); });
-        } else P[d.i].p = add(O[d.i].p, dv);
+        } else if (d.group) for (const i of this.many) P[i].p = add(O[i].p, dv);
+        else P[d.i].p = add(O[d.i].p, dv);
       } else {                                 // handle
         const q = P[d.i], o = O[d.i], other = d.kind === 'in' ? 'out' : 'in';
         q[d.kind] = add(o[d.kind], dv);
@@ -201,9 +232,22 @@
       }
       this.changed(d.id, false);
     }
-    mouseup() { if (!this.drag) return; const id = this.drag.id; this.drag = null; this.changed(id, true); }
+    mouseup() {
+      const d = this.drag; if (!d) return;
+      this.drag = null;
+      if (d.type === 'box') {
+        const l = this.layer(d.id), a = d.start, b = d.end, is = [];
+        if (l && Math.hypot(b[0] - a[0], b[1] - a[1]) > 4) l.spline.pts.forEach((q, i) => { const p = this.o.toScreen(q.p);
+          if (p[0] >= Math.min(a[0], b[0]) && p[0] <= Math.max(a[0], b[0]) && p[1] >= Math.min(a[1], b[1]) && p[1] <= Math.max(a[1], b[1])) is.push(i); });
+        this.pick(d.id, [...new Set([...d.keep, ...is])]); this.draw(); return;
+      }
+      if (this.o.box && d.type === 'point' && !d.moved) {                  // a click: Shift = in / out of the selection, else this point alone
+        this.pick(d.id, d.soft ? (d.was.includes(d.i) ? d.was.filter(i => i !== d.i) : [...d.was, d.i]) : [d.i]);
+      }
+      this.changed(d.id, true);
+    }
     keydown(e) {
-      if (!this.o.enabled()) return;
+      if (!this.o.enabled() || this.o.fixed) return;
       const tag = (e.target && e.target.tagName) || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
@@ -213,14 +257,14 @@
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.sel) {
         const l = this.layer(this.sel.id); if (!l || l.spline.pts.length <= 2) return;
         e.preventDefault(); this.snapshot(l.id);
-        l.spline.pts.splice(this.sel.i, 1); this.sel.i = Math.min(this.sel.i, l.spline.pts.length - 1);
+        l.spline.pts.splice(this.sel.i, 1); this.pick(l.id, [Math.min(this.sel.i, l.spline.pts.length - 1)]);
         this.changed(l.id, true);
       }
     }
     wheel(e) {
-      if (!e.shiftKey || !this.o.enabled()) return;
-      e.preventDefault();
-      this.soft = Math.max(10, Math.min(2000, this.soft * (e.deltaY > 0 ? 0.85 : 1.18)));
+      if (!e.shiftKey || !this.o.enabled() || (this.cap && !this.sel)) return;
+      e.preventDefault(); if (this.cap) e.stopImmediatePropagation();
+      this.soft = Math.max(10, Math.min(2000, this.soft * ((e.deltaY || e.deltaX) > 0 ? 0.85 : 1.18)));   // Shift turns the wheel sideways
       this.draw();
     }
     draw() {
@@ -239,8 +283,8 @@
         ctx.stroke(); ctx.setLineDash([]);
         if (l.editable === false) continue;
         l.spline.pts.forEach((q, i) => {
-          const p = ts(q.p), isSel = sel && this.sel.i === i, r = this.o.handleR;
-          if (isSel) for (const kind of ['in', 'out']) { if (len(q[kind]) < 1e-9) continue;
+          const p = ts(q.p), isSel = sel && (this.sel.i === i || this.many.has(i)), r = this.o.handleR;
+          if (isSel && this.many.size < 2) for (const kind of ['in', 'out']) { if (len(q[kind]) < 1e-9) continue;
             const h = ts(add(q.p, q[kind]));
             ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1;
             ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(h[0], h[1]); ctx.stroke();
@@ -257,6 +301,11 @@
         if (q) { const p = ts(q.p), e2 = ts(add(q.p, [this.soft, 0]));
           ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.setLineDash([4, 4]);
           ctx.beginPath(); ctx.arc(p[0], p[1], Math.abs(e2[0] - p[0]), 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+      }
+      if (this.drag && this.drag.type === 'box') {
+        const a = this.drag.start, b = this.drag.end;
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+        ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); ctx.setLineDash([]);
       }
       if (this.o.afterDraw) this.o.afterDraw(ctx);
     }

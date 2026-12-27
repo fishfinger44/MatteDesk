@@ -77,3 +77,8 @@ body.mode-repair .plate-bar { display: flex; }
 
 /* 🔧 Naprawa = the plates view: no object / phase bar (static/cleanup.js hilite) */
 body.mode-repair #stageBar, body.mode-repair #otherLayers, body.mode-repair #overlayStyle, body.mode-repair #hudMask { display: none !important; }
+
+/* held frames on the timeline (static/held.js): one block = frames with the same picture */
+.timeline-held { position: relative; height: 7px; margin: 0 1px 1px 1px; display: none; }
+.held-group { position: absolute; top: 0; height: 6px; box-sizing: border-box; border: 1px solid var(--text-muted); border-radius: 2px; background: rgba(255,255,255,.12); }
+.held-group.cur { border-color: var(--text-main); background: rgba(255,255,255,.32); }

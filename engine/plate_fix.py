@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from engine.plate_qa import frame_path, read_frame_linear
+from engine.plate_qa import frame_path, read_frame_linear, with_copies
 
 METHODS = ("mean", "flow", "gain", "keep")
 
@@ -59,8 +59,9 @@ def flow_interpolate(a: np.ndarray, b: np.ndarray, t: float = 0.5) -> np.ndarray
 
 
 def repair_frame(f: int, method: str, frames: Sequence[int], load: Callable[[int], Optional[np.ndarray]],
-                 ok: Optional[Callable[[int], bool]] = None) -> Tuple[Optional[np.ndarray], Dict[str, Any]]:
-    """Repaired BGR float frame (None for `keep`) + info. `ok(g)` = frame g is usable as a neighbour."""
+                 ok: Optional[Callable[[int], bool]] = None, at: Callable[[int], int] = int) -> Tuple[Optional[np.ndarray], Dict[str, Any]]:
+    """Repaired BGR float frame (None for `keep`) + info. `ok(g)` = frame g is usable as a neighbour; `at(g)` = its place in
+    time (held frames: the number of its picture, so a pose lies half-way between its neighbours however long they stand)."""
     if method not in METHODS:
         raise ValueError(f"metoda naprawy: {'|'.join(METHODS)}")
     if method == "keep":
@@ -86,10 +87,29 @@ def repair_frame(f: int, method: str, frames: Sequence[int], load: Callable[[int
     if a is None or b is None:
         return (a if a is not None else b).astype(np.float32), {"method": "copy", "neighbours": [p, q]}
     if method == "flow":
-        t = 0.5 if (q - f) == (f - p) else (f - p) / float(q - p)
+        t = _between(at(p), at(f), at(q))
         return flow_interpolate(a, b, t), {"method": "flow", "neighbours": [p, q], "t": round(t, 3)}
-    w = (f - p) / float(q - p)
+    w = _between(at(p), at(f), at(q))
     return ((1 - w) * a + w * b).astype(np.float32), {"method": "mean", "neighbours": [p, q], "t": round(w, 3)}
+
+
+def _between(p: int, f: int, q: int) -> float:
+    return (f - p) / float(q - p) if q != p else 0.5
+
+
+def repair_picture(f: int, methods: Dict[int, str], frames: Sequence[int], load: Callable[[int], Optional[np.ndarray]],
+                   ok: Callable[[int], bool], rep: Optional[Dict[str, Any]] = None) -> Tuple[Optional[np.ndarray], Dict[str, Any]]:
+    """repair_frame with the held frames of the plate QA report: a copy takes its picture – repaired when that one is."""
+    from engine.held import Pictures
+    r = ((rep or {}).get("copy_of") or {}).get(f)
+    if r is not None and methods.get(f) != "keep" and r not in methods:
+        img = load(r)
+        if img is not None:
+            return img.astype(np.float32), {"method": "copy", "neighbours": [r]}
+        r = None
+    r = f if r is None else r
+    img, info = repair_frame(r, methods[r], frames, load, ok, at=Pictures((rep or {}).get("held") or ()).of)
+    return img, info if r == f else {**info, "picture_of": r}
 
 
 def fixed_dir_for(pattern: str) -> Tuple[Path, str]:
@@ -102,12 +122,16 @@ def fixed_dir_for(pattern: str) -> Tuple[Path, str]:
 
 def write_fixed_plate(pattern: str, frames: Sequence[int], decisions: Dict[int, str], confirmed: bool,
                       progress: Optional[Callable[[str, int, int], None]] = None,
-                      ok_frames: Optional[Sequence[int]] = None) -> Dict[str, Any]:
-    """Write `<dir>_fix/`: repaired frames (decisions {frame: method}) in the source encoding, the rest hard-linked.
+                      ok_frames: Optional[Sequence[int]] = None, rep: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """`rep` = the plate QA report of `pattern` (held frames: the repair of a picture is written to its copies).
+    Write `<dir>_fix/`: repaired frames (decisions {frame: method}) in the source encoding, the rest hard-linked.
     Refuses without `confirmed` (returns the plan with the size estimate)."""
     frames = list(frames)
     new_dir, new_pattern = fixed_dir_for(pattern)
     to_fix = {int(f): m for f, m in decisions.items() if m in METHODS and m != "keep"}
+    copy_of = (rep or {}).get("copy_of") or {}
+    decided = {int(f) for f in decisions}
+    to_fix.update({c: to_fix[copy_of[c]] for c in with_copies(to_fix, rep) if c in frames and c not in decided})
     bad = set(to_fix)
     okset = set(ok_frames) if ok_frames is not None else set(frames) - bad
     src0 = frame_path(pattern, frames[0])
@@ -128,6 +152,7 @@ def write_fixed_plate(pattern: str, frames: Sequence[int], decisions: Dict[int, 
     t0 = time.time()
     done: Dict[int, Dict[str, Any]] = {}
     links = copies = 0
+    last: Optional[Tuple[int, Any, Any]] = None       # the last repaired picture: its copies follow at once
     for i, f in enumerate(frames):
         if progress:
             progress("Zapis plate'u _fix", i + 1, len(frames))
@@ -136,7 +161,10 @@ def write_fixed_plate(pattern: str, frames: Sequence[int], decisions: Dict[int, 
         if dst.exists():
             dst.unlink()
         if f in to_fix:
-            img, info = repair_frame(f, to_fix[f], frames, load, ok=lambda g: g in okset)
+            r = copy_of.get(f, f)
+            if last is None or last[0] != r or r not in to_fix:
+                last = (r, *repair_picture(f, to_fix, frames, load, lambda g: g in okset, rep))
+            _, img, info = last
             if img is None:
                 continue
             _write_like_source(src, dst, img, pattern, frames, f)
@@ -177,7 +205,7 @@ def estimate_seconds(pattern: str, frames: Sequence[int], to_fix: Dict[int, str]
 
 
 def preview_repair(pattern: str, frames: Sequence[int], f: int, method: str, side: int = 1280,
-                   flagged: Sequence[int] = ()) -> Optional[np.ndarray]:
+                   flagged: Sequence[int] = (), rep: Optional[Dict[str, Any]] = None) -> Optional[np.ndarray]:
     """Preview of the repair of frame `f` (BGR float, longest side <= `side`; `orig` = the source frame, None when
     missing). Computed on the downscaled neighbours – the written frame is computed at full resolution. Other flagged
     frames are not used as neighbours (same as the write)."""
@@ -192,7 +220,8 @@ def preview_repair(pattern: str, frames: Sequence[int], f: int, method: str, sid
     if method == "orig" or method == "keep":
         return load(f)
     bad = set(int(x) for x in flagged) - {f}
-    img, _ = repair_frame(f, method, frames, load, ok=lambda g: g not in bad and frame_path(pattern, g).exists())
+    dec = {int(k): v for k, v in ((rep or {}).get("decisions") or {}).items() if v != "keep"}
+    img, _ = repair_picture(f, {**dec, f: method}, frames, load, lambda g: g not in bad and frame_path(pattern, g).exists(), rep)
     return img
 
 

@@ -92,7 +92,8 @@ def make(*, STATE, _objects, _shot_frames, long_job):
         """Z26: control of damaged frames of a plate (missing / unreadable / NaN / size / exposure jump / image jump /
     duplicate) -> matte_desk/plate_qa/<plate>.json with per-frame measures, flagged frames and a suggested repair."""
         from engine.comfy_io import job_progress
-        from engine.plate_qa import analyze_plate, save_report, suggest_method
+        from engine import held
+        from engine.plate_qa import analyze_plate, is_still, save_report, suggest_method
         m = STATE.get("manifest") or {}
         pattern = (m.get("plates") or {}).get(req.plate)
         if not pattern:
@@ -104,7 +105,16 @@ def make(*, STATE, _objects, _shot_frames, long_job):
             frames = [f for f in frames if req.frames[0] <= f <= req.frames[1]]
         thr = load_defaults().get("plate_qa") or {}
         cb = lambda d, t: job_progress(f"Kontrola klatek: {req.plate}", d, t)
-        rep = await asyncio.get_running_loop().run_in_executor(None, lambda: analyze_plate(pattern, frames, thr, cb))
+
+        def run():
+            proj = STATE.get("shot_project")
+            groups = None
+            if proj is not None and not is_still(pattern):       # the held frames first: they are pictures, not damage
+                held.ensure(proj, step=lambda d, t: cb(d, t) or True)
+                s = held.summary(proj.data, proj.effective_manifest())
+                groups = s["groups"] if s["active"] else None
+            return analyze_plate(pattern, frames, thr, cb, groups)
+        rep = await asyncio.get_running_loop().run_in_executor(None, run)
         # a still plate has no neighbours to repair from
         rep["suggested"] = {str(f): "keep" if rep.get("still") else suggest_method(rep["frames"][f]) for f in rep["flagged"]}
         # re-check of the source of the `_fix` in use: the written decisions are the starting point (unchanged -> "fixed")
@@ -152,7 +162,7 @@ def make(*, STATE, _objects, _shot_frames, long_job):
         from fastapi.responses import Response
         from engine.ingest import tonemap_plate_to_display
         from engine.plate_fix import preview_repair
-        from engine.plate_qa import load_report
+        from engine.plate_qa import load_report, with_copies
         if not STATE.get("work_dir"):
             raise HTTPException(status_code=400, detail="Brak otwartego projektu")
         if method not in ("orig", "mean", "flow", "gain", "keep"):
@@ -162,9 +172,9 @@ def make(*, STATE, _objects, _shot_frames, long_job):
         if not pattern:
             raise HTTPException(status_code=404, detail=f"Brak plate'u {plate}")
         dec = {int(k): v for k, v in ((rp or {}).get("decisions") or {}).items()}
-        bad = [f for f in ((rp or {}).get("flagged") or []) if dec.get(int(f)) != "keep"]
+        bad = with_copies([f for f in ((rp or {}).get("flagged") or []) if dec.get(int(f)) != "keep"], rp)
         try:
-            img = preview_repair(pattern, _shot_frames(), frame, method, side=max(64, min(int(side), 2048)), flagged=bad)
+            img = preview_repair(pattern, _shot_frames(), frame, method, side=max(64, min(int(side), 2048)), flagged=bad, rep=rp)
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
         if img is None:
@@ -184,7 +194,7 @@ def make(*, STATE, _objects, _shot_frames, long_job):
         from engine.comfy_io import job_progress
         from engine.plate_fix import write_fixed_plate
         import time as _time
-        from engine.plate_qa import _norm, load_report, save_decisions
+        from engine.plate_qa import _norm, load_report, save_decisions, with_copies
         m = STATE.get("manifest") or {}
         current = (m.get("plates") or {}).get(req.plate)
         if not current:
@@ -196,6 +206,8 @@ def make(*, STATE, _objects, _shot_frames, long_job):
         if bad:
             raise HTTPException(status_code=400, detail="metoda naprawy: mean | flow | gain | keep")
         repairs = {f: v for f, v in decisions.items() if v != "keep"}
+        rp = load_report(Path(STATE["work_dir"]), req.plate)
+        rp = rp if rp is not None and _norm(rp.get("pattern")) == _norm(pattern) else None
         if not repairs and _norm(pattern) == _norm(current):
             raise HTTPException(status_code=400, detail="brak klatek do naprawy (same „zostaw”) – nic do zapisu")
         if not repairs:
@@ -210,7 +222,7 @@ def make(*, STATE, _objects, _shot_frames, long_job):
             cb = lambda label, d, t: job_progress(label, d, t)
             try:
                 res = await asyncio.get_running_loop().run_in_executor(
-                    None, lambda: write_fixed_plate(pattern, frames, decisions, req.confirmed, cb))
+                    None, lambda: write_fixed_plate(pattern, frames, decisions, req.confirmed, cb, rep=rp))
             except (ValueError, FileNotFoundError, FileExistsError, OSError) as e:
                 raise HTTPException(status_code=409, detail=str(e))
             if not res.get("success"):
@@ -227,7 +239,7 @@ def make(*, STATE, _objects, _shot_frames, long_job):
                                  "decisions": {str(k): v for k, v in decisions.items()}}
             # objects computed from this plate before the change are "do przeliczenia" (engine/stages.py, plate_changed)
             proj.data.setdefault("plate_changed", {})[req.plate] = {"at": _time.time(),
-                                                                   "frames": sorted(int(f) for f in (repairs or decisions))}
+                                                                   "frames": with_copies(repairs or decisions, rp)}
             proj.save()
             STATE["manifest"] = proj.effective_manifest()
             STATE["project"] = proj.to_dict()
@@ -239,8 +251,7 @@ def make(*, STATE, _objects, _shot_frames, long_job):
             from engine.stages import plate_stale_objects
             stale = plate_stale_objects(_objects(), Path(STATE["work_dir"]), req.plate)
         # the decisions sent (CLI / UI) become the report's decisions of that source
-        rp = load_report(Path(STATE["work_dir"]), req.plate)
-        if rp is not None and _norm(rp.get("pattern")) == _norm(pattern):
+        if rp is not None:
             flagged = {int(f) for f in rp.get("flagged") or []}
             save_decisions(Path(STATE["work_dir"]), req.plate, {str(f): v for f, v in decisions.items() if f in flagged})
         return {"success": True, "plate": req.plate, **{k: v for k, v in res.items() if k != "repaired"},

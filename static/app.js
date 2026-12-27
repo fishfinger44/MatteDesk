@@ -17,6 +17,7 @@ const DOCTOR_ACTIONS = {
     install_vitmatte: ['vitmatte', 'Wymagane teraz: NIE – silnik ViTMatte (krawędź) (wagi tylko niekomercyjne); bez niego krawędź ViTMatte liczy BiRefNet_HR-matting / Lucida. Pobiera wagi ViTMatte (hustvl/vitmatte-base-composition-1k, ~390 MB) do cache Hugging Face; transformers doinstaluje w Pythonie ComfyUI tylko, jeśli ich brak. ViTMatte liczy się potem na GPU w Pythonie ComfyUI.'],
     install_birefnet: ['birefnet', 'Wymagane teraz: TAK – silnik krawędzi ViTMatte (wagi MIT, do pracy komercyjnej; zostaje, gdy ViTMatte jest usunięty). Pobiera BiRefNet_HR-matting (444 MB) i Lucida (885 MB) do cache Hugging Face; timm (~3 MB, czasem kornia / einops) doinstaluje w Pythonie ComfyUI tylko, jeśli ich brak – PyTorch ComfyUI bez zmian.'],
     install_sapiens2: ['sapiens2', 'Wymagane teraz: NIE – opcjonalny przycisk „Zaproponuj pas (Sapiens2)” przy punktach pasa (tylko ludzie). Pobiera wagi Sapiens2-seg-0.4B (1,63 GB) do cache Hugging Face; potrzebuje transformers ≥ 5 w Pythonie ComfyUI (Doktor go nie aktualizuje). Licencja Sapiens2 License (Meta): komercyjnie OK, zakaz nadzoru / biometrii / deepfake.'],
+    install_sapiens2_pose: ['sapiens2_pose', 'Wymagane teraz: NIE – opcjonalne „Podziel na części ciała” w Roto (tylko ludzie). Pobiera wagi Sapiens2-pose-0.4B (1,63 GB) do cache Hugging Face; potrzebuje transformers ≥ 5 w Pythonie ComfyUI (Doktor go nie aktualizuje). Licencja Sapiens2 License (Meta): komercyjnie OK, zakaz nadzoru / biometrii / deepfake.'],
     install_sam3: ['sam3','Pobiera wagi SAM 3.1 (sam3.1_multiplex_fp16.safetensors, ~1,7 GB) z huggingface.co/Comfy-Org/sam3.1 do models/checkpoints.'],
     install_matanyone2_weights: ['matanyone2_weights', 'Pobiera wagi MatAnyone2 (matanyone2.pth, ~135 MB) z github.com/pq-yang/MatAnyone2 do models/matanyone2.'],
     install_matanyone2_node: ['matanyone2_node', 'Klonuje węzeł ComfyUI-MatAnyone2 (github.com/spiritform/comfy-matanyone2) do custom_nodes ComfyUI (jeśli go nie ma), instaluje jego wymagania i uruchamia jego install.py w Pythonie ComfyUI (pakiet matanyone2 z GitHub pq-yang/MatAnyone2, hydra-core, thinplate; kilka MB, PyTorch bez zmian).'],
@@ -29,7 +30,7 @@ const DOCTOR_ACTIONS = {
     install_flux3_klein: ['flux3_klein', 'Wymagane teraz: nie – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „FLUX 3 Image Klein + LoRA Restore”; bez niego zostaje LaMa). Pobiera ok. 20,3 GB: model flux3-image-klein-bf16 11,1 GB → models/diffusion_models, koder qwen3vl_4b_bf16 8,9 GB → models/text_encoders, VAE flux2-vae 0,34 GB → models/vae, z huggingface.co/black-forest-labs/flux-3-image-klein-comfy (przerwane pobieranie wznawia się). Repozytorium „gated”: wymaga logowania do Hugging Face („hf auth login”) i akceptacji dostępu na stronie modelu. Wymaga ComfyUI ≥ 0.41.'],
     install_klein_restore_lora: ['klein_restore_lora', 'Wymagane teraz: nie – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „FLUX 3 Image Klein + LoRA Restore”). Pobiera LoRA Restore dla FLUX 3 Image Klein (flux-3-image-klein-restore.safetensors, 161 MB) z huggingface.co/ausboss/FLUX-3-Image-Klein-Restore-LoRA do models/loras.'],
     install_prompt_assist: ['prompt_assist', 'Wymagane teraz: nie – tylko „✨ Popraw opis” w palecie Inpaint (C1): lokalny asystent tłumaczy opis na angielski i przepisuje go według zasad MiniMax-H3 / Wan 2.2 Fun VACE / Qwen-Image-2.1, patrząc na klatkę z zaznaczonym obiektem. Pobiera 8,9 GB (Qwen/Qwen3-VL-4B-Instruct, bf16) z huggingface.co do models/LLM/Qwen3-VL-4B-Instruct (przerwane pobieranie wznawia się). Liczy w Pythonie ComfyUI, model wyładowywany po 3 min bezczynności. Licencja Apache-2.0. Restart ComfyUI niepotrzebny.'],
-    install_qwen21: ['qwen21', 'Wymagane teraz: nie – tylko dogenerowanie klucza w trybie Czyszczenie (silnik „Qwen-Image-2.1”, zalecany do usuwania obiektu z dużych obszarów; bez niego zostają LaMa i FLUX 3 Image Klein + LoRA Restore). Pobiera ok. 17,3 GB: model qwen_image_2.1_int8_convrot 7,3 GB → models/diffusion_models, koder qwen3vl_8b_int8_convrot 9,4 GB → models/text_encoders, VAE qwen_image_2.1_vae_bf16 0,68 GB → models/vae, z huggingface.co/Comfy-Org/Qwen-Image-2.1 (przerwane pobieranie wznawia się). Licencja Qwen Research License – tylko niekomercyjnie.'],
+    install_qwen21: ['qwen21', 'Wymagane teraz: nie – automatyczne kotwice wyglądu w Inpaint („Usuń” bez niego liczy bez kotwic, „Zastąp” go potrzebuje) i dogenerowanie klucza w Czyszczeniu 3D. Pobiera ok. 17,3 GB: model qwen_image_2.1_int8_convrot 7,3 GB → models/diffusion_models, koder qwen3vl_8b_int8_convrot 9,4 GB → models/text_encoders, VAE qwen_image_2.1_vae_bf16 0,68 GB → models/vae, z huggingface.co/Comfy-Org/Qwen-Image-2.1 (przerwane pobieranie wznawia się). Licencja Qwen Research License – tylko niekomercyjnie.'],
     install_colmap: ['colmap', 'Wymagane teraz: nie – przyszłe liczenie kamery 3D w trybie Czyszczenie (COLMAP + CoTracker3). Pobiera oficjalną paczkę COLMAP 4.2.1 z CUDA (colmap-x64-windows-cuda.zip, ok. 415 MB) z github.com/colmap/colmap, sprawdza sumę SHA-256 i rozpakowuje do bin/colmap MatteDesk.'],
     install_comfy_update: ['comfy_update', 'Aktualizuje ComfyUI z gita: zapamiętuje obecną wersję (do cofnięcia), git pull (tylko szybkie przewinięcie – przy lokalnych zmianach nic nie robi), instaluje zależności ComfyUI z przypiętym PyTorchem (CUDA bez zmian). Potem restart ComfyUI. Węzły dodatkowe mogą wymagać aktualizacji – Doktor pokaże, które się nie ładują; „Cofnij aktualizację ComfyUI” wraca do poprzedniej wersji.'],
     install_comfy_rollback: ['comfy_rollback', 'Cofa ComfyUI do wersji zapamiętanej przed aktualizacją (git reset --keep) i instaluje jej zależności z przypiętym PyTorchem. Potem restart ComfyUI.'],
@@ -246,31 +247,8 @@ class MatteDeskViewer {
   }
 
   initEvents() {
-    window.addEventListener('resize', () => {
-      this.resizeCanvas();
-      if (this.canvas.width > 0 && this.canvas.height > 0) {
-        this.fitToScreen();
-      }
-      this.render();
-    });
-
-    if (window.ResizeObserver && this.canvasWrapper) {
-      const ro = new ResizeObserver(() => {
-        const prevW = this.canvas.width;
-        const prevH = this.canvas.height;
-        this.resizeCanvas();
-        if (this.canvas.width > 0 && this.canvas.height > 0) {
-          if (!this.hasInitialFit && this.hasFrame(this.currentFrame)) {
-            this.fitToScreen();
-          } else if (prevW !== this.canvas.width || prevH !== this.canvas.height) {
-            this.fitToScreen();
-          } else {
-            this.render();
-          }
-        }
-      });
-      ro.observe(this.canvasWrapper);
-    }
+    window.addEventListener('resize', () => this.onViewResize());
+    if (window.ResizeObserver && this.canvasWrapper) new ResizeObserver(() => this.onViewResize()).observe(this.canvasWrapper);
 
     // Plate selector
     if (this.plateSelect) {
@@ -1844,6 +1822,23 @@ class MatteDeskViewer {
     return c;
   }
 
+  // The viewer changed size (window, a panel, a lane that appeared under the image). A view that is still the fitted one
+  // is fitted again; a view the user zoomed / panned keeps its zoom and stays where it is on the screen (user report
+  // 2026-12-23: the first stroke / point of a frame adds a lane, the canvas shrank a little and the zoom was lost).
+  onViewResize() {
+    const c = this.canvas, w = c.width, h = c.height, was = this.viewPos;
+    const f = this.fitView, own = f && (this.zoom !== f.zoom || this.panX !== f.panX || this.panY !== f.panY);
+    this.resizeCanvas();
+    if (!(c.width > 0 && c.height > 0)) return;
+    const r = this.canvasWrapper.getBoundingClientRect();
+    this.viewPos = { left: r.left, top: r.top };
+    if (own) {
+      if (was) { this.panX += was.left - r.left; this.panY += was.top - r.top; }
+      this.render();
+    } else if (w !== c.width || h !== c.height || (!this.hasInitialFit && this.hasFrame(this.currentFrame))) this.fitToScreen();
+    else this.render();
+  }
+
   fitToScreen() {
     this.resizeCanvas();
     const canvasW = this.canvas.width;
@@ -1864,6 +1859,7 @@ class MatteDeskViewer {
     this.panY = Math.round((canvasH - imgH * scale) / 2);
 
     this.hasInitialFit = true;
+    this.fitView = { zoom: this.zoom, panX: this.panX, panY: this.panY };
     this.hudZoom.textContent = `Zoom: ${Math.round(this.zoom * 100)}%`;
     this.render();
   }
@@ -2076,7 +2072,7 @@ class MatteDeskViewer {
   showInstallResults(results) {
     const names = { nodes: 'Węzły MatteDesk (PlateMatte, MatAnyone2-Keyframes)', matanyone2_node: 'Węzeł ComfyUI-MatAnyone2',
       inpaint_nodes: 'Węzły inpaint (LaMa)', depthcrafter_nodes: 'Węzły DepthCrafter', vhs_nodes: 'Węzły VideoHelperSuite', sam3: 'Wagi SAM3.1', matanyone2_weights: 'Wagi MatAnyone2', lama: 'Wagi LaMa',
-      cotracker: 'CoTracker3', vitmatte: 'ViTMatte', birefnet: 'BiRefNet_HR-matting / Lucida', sapiens2: 'Sapiens2-seg-0.4B', ltx: 'Modele LTX-2.5 Alpha-Gen', videomama: 'VideoMaMa (węzeł + wagi)', restart_comfy: 'Restart ComfyUI' };
+      cotracker: 'CoTracker3', vitmatte: 'ViTMatte', birefnet: 'BiRefNet_HR-matting / Lucida', sapiens2: 'Sapiens2-seg-0.4B', sapiens2_pose: 'Sapiens2-pose-0.4B', ltx: 'Modele LTX-2.5 Alpha-Gen', videomama: 'VideoMaMa (węzeł + wagi)', restart_comfy: 'Restart ComfyUI' };
     const allOk = results.every((r) => r.ok);
     const needsRestart = results.some((r) => r.ok && ['nodes', 'matanyone2_node', 'inpaint_nodes', 'depthcrafter_nodes', 'vhs_nodes', 'videomama'].includes(r.what));
     const rows = results.map((r) => {
@@ -2257,7 +2253,7 @@ class MatteDeskViewer {
         // not items only waiting for a ComfyUI restart
         // LTX-2.5: optional stage 6, ~40 GB behind a Hugging Face login -> only its own button
         // Cleanup 3D (2026-11-09): FLUX 3 Image Klein (~20 GB, gated), its LoRA Restore and COLMAP – optional, own buttons only
-        const notInBatch = ['ltx', 'videomama', 'vitmatte', 'sapiens2', 'flux3_klein', 'klein_restore_lora', 'qwen21', 'colmap', 'seedvr2', 'void', 'vace', 'vace_lightning', 'ltx_inpaint', 'comfy_update', 'comfy_rollback', 'prompt_assist'];   // BiRefNet required, ViTMatte optional (2026-10-23)
+        const notInBatch = ['ltx', 'videomama', 'vitmatte', 'sapiens2', 'sapiens2_pose', 'flux3_klein', 'klein_restore_lora', 'qwen21', 'colmap', 'seedvr2', 'void', 'vace', 'vace_lightning', 'ltx_inpaint', 'comfy_update', 'comfy_rollback', 'prompt_assist'];   // BiRefNet required, ViTMatte optional (2026-10-23)
         // GPU memory on THIS card (engine/vram_fit.py, user 2026-11-10): spill / unstable / does not fit – shown in the
         // row and in the install question; a model that does not fit never goes into "Zainstaluj wszystkie"
         const vr = it.vram && it.vram.level !== 'ok' ? it.vram : null;

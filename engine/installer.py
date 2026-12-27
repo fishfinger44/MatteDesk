@@ -1128,12 +1128,13 @@ def install_vitmatte(cfg: Dict[str, Any], run: Callable[..., Any] = subprocess.r
     return {"success": True, "log": log, "model": mid}
 
 
-def install_sapiens2(cfg: Dict[str, Any], run: Callable[..., Any] = subprocess.run, python: Optional[str] = None
-                     ) -> Dict[str, Any]:
-    """Sapiens2-seg-0.4B (optional „Zaproponuj pas”, Sapiens2 License) in ComfyUI's Python (engine/sapiens2_worker.py):
+def install_sapiens2(cfg: Dict[str, Any], run: Callable[..., Any] = subprocess.run, python: Optional[str] = None,
+                     pose: bool = False) -> Dict[str, Any]:
+    """Sapiens2-seg-0.4B (optional „Zaproponuj pas”) or, `pose`, Sapiens2-pose-0.4B (Roto „Podziel na części ciała”; Sapiens2 License) in ComfyUI's Python (engine/sapiens2_worker.py):
     needs transformers with Sapiens2 (5.x) there – never upgraded here (it could break other nodes); the weights go into
     the Hugging Face cache (1.63 GB)."""
     from engine import sapiens2
+    model = sapiens2.POSE_MODEL if pose else sapiens2.DEFAULT_MODEL
     log: List[str] = []
     py = python or (str(comfy_python(cfg)) if comfy_python(cfg) else "")
     if not py:
@@ -1142,9 +1143,9 @@ def install_sapiens2(cfg: Dict[str, Any], run: Callable[..., Any] = subprocess.r
     if r.returncode != 0:
         return {"success": False, "log": ["W Pythonie ComfyUI brak transformers z Sapiens2 (potrzebny transformers ≥ 5) – Doktor "
                                           "go nie aktualizuje (mógłby zepsuć inne węzły). Zaktualizuj ComfyUI."]}
-    _step(f"wagi {sapiens2.DEFAULT_MODEL} (cache Hugging Face, 1,63 GB)")
-    r = run([py, "-I", str(sapiens2.WORKER), "--download", sapiens2.DEFAULT_MODEL], capture_output=True, text=True)
-    log.append(f"wagi {sapiens2.DEFAULT_MODEL} -> {'pobrane' if r.returncode == 0 else 'BŁĄD, kod ' + str(r.returncode)}")
+    _step(f"wagi {model} (cache Hugging Face, 1,63 GB)")
+    r = run([py, "-I", str(sapiens2.WORKER), "--download", model], capture_output=True, text=True)
+    log.append(f"wagi {model} -> {'pobrane' if r.returncode == 0 else 'BŁĄD, kod ' + str(r.returncode)}")
     if r.returncode:
         _log_failure(r, log)
         return {"success": False, "log": log}

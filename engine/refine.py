@@ -931,11 +931,12 @@ def write_run_json(run_dir: Path, rj: Dict[str, Any]) -> None:
     write_json(Path(run_dir) / "run.json", out, indent=2, ensure_ascii=False)
 
 
-def contiguous_chunks(frames: Sequence[int]) -> List[List[int]]:
-    """Frames split where they are not consecutive (gaps = the object outside its life range)."""
+def contiguous_chunks(frames: Sequence[int], number: Callable[[int], int] = int) -> List[List[int]]:
+    """Frames split where they are not consecutive (gaps = the object outside its life range). `number` = the picture's
+    number (engine/held.Pictures.of): with held frames left out, neighbouring pictures are still consecutive."""
     out: List[List[int]] = []
     for f in frames:
-        if out and f == out[-1][-1] + 1:
+        if out and number(f) == number(out[-1][-1]) + 1:
             out[-1].append(f)
         else:
             out.append([f])
@@ -956,6 +957,7 @@ class Finalizer:
         # extra MatAnyone anchors (frame -> mask), not keys anywhere else (band, hardness): the key frames of the
         # stage-2 brush corrections with the mask 1+2 there (pipeline._brush_anchors, 2026-10-15)
         self.extra_anchors: Dict[int, np.ndarray] = {}
+        self.number: Callable[[int], int] = int     # engine/held.Pictures.of when only the different frames are computed
         self._ma_extra: Optional[Dict[str, Any]] = None
         self._soft_ok: Optional[bool] = None
         self.io_mode = io_mode
@@ -1323,7 +1325,7 @@ class Finalizer:
         if edge_mode == "matanyone" and segs:
             rep.ma_node = dict(self.ma_extra())
             if smode == "auto":
-                first_seg_frames = contiguous_chunks([f for f in frames if segs[0].first <= f <= segs[0].last])[0]
+                first_seg_frames = contiguous_chunks([f for f in frames if segs[0].first <= f <= segs[0].last], self.number)[0]
                 t = time.perf_counter()
                 scale = self.probe_scale(segs[0], first_seg_frames, core, keys, start, rep)
                 _tick(tm, "model_probe", t)
@@ -1346,7 +1348,7 @@ class Finalizer:
             sf = seg_frames(seg)
             # object life range: frames with a gap (object invisible) -> one video per contiguous piece (one piece =
             # the segment's frames, as before)
-            chunks = contiguous_chunks(sf)
+            chunks = contiguous_chunks(sf, self.number)
             soft: Dict[int, np.ndarray] = {}
             if edge_mode == "backlit":
                 for ch in chunks:
@@ -1366,7 +1368,7 @@ class Finalizer:
             _n, seg = item
             t = time.perf_counter()
             out = [self._ma_prepare(seg, ch, core, keys, start, scale, "final" if ci == 0 else f"final{ci}", soft=soft_in)
-                   for ci, ch in enumerate(contiguous_chunks(seg_frames(seg)))]
+                   for ci, ch in enumerate(contiguous_chunks(seg_frames(seg), self.number))]
             _tick(tm, "model_inputs_threads", t)
             return out
 

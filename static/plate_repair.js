@@ -129,7 +129,7 @@
     const on = repairOn(k);
     if (k !== 'depth' && !on) {
       rows = `<div class="pr-row pr-note">Wyłączona – najpierw obejrzyj plate na proxy po otwarciu projektu. Naprawę włączysz tu albo później w zakładce <b>🔧 Naprawa</b>.</div>`;
-      if (k === 'beauty') rows += optRow(k, 'proxy', opts.proxy, steps) + profileRow(open);
+      if (k === 'beauty') rows += optRow(k, 'proxy', opts.proxy, steps) + profileRow(open) + window.MD_HELD.row(open);
     } else if (k === 'depth') {
       if (val) rows = `<div class="pr-row"><span class="pr-step pr-step-done">✓ gotowa mapa – używana, nic do liczenia</span></div>`;
       else {
@@ -146,7 +146,7 @@
       if (k === 'beauty') {
         rows += optRow(k, 'camera', opts.camera, steps);
         rows += optRow(k, 'proxy', opts.proxy, steps);
-        rows += profileRow(open);
+        rows += profileRow(open) + window.MD_HELD.row(open);
       }
     }
     const waitQa = steps.fix && steps.fix.state === 'wait';
@@ -209,6 +209,7 @@
       } catch (e) { window.UI.toast(`Profil koloru: ${e.message}`, 6000); }
       render('beauty');
     });
+    if (k === 'beauty') window.MD_HELD.wireRow(box, isOpenProject());
     const run = box.querySelector('.pr-run');
     if (run) run.addEventListener('click', () => runChain([k]));
     const rv = box.querySelector('.pr-review');
@@ -305,6 +306,8 @@
     commit = { work: norm(($('workDirInput') || {}).value), opts, denoise: pendingDenoise, at: Date.now() };
     goRepair = KINDS.find((k) => k !== 'depth' && want[k] && plateValue(k)) || null;
     commit.repair = !!goRepair; held = null; released = false;
+    const work = commit.work;
+    window.MD_HELD.dialogCommit(() => norm((V() || {}).currentWorkDir) === work);
   }
   // A new project without repair (user request 2026-12-15): the first frame is rendered on demand, then „＋ Nowy obiekt”,
   // then SAM 3.1 on it – only after that the rest of the proxies, in the background (POST /api/project/proxy_background:
@@ -358,6 +361,7 @@
       const on = dialogOpen();
       if (on && !wasOpen) {
         if (!isOpenProject()) KINDS.forEach((k) => { delete want[k]; });   // every new dialog starts with repair off
+        window.MD_HELD.dialogOpened();
         refresh(); loadProfile();
       }
       wasOpen = on;
@@ -365,6 +369,7 @@
     }, 700);
     setInterval(() => { if (dialogOpen() && chain && chain.running) refresh(); }, 2500);
     window.addEventListener('md-project', () => { applyCommit().finally(() => { refresh(); loadProfile(); }); });
+    window.addEventListener('md-held', () => { if (dialogOpen() && isOpenProject()) render('beauty'); });
     window.addEventListener('matte-job-finished', () => { if (dialogOpen()) refresh(); });
     window.addEventListener('md-plates-updated', () => { if (dialogOpen()) refresh(); });
   }
