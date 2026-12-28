@@ -331,6 +331,37 @@ def similarity(a: np.ndarray, b: np.ndarray, iters: int = 8) -> complex:
     return complex(m) if abs(m) > 0.05 else 1 + 0j
 
 
+def insert_point(th: np.ndarray, i: int, t: float) -> np.ndarray:
+    """(..., P, 3, 2) -> P + 1 points: a new one after point `i`, at the part `t` of its arc; the curve stays the same (de
+    Casteljau). Linear, so corrections kept as offsets are cut the same way."""
+    j, mix = (i + 1) % th.shape[-3], lambda a, b: a + (b - a) * t
+    a, b, c = mix(th[..., i, 0, :], th[..., i, 2, :]), mix(th[..., i, 2, :], th[..., j, 1, :]), mix(th[..., j, 1, :], th[..., j, 0, :])
+    d, e = mix(a, b), mix(b, c)
+    out = th.astype(np.float64).copy()
+    out[..., i, 2, :], out[..., j, 1, :] = a, c
+    return np.insert(out, i + 1, np.stack([mix(d, e), d, e], -2), axis=-3)
+
+
+def drop_part(th: np.ndarray, i: int) -> float:
+    """Where on the joined arc point `i` of (T, P, 3, 2) stood: one number for all frames, so the joining is linear."""
+    p = th[:, i, 0]
+    a, b = np.linalg.norm(th[:, i, 1] - p, axis=-1), np.linalg.norm(th[:, i, 2] - p, axis=-1)
+    if np.median(np.minimum(a, b)) < 0.5:                 # a corner without tangents: the distances to the neighbours
+        a, b = (np.linalg.norm(th[:, k % th.shape[1], 0] - p, axis=-1) for k in (i - 1, i + 1))
+    return float(np.clip(np.median(a / np.maximum(a + b, 1e-6)), 0.2, 0.8))
+
+
+def drop_point(th: np.ndarray, i: int, t: float) -> np.ndarray:
+    """(..., P, 3, 2) without point `i`: the neighbours keep the directions of their tangents, which grow over the joined arc
+    (the exact opposite of insert_point)."""
+    P = th.shape[-3]
+    a, b = (i - 1) % P, (i + 1) % P
+    out = th.astype(np.float64).copy()
+    out[..., a, 2, :] = out[..., a, 0, :] + (out[..., a, 2, :] - out[..., a, 0, :]) / t
+    out[..., b, 1, :] = out[..., b, 0, :] + (out[..., b, 1, :] - out[..., b, 0, :]) / (1 - t)
+    return np.delete(out, i, axis=-3)
+
+
 def turn(d: np.ndarray, m: complex) -> np.ndarray:
     """Offsets (..., 2) turned and scaled by m."""
     z = (d[..., 0] + 1j * d[..., 1]) * m

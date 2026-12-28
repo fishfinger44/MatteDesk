@@ -10,7 +10,7 @@ Repair the plates once. Generate alpha mattes for multiple objects – the tool 
 
 `SAM3.1` · `CoTracker3` · `MatAnyone2` · `VideoMaMa` · `BiRefNet / ViTMatte` · `Sapiens2` · `LTX 2.5 Alpha Gen` · `ComfyUI` · `Nuke / After Effects` · `Agent API + CLI` · `100% local, no cloud, no LLM required`
 
-[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download%20for%20Windows-installer-e8a33d?style=for-the-badge)](https://github.com/fishfinger44/MatteDesk/releases/download/v0.73/MatteDesk-0.73-setup.exe)
+[![Download for Windows](https://img.shields.io/badge/%E2%AC%87%20Download%20for%20Windows-installer-e8a33d?style=for-the-badge)](https://github.com/fishfinger44/MatteDesk/releases/download/v0.74/MatteDesk-0.74-setup.exe)
 
 Windows 10 / 11 · NVIDIA GPU (CUDA): **12 GB VRAM minimum, 24 GB recommended** (stage 7 LTX-2.5 needs 24 GB + 64 GB RAM) · the button downloads the installer – all versions: [Releases](https://github.com/fishfinger44/MatteDesk/releases/latest) – the green **Code → Download ZIP** button gives the source code only (see [INSTALL_WINDOWS.txt](INSTALL_WINDOWS.txt))
 
@@ -154,7 +154,7 @@ The `_fix` sequence is a complete, repaired RGB plate – read it directly in Nu
 - **LTX-2.5 Alpha-Gen** (optional) – generative alpha for semi-transparent and thin things,
 - **Final Touch** – manual alpha fixes on any version before export: brush (add / remove / erase, frame by frame), black / white /
   gamma, erode, blur and motion blur measured from the plate motion,
-- **Roto (beta)** – turns a finished matte into a few Bézier shapes that follow it through the shot; corrections in key frames, body parts and
+- **Roto (beta)** – turns a finished matte into a few Bézier shapes that follow it through the shot; corrections in key frames or a range of frames, curve tools, body parts and
   fingers as separate shapes (people only), export to Nuke, After Effects and Resolve (Fusion). New and little tested on real shots; the After
   Effects and Resolve exports have not been opened in those programs yet
 - **"👁 Preview frames"** in the model stages – a few frames around the current one before the long run on the whole shot,

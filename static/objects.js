@@ -276,11 +276,24 @@
       if (edgeMenu) tab.querySelector('.stage-menu').addEventListener('click', (e) => { e.stopPropagation(); openEdgeEngineMenu(tab); });
       grp.appendChild(tab);
     }
-    // the tab row starts under its phase (the bar wraps it into a second row, css/v4_a3_cutout.css)
-    requestAnimationFrame(() => {
-      const li = document.querySelector(`#stageList .phase-item[data-phase="${p.id}"]`);
-      if (li) box.style.paddingLeft = `${Math.max(8, li.getBoundingClientRect().left - box.getBoundingClientRect().left)}px`;
-    });
+    requestAnimationFrame(placeStageTabs);
+    if (!tabsWatch && window.ResizeObserver) {
+      tabsWatch = new ResizeObserver(placeStageTabs);
+      for (const id of ['stageObjectBox', 'stageList', 'stageBar']) if ($(id)) tabsWatch.observe($(id));
+    }
+  }
+  // the tab row starts under its phase (the bar wraps it into a second row, css/v4_a3_cutout.css). The phases move after
+  // the bar is drawn: „Krawędź z: Beauty | Backlit” (picture.js) comes and goes a moment later, a long object name, the
+  // window width – so the row follows every size change of the bar (user report 2026-12-28: Edge → Fixes with a backlit)
+  let tabsWatch = null;
+  function placeStageTabs() {
+    const box = $('stageTabs'), grp = box && box.querySelector('.phase-tabs');
+    const li = grp && document.querySelector(`#stageList .phase-item[data-phase="${grp.dataset.phase}"]`);
+    if (!li) return;
+    const x = li.getBoundingClientRect().left - box.getBoundingClientRect().left;
+    const at = Math.max(8, Math.min(x, box.clientWidth - grp.offsetWidth - 16));   // a narrow window: never cut at the right edge
+    box.style.paddingLeft = `${at}px`;
+    grp.style.setProperty('--phase-dx', `${Math.max(0, x - at)}px`);   // the connector still hangs from the phase
   }
 
   // default view of a stage before the user picks a tab
@@ -301,6 +314,8 @@
     if (n !== ST.PLATES && S.obj && isGroup(objByName(S.obj))) (S.groupStage = S.groupStage || {})[S.obj] = n;
     if (CLICK_TOOLS[S.tool] && CLICK_TOOLS[S.tool] !== n) S.tool = 'none';
     if (S.tool === 'brush_erase' && n !== ST.BRUSH && n !== ST.FINAL_TOUCH) S.tool = 'none';
+    if (ROTO_TOOLS.includes(S.tool) && n !== ST.ROTO) S.tool = 'none';
+    if (n === ST.ROTO && prevStage !== n) S.rotoTool = 'rt_edit';
     if (String(S.tool).startsWith('band_') && ![ST.VITMATTE, ...BAND_STAGES()].includes(n)) S.tool = 'none';
     updateRunPairs();
     for (const [k, p] of Object.entries(PANES)) {
@@ -3142,6 +3157,7 @@
     if (S.cands && S.stage === ST.SAM3 && S.cands.hover != null) return 'pointer';
     if (clickTool()) return 'crosshair';
     if (drawStage() && BRUSH_TOOLS.includes(S.tool)) return 'crosshair';
+    if (ROTO_TOOLS.includes(S.tool)) return S.tool === 'rt_edit' ? 'default' : 'crosshair';
     // a band tool picked where it has nothing to act on (ViTMatte without a whole-outline zone): say so, no hand
     if (String(S.tool || '').startsWith('band_')) return bp && bp.toolOn ? 'not-allowed' : 'crosshair';
     return '';
@@ -3183,19 +3199,26 @@
     if (outline) ctx.stroke(); else ctx.fill('nonzero');
   }
   function setTool(t) {
+    if (S.stage === ST.ROTO) { pickRotoTool(S.tool === t ? 'none' : t); return; }
     S.tool = S.tool === t ? 'none' : t;
     updateDrawTools();
   }
+  // stage Roto (user decision 2026-12-28): the hand only moves the view, the curves have tools of their own; the arrow is on
+  // when the stage opens, S.rotoTool = what the user picked in it
+  const ROTO_TOOLS = ['rt_edit', 'rt_tangent', 'rt_add', 'rt_remove'];
+  function pickRotoTool(t) { S.rotoTool = t; updateDrawTools(); if (V()) V().render(); }
   // one tool at a time (user report 2026-12-05): „Przesuń” (✋) is active only when no drawing / click tool is on
   function syncPanBtn() { const pb = $('toolSelectBtn'); if (pb) pb.classList.toggle('active', !S.tool || S.tool === 'none'); }
   function updateDrawTools() { updateDrawToolsInner(); syncPanBtn(); }
   function updateDrawToolsInner() {
     const box = $('drawTools'); const title = $('drawToolsTitle'); if (!box) return;
     const band = S.obj && !S.auxMode && bandStage();
-    const show = S.obj && !S.auxMode && (drawStage() || band);
+    const roto = S.stage === ST.ROTO && window.MD_ROTO && window.MD_ROTO.ready && window.MD_ROTO.has();
+    const show = S.obj && !S.auxMode && (drawStage() || band || roto);
     box.style.display = show ? '' : 'none'; title.style.display = show ? '' : 'none';
     renderPointsPalette();
     if (!show) { S.tool = 'none'; applyCursor(); return; }   // no tools here: no stale crosshair either
+    if (roto) S.tool = S.rotoTool || 'rt_edit';
     applyCursor();
     const tb = (t, icon, label, title) => `<button class="tool-btn ${S.tool === t ? 'active' : ''}" data-t="${t}" title="${title}"><span class="tool-icon">${icon}</span><span class="tool-label">${label}</span></button>`;
     const wireTools = () => box.querySelectorAll('.tool-btn').forEach((b) => b.addEventListener('click', () => {
@@ -3209,6 +3232,18 @@
       }
       setTool(b.dataset.t);
     }));
+    if (roto) {
+      const all = window.MD_ROTO.all;
+      title.textContent = 'Krzywe';
+      box.innerHTML = tb('rt_edit', '↖', 'Punkty S', 'Strzałka [S]: przesuwa punkty i styczne wybranego kształtu. Ramka po pustym miejscu = kilka punktów, Shift + klik = dołóż punkt, Shift + przeciągnięcie = sąsiednie idą za nim, ramka wokół zaznaczonych punktów = obrót i skala, Ctrl+A = wszystkie punkty, Ctrl + przeciągnięcie = cały kształt, Alt + styczna = załamanie. Klik na linię innego kształtu wybiera go')
+        + tb('rt_tangent', '⌒', 'Styczne T', 'Styczne [T]: przeciągnij z punktu = dwie równe styczne (łuk). Klik na punkt = ostry narożnik bez stycznych; dwa takie obok siebie łączy prosta. Przeciągnij koniec stycznej = zmieniasz tylko ją (załamanie)')
+        + tb('rt_add', '⊕', 'Dodaj punkt G', 'Dodaj punkt [G]: klik na linię wybranego kształtu. Punkt powstaje w każdej klatce, kształt się nie zmienia')
+        + tb('rt_remove', '⊖', 'Usuń punkt R', 'Usuń punkt [R]: klik na punkt wybranego kształtu. Znika w każdej klatce, razem ze swoimi poprawkami. Ctrl+Z cofa')
+        + `<button class="tool-btn rt-allframes ${all ? 'active' : ''}" id="rtAllFrames" title="${all ? 'Wiele klatek naraz: WŁĄCZONE [F]. Ruch punktu lub stycznej zmienia ten sam punkt w całym zakresie z palety, bez klucza. Kliknij, żeby wrócić do kluczy' : 'Wiele klatek naraz [F]: ruch punktu lub stycznej zmienia ten sam punkt w całym ujęciu albo w wybranym zakresie klatek, bez klucza. Teraz wyłączone: zmiana to klucz bieżącej klatki'}"><span class="tool-icon">⧉</span><span class="tool-label">Wiele klatek F</span></button>`;
+      box.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => pickRotoTool(b.dataset.t)));
+      $('rtAllFrames').addEventListener('click', () => window.MD_ROTO.toggleAll());
+      return;
+    }
     if (band) {   // band control points of the whole-outline zone (static/zones.js); the palette removes a whole key frame
       title.textContent = 'Punkty pasa';
       if (!['band_add', 'band_remove'].includes(S.tool)) S.tool = 'none';
@@ -4809,7 +4844,7 @@
     for (const st of STAGES) { const b = $(`st${st.n}Next`); if (b) b.addEventListener('click', () => { const nx = nextVisible(st.n); if (nx) setStage(nx.n); }); }
 
     // "Przesuń" (Widok) = no drawing / correction tool, only panning
-    if ($('toolSelectBtn')) $('toolSelectBtn').addEventListener('click', () => { if (S.tool !== 'none') { S.tool = 'none'; updateDrawTools(); } });
+    if ($('toolSelectBtn')) $('toolSelectBtn').addEventListener('click', () => { if (S.stage === ST.ROTO) { pickRotoTool('none'); return; } if (S.tool !== 'none') { S.tool = 'none'; updateDrawTools(); } });
     if ($('hudMaskAlt')) $('hudMaskAlt').addEventListener('click', (e) => {   // stage 5: the other engine's mask (2026-10-22)
       const eng = e.currentTarget.dataset.eng; if (!eng) return;
       S.vmPick = eng === ((S.info && S.info.edge_engine) || 'vitmatte') ? null : eng;
@@ -5010,6 +5045,11 @@
         else if (S.stage === ST.ROTO && window.MD_ROTO && window.MD_ROTO.ready) window.MD_ROTO.deleteKeysAt(f);
         else if (sam3 || [ST.VITMATTE, ...BAND_STAGES()].includes(S.stage)) run('btnDelKey', () => deleteStageKey(f));
       }
+      else if (S.stage === ST.ROTO && !plain && !e.shiftKey && !e.altKey && e.code === 'KeyA' && window.MD_ROTO && window.MD_ROTO.ready && window.MD_ROTO.has()) { e.preventDefault(); window.MD_ROTO.selectAll(); }
+      else if (S.stage === ST.ROTO && plain && !e.altKey && { KeyS: 1, KeyT: 1, KeyG: 1, KeyR: 1, KeyF: 1 }[e.code] && window.MD_ROTO && window.MD_ROTO.ready && window.MD_ROTO.has()) {
+        if (e.code === 'KeyF') window.MD_ROTO.toggleAll();
+        else pickRotoTool({ KeyS: 'rt_edit', KeyT: 'rt_tangent', KeyG: 'rt_add', KeyR: 'rt_remove' }[e.code]);
+      }
       else if (bandStage() && plain && e.code === 'KeyG') setTool('band_add');
       else if (bandStage() && e.code === 'KeyR' && !e.ctrlKey) setTool('band_remove');
       else if (brushKeys && plain && e.code === 'KeyG') setTool('brush_add');
@@ -5127,7 +5167,7 @@
     wireOverlayStyle();
     const hooks = { S, ST, api, el, esc, toast, status, run, invalidateFrame, clearOverlays, overlayFor, tintCanvas, putComp, compCanvas,
                     drawVarStroke, plateSize, loadStages, loadRuns, loadQA, setView, restoreUserView, ensurePointsSaved, tileOverlays,
-                    makeFloating, placeFloating, setTool, stageState, canvasToPlate, renderKeysLane, loadOverlay,
+                    makeFloating, placeFloating, setTool, updateDrawTools, stageState, canvasToPlate, renderKeysLane, loadOverlay,
                     reloadStageBand: async () => {   // a band edit / mode change: every band palette again (the shared band, 2026-10-24)
                       await loadStages();
                       S.epvParams = null;

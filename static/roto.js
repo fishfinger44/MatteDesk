@@ -14,7 +14,7 @@
   const TINY = 3;                      // a shape that lives fewer frames is folded away under „Drobne”
   let H = null;                        // hooks from objects.js
   let ed = null, cv = null;            // the curve editor and its canvas over the image
-  const R = { obj: null, info: null, sel: null, curves: {}, shown: {}, last: {}, busy: false, again: false, undo: [], down: null, src: null, tol: null, parts: null, fingers: null, showAll: true };
+  const R = { obj: null, info: null, sel: null, curves: {}, shown: {}, last: {}, busy: false, again: false, undo: [], down: null, src: null, tol: null, parts: null, fingers: null, showAll: true, all: false, range: null };
   try { R.showAll = localStorage.getItem('md_roto_all') !== '0'; } catch (e) { /* storage blocked */ }
 
   const obj = () => H.S.obj;
@@ -34,11 +34,15 @@
 
   const HOWTO = `<i>Wersja beta: Roto działa, ale jest nowe i mało sprawdzone na prawdziwych ujęciach. Zanim oddasz wynik, obejrzyj maskę w każdej klatce, a eksport otwórz w docelowym programie. Błędy zgłaszaj przez „Zgłoś problem”.</i><br><br>
     <b>1.</b> Wybierz maskę i kliknij „Zamień na krzywe”. Powstają kształty z małą liczbą punktów, które jadą za maską w każdej klatce.<br>
-    <b>2.</b> Wybierz kształt na liście albo kliknij jego linię na obrazie. Przeciągnij punkt lub styczną: powstaje <b>klucz</b> tej klatki (romb na osi czasu).<br>
+    <b>2.</b> Wybierz kształt na liście albo kliknij jego linię na obrazie. Strzałką z lewego paska przeciągnij punkt lub styczną: powstaje <b>klucz</b> tej klatki (romb na osi czasu).<br>
     <b>3.</b> Między kluczami poprawka przechodzi płynnie. Przed pierwszym i za ostatnim zanika przez tyle klatek, ile ustawisz w „Zanik”.<br>
     <b>4.</b> „Zapisz wynik” robi z tego wersję maski. Eksport ze źródła „Roto” zapisuje ją sam.<br><br>
     <b>Wynik: maska + poprawki</b> = maska źródłowa zostaje bez zmian (razem z włosami i miękką krawędzią), a krzywe zastępują ją tylko tam, gdzie coś poprawisz.
     <b>Same krzywe</b> = cała maska z krzywych.<br><br>
+    <b>Narzędzia (lewy pasek):</b> ↖ punkty (S), ⌒ styczne (T): przeciągnij z punktu = łuk, klik = ostry narożnik, koniec stycznej = tylko ona; ⊕ dodaj punkt (G), ⊖ usuń punkt (R) – w każdej klatce.
+    Ręka tylko przesuwa obraz. Dodane i usunięte punkty znikają przy „Zamień ponownie”, poprawki zostają.<br>
+    <b>⧉ Wiele klatek naraz (F):</b> włączone = ruch punktu zmienia go tak samo w całym ujęciu albo w zakresie klatek ustawionym na palecie, bez klucza. Poza zakresem poprawka zanika przez tyle klatek, ile w „Zanik” (0 = kończy się od razu). Klucze działają dalej, na wierzchu.<br>
+    <b>Obrót i skala:</b> wokół kilku zaznaczonych punktów jest ramka. Róg = skala, bok = jeden kierunek, kółko = obrót. Shift przy rogu = bez proporcji, przy obrocie = co 15°, Ctrl = względem środka. Ctrl+A zaznacza cały kształt.<br>
     <b>Kilka punktów naraz:</b> przeciągnij ramkę po pustym miejscu obrazu (Shift dodaje, Shift + klik = jeden punkt więcej albo mniej), potem przeciągnij dowolny z nich.
     Obraz przesuwasz środkowym przyciskiem albo z Altem.<br>
     <b>Miękkość:</b> suwak działa na cały kształt, a gdy zaznaczysz punkty – tylko na nie. „Z maski” ustawia każdy punkt tak miękko, jak krawędź maski w tym miejscu.<br>
@@ -68,6 +72,13 @@
           <div class="muted pp-hint" id="rtPts"></div>
           <div class="rt-btns"><button type="button" class="btn btn-ghost btn-xs" id="rtMeasured" title="Każdy punkt tak miękki, jak krawędź maski w tym miejscu">Miękkość z maski</button><button type="button" class="btn btn-ghost btn-xs" id="rtSame" title="Zaznaczone punkty (bez zaznaczenia: wszystkie) znów miękkie tak jak cały kształt">Jednakowa</button>
           <button type="button" class="btn btn-ghost btn-xs" id="rtSplit">✂ Podziel</button></div>
+          <div id="rtSpans">
+            <div id="rtRange"><div class="rt-rng" title="W których klatkach działa teraz ruch punktu (⧉)">⧉ Klatki <input type="number" id="rtRa" class="form-input"> – <input type="number" id="rtRb" class="form-input"></div>
+            <div class="rt-btns"><button type="button" class="btn btn-ghost btn-xs" data-r="all">Całe ujęcie</button><button type="button" class="btn btn-ghost btn-xs" data-r="from" title="Od bieżącej klatki do końca kształtu">Od tej klatki</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-r="to" title="Od początku kształtu do bieżącej klatki">Do tej klatki</button><button type="button" class="btn btn-ghost btn-xs" data-r="keys" title="Od klucza przed bieżącą klatką do klucza za nią, razem z nimi">Między kluczami</button></div>
+            <div class="pp-hint warn" id="rtRangeOut">Ta klatka jest poza zakresem</div></div>
+            <div id="rtSpanList"></div>
+          </div>
           <button type="button" class="btn btn-ghost btn-xs" id="rtZero" title="Klucz bez poprawki w tej klatce: kształt jest tu dokładnie taki jak z maski. Tak kończysz poprawkę tam, gdzie chcesz">◆ Klucz bez poprawki</button>
         </div>
       </div>
@@ -84,7 +95,7 @@
     return `<div class="rt-row${s.id === R.sel ? ' cur' : ''}${s.on ? '' : ' off'}" data-id="${s.id}" title="${esc(nameOf(s))} · ${life} · ${s.points} ${T('punktów')}">
       <input type="checkbox" data-a="on" ${s.on ? 'checked' : ''} title="${esc(T('Kształt działa w masce; wyłączony = usunięty z maski'))}">
       <i style="background:${s.color}"></i><span class="rt-n">${esc(nameOf(s))}</span>
-      <span class="muted">${s.keys.length ? `◆${s.keys.length}` : ''}</span><span class="muted rt-l">${life}</span>
+      <span class="muted">${s.spans.length ? '⧉ ' : ''}${s.keys.length ? `◆${s.keys.length}` : ''}</span><span class="muted rt-l">${life}</span>
       <button type="button" class="rt-lock${s.lock ? ' on' : ''}" data-a="lock" title="${esc(T(s.lock ? 'Zablokowany – kliknij, żeby odblokować' : 'Zablokuj kształt przed zmianą'))}">${s.lock ? '🔒' : '🔓'}</button></div>`;
   }
   function render() {
@@ -140,6 +151,11 @@
       $('rtSame').disabled = s.lock || !(pts.length ? pts : own.map((_, k) => k)).some((k) => own[k] != null);
       $('rtSplit').disabled = s.lock || s.hole || pts.length !== 2;
       $('rtSplit').title = T(s.hole ? 'Otworu nie da się podzielić' : pts.length === 2 ? 'Przetnij kształt między tymi dwoma punktami, w każdej klatce. Ctrl+Z cofa' : 'Zaznacz dwa punkty: tam przejdzie cięcie');
+      const [a, b] = range(s);
+      $('rtRange').style.display = R.all ? '' : 'none'; $('rtRangeOut').style.display = inRange(s) ? 'none' : '';
+      for (const [id, v] of [['rtRa', a], ['rtRb', b]]) { const x = $(id); x.min = s.first; x.max = s.last; if (document.activeElement !== x) x.value = v; }
+      $('rtRange').querySelector('[data-r="keys"]').disabled = !s.keys.length;
+      $('rtSpanList').innerHTML = s.spans.map((q, k) => `<div class="rt-span${R.all && (q[0] ?? s.first) === a && (q[1] ?? s.last) === b ? ' cur' : ''}" data-k="${k}" title="${esc(T('Poprawka wielu klatek: klik = zmieniaj ją dalej'))}">⧉ F${q[0] ?? s.first}–${q[1] ?? s.last}<button type="button" data-x="${k}"${s.lock ? ' disabled' : ''} title="${esc(T('Usuń tę poprawkę. Klucze zostają. Ctrl+Z cofa'))}">✕</button></div>`).join('');
       $('rtZero').disabled = s.lock || curFrame() < s.first || curFrame() > s.last;
     }
     place(box);
@@ -152,11 +168,15 @@
       .map((x) => `<div>${esc(nameOf(x))}: ${esc(T(`średnio ${x.err[0]} px, najgorzej ${x.err[1]} px`))} <a href="#" data-f="${x.err[2]}">F${x.err[2]}</a></div>`).join('')}</div>`;
     p.querySelectorAll('a[data-f]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); V().goToFrame(+a.dataset.f); }));
   }
-  function renderAll() { render(); renderPanel(); renderLane(); if (H.updateDelKey) H.updateDelKey(); }
+  let toolsFor = '';
+  function renderAll() {
+    const k = `${inStage()}|${has()}|${R.all}`;                          // the rail's tools come with the curves
+    if (k !== toolsFor) { toolsFor = k; if (H.updateDrawTools) H.updateDrawTools(); }
+    render(); renderPanel(); renderLane(); if (H.updateDelKey) H.updateDelKey(); }
 
   // ------------------------------------------------------------------------------------------------ state
   function reset() {
-    if (R.obj !== obj()) Object.assign(R, { sel: null, undo: [], src: null, tol: null, parts: null, fingers: null, last: {}, curves: {}, shown: {} });
+    if (R.obj !== obj()) Object.assign(R, { sel: null, range: null, undo: [], src: null, tol: null, parts: null, fingers: null, last: {}, curves: {}, shown: {} });
     R.obj = obj(); R.info = null;
     if (H) renderAll();
   }
@@ -196,6 +216,54 @@
     R.undo.push({ obj: obj(), id: s.id, put: ['/unsplit', undefined, 'POST'], what: 'podział kształtu' });
     ed.pick(null, []); R.curves = {}; R.shown = {}; renderAll(); V().render();
     H.status(T(`${nameOf(s)}: podzielony na dwa kształty. Ctrl+Z cofa`), 'ok');
+  }
+
+  // points added / taken out in every frame, the correction of all frames
+  async function editPoints(id, body, what) {
+    try {
+      const r = await put(`/shapes/${id}/points`, body, 'POST');
+      R.undo.push({ obj: obj(), id, put: ['/undo_points', { token: r.token }, 'POST'], what: 'zmiana punktów' });
+      R.curves = {}; ed.pick(id, r.point == null ? [] : [r.point]); render();
+      H.status(T(what), 'ok');
+    } catch (e) { H.status(T(`Nie zmieniono punktów: ${e.message}`), 'err'); H.toast(T(`Nie zmieniono punktów: ${e.message}`), 5000); }
+    V().render();
+  }
+  async function setAll(id, body, what) {
+    try {
+      const r = await put(`/shapes/${id}/spans`, body);
+      R.undo.push({ obj: obj(), id, put: [`/shapes/${id}/spans`, { spans: r.prev }, 'PUT'], what: 'poprawka wielu klatek' });
+      H.status(T(what), 'ok');
+      return true;
+    } catch (e) { H.status(T(`Nie zapisano poprawki: ${e.message}`), 'err'); H.toast(T(`Nie zapisano poprawki: ${e.message}`), 5000); R.curves = {}; V().render(); return false; }
+  }
+  // the frames a drag changes while ⧉ is on: R.range [a, b], null = the shape's whole life
+  const range = (s = shape()) => (R.range ? [Math.max(s.first, Math.min(s.last, R.range[0])), Math.max(s.first, Math.min(s.last, R.range[1]))] : [s.first, s.last]);
+  const inRange = (s = shape(), f = curFrame()) => { const [a, b] = range(s); return f >= a && f <= b; };
+  function toggleAll() {
+    R.all = !R.all; renderAll();
+    const s = shape(), [a, b] = s ? range(s) : [0, 0];
+    H.status(T(R.all && s ? `Ruch punktu zmienia go w klatkach F${a}–F${b} (F wyłącza)` : 'Bieżąca klatka: ruch punktu = klucz tej klatki'), R.all ? 'warn' : 'ok');
+  }
+  function setRange(a, b) {
+    const s = shape(); a = Math.max(s.first, Math.min(s.last, Math.round(a))); b = Math.max(s.first, Math.min(s.last, Math.round(b)));
+    if (a > b) [a, b] = [b, a];
+    R.range = a === s.first && b === s.last ? null : [a, b];
+    renderAll();
+  }
+  function pickRange(kind) {
+    const s = shape(), f = Math.max(s.first, Math.min(s.last, curFrame()));
+    if (kind === 'all') setRange(s.first, s.last);
+    else if (kind === 'from') setRange(f, s.last);
+    else if (kind === 'to') setRange(s.first, f);
+    else {
+      const before = s.keys.filter((k) => k <= f), after = s.keys.filter((k) => k > f);
+      setRange(before.length ? before[before.length - 1] : s.first, after.length ? after[0] : s.last);
+    }
+  }
+  function selectAll() {
+    const s = shape(), c = s && !s.lock && frameCurves().find((x) => x.id === s.id); if (!c) return;
+    if (H.S.tool !== 'rt_edit') H.setTool('rt_edit');
+    ed.pick(s.id, c.spline.pts.map((_, i) => i)); V().render();
   }
 
   // ------------------------------------------------------------------------------------------------ keys
@@ -301,6 +369,7 @@
       .map((c) => { const s = shape(c.id); return { id: c.id, spline: c.spline, color: s.color, dash: s.on ? [] : [5, 4], editable: c.id === R.sel && !s.lock }; })
       .sort((a, b) => (a.id === R.sel) - (b.id === R.sel));
   }
+  const TOOL = { rt_edit: 'edit', rt_tangent: 'tangent', rt_add: 'add', rt_remove: 'remove' };
   function draw() {
     if (!cv) return;
     const c = V().canvas;
@@ -330,13 +399,17 @@
       box: () => { const s = shape(); return s && !s.lock ? s.id : null; }, onSelect: () => render(),
       toScreen: (p) => { const [k, x, y] = S(); return [p[0] * k + x, p[1] * k + y]; },
       toImage: (x0, y0) => { const [k, x, y] = S(); return [(x0 - x) / k, (y0 - y) / k]; },
-      enabled: () => inStage() && !!R.curves[curFrame()] && !!scale(),     // never on curves of an older state
+      tool: () => TOOL[H.S.tool] || 'edit',
+      onHover: (c) => { host.style.cursor = c || (H.S.tool === 'rt_edit' ? 'default' : host.style.cursor); },
+      onAdd: (id, after, t) => { if (!R.editing) { R.editing = true; editPoints(id, { after, t }, 'Punkt dodany w każdej klatce. Ctrl+Z cofa').finally(() => { R.editing = false; }); } },
+      onRemove: (id, i) => { if (!R.editing) { R.editing = true; editPoints(id, { remove: i }, 'Punkt usunięty w każdej klatce. Ctrl+Z cofa').finally(() => { R.editing = false; }); } },
+      enabled: () => !!TOOL[H.S.tool] && inStage() && !!R.curves[curFrame()] && !!scale(),     // never on curves of an older state
       onChange: (id, sp, final) => {
         if (!final) { live(id, sp); return; }
         if (R.live) R.live.on = false;
         const f = curFrame(), was = R.down && R.down.geo;
         if (was && was === geo(sp)) { R.live = null; return; }              // a click on a point is no key
-        setKey(id, f, { spline: sp }, 'klucz kształtu zapisany. Ctrl+Z cofa').then((ok) => { if (!ok) { R.live = null; V().render(); } });
+        (R.all ? setAll(id, { frame: f, spline: sp, a: range()[0], b: range()[1] }, `Zmienione w klatkach F${range()[0]}–F${range()[1]}. Ctrl+Z cofa`) : setKey(id, f, { spline: sp }, 'klucz kształtu zapisany. Ctrl+Z cofa')).then((ok) => { if (!ok) { R.live = null; V().render(); } });
       },
     });
     // what the shape looked like at the press; a plain click on the line of another shape selects it
@@ -346,8 +419,9 @@
       R.down = { x: e.clientX, y: e.clientY, geo: c && geo(c.spline) };
     }, true);
     host.addEventListener('click', (e) => {
-      if (!inStage() || !R.down || Math.hypot(e.clientX - R.down.x, e.clientY - R.down.y) > 4 || e.altKey) return;
+      if (!inStage() || !TOOL[H.S.tool] || !R.down || Math.hypot(e.clientX - R.down.x, e.clientY - R.down.y) > 4 || e.altKey) return;
       const { s } = ed.evPos(e), on = ed.hit(s);
+      if ((H.S.tool === 'rt_add' && on) || ed.frameHit(s)) return;          // the click added a point / held the frame
       if (on && on.type !== 'curve') return;                                // a point of the selected shape
       let best = null, d = 9;
       for (const l of layers()) for (const p of window.MD_CURVES.sample(l.spline, 3 / Math.max(0.05, S()[0])).xy) {
@@ -373,6 +447,11 @@
     const bar = document.createElement('div');
     bar.className = 'rt-life'; bar.style.left = `${x(s.first)}%`; bar.style.width = `${Math.max(0.3, x(s.last) - x(s.first))}%`; bar.style.background = s.color;
     lane.appendChild(bar);
+    if (R.all) {
+      const [a, b] = range(s), r = document.createElement('div');
+      r.className = 'rt-range'; r.style.left = `${x(a)}%`; r.style.width = `${Math.max(0.3, x(b) - x(a))}%`;
+      lane.appendChild(r);
+    }
     for (const { f, of } of window.MD_HELD ? window.MD_HELD.marks(s.keys) : s.keys.map((k) => ({ f: k, of: k }))) {
       const d = document.createElement('div'), zero = s.zero.includes(of);
       d.className = `zone-key rt-key${f === v.currentFrame ? ' cur' : ''}`;
@@ -423,6 +502,13 @@
     $('rtMeasured').addEventListener('click', () => run('rtMeasured', () => setSoft({ soft: 'measured' }, 'Miękkość punktów wzięta z maski. Ctrl+Z cofa')));
     $('rtSame').addEventListener('click', () => run('rtSame', () => setSoft({ soft: 'same', points: picked() }, 'Miękkość taka jak w całym kształcie. Ctrl+Z cofa')));
     $('rtSplit').addEventListener('click', () => run('rtSplit', split));
+    $('rtRange').querySelectorAll('[data-r]').forEach((b) => b.addEventListener('click', () => pickRange(b.dataset.r)));
+    for (const id of ['rtRa', 'rtRb']) $(id).addEventListener('change', () => { const [a, b] = range(); setRange($('rtRa').value === '' ? a : +$('rtRa').value, $('rtRb').value === '' ? b : +$('rtRb').value); });
+    $('rtSpanList').addEventListener('click', (e) => {
+      const x = e.target.closest('[data-x]'), k = e.target.closest('[data-k]'), s = shape(); if (!k) return;
+      if (x) { run('rtSpans', () => setAll(s.id, { remove: +x.dataset.x }, 'Usunięto poprawkę wielu klatek. Ctrl+Z cofa')); return; }
+      const q = s.spans[+k.dataset.k]; R.all = true; setRange(q[0] ?? s.first, q[1] ?? s.last);
+    });
     $('rtZero').addEventListener('click', () => run('rtZero', () => setKey(R.sel, curFrame(), { zero: true }, 'klucz bez poprawki. Ctrl+Z cofa')));
     $('rtList').addEventListener('click', (e) => {
       const r = e.target.closest('.rt-row'); if (!r) return;
@@ -445,6 +531,7 @@
   }
   window.MD_ROTO = {
     init, load, reset, draw, undo, deleteKeysAt, copyKeyAt, pasteKeyAt, renderLane, matte, hud, has,
+    toggleAll, selectAll, get all() { return R.all; },
     keyKinds: () => ['roto'], ownerOf: () => R.sel, hasKeyAt: (f) => hasKey(f),
     unsavedOnly: () => has() && R.info.source_ok,
     onShow() { load(); }, onStage() { if (inStage() || $('rotoPalette').style.display !== 'none') renderAll(); }, onStages() { if (inStage()) load(); },

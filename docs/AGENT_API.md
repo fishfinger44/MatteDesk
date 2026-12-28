@@ -463,6 +463,9 @@ Kind: `long_job` = heavy, one at a time, listed in `/api/jobs` (quiet = status b
 | PUT | `/api/object/{name}/roto/shapes/{sid}` | object_edit |  |
 | POST | `/api/object/{name}/roto/shapes/{sid}/split` | object_edit |  |
 | POST | `/api/object/{name}/roto/unsplit` | object_edit |  |
+| PUT | `/api/object/{name}/roto/shapes/{sid}/spans` | object_edit | The curve drawn in `frame` moves the shape's points the same way in all frames `a`-`b`. `prev` = `spans` for Ctrl+Z. |
+| POST | `/api/object/{name}/roto/shapes/{sid}/points` | object_edit | `{after, t}` = a new point in every frame, `{remove}` = taken out; `token` for `undo_points`. |
+| POST | `/api/object/{name}/roto/undo_points` | object_edit |  |
 | GET | `/api/object/{name}/roto/curves/{frame}` | – |  |
 | PUT | `/api/object/{name}/roto/shapes/{sid}/keys/{frame}` | object_edit | `prev` = the key that was there (null = none): Ctrl+Z puts its `off` back or deletes the new key. |
 | DELETE | `/api/object/{name}/roto/shapes/{sid}/keys/{frame}` | object_edit |  |

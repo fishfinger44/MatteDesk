@@ -1212,3 +1212,12 @@ def test_zoom_kept_when_the_viewer_changes_size():
     body = js[js.index("  onViewResize() {"):js.index("  fitToScreen() {")]
     assert body.index("if (own) {") < body.index("this.fitToScreen()")
     assert "this.fitView = { zoom: this.zoom, panX: this.panX, panY: this.panY };" in js
+
+
+def test_stage_tabs_follow_their_phase_2026_12_28():
+    """The tab row stays under its phase when the bar changes width after it was drawn: the „Krawędź z” switch of a shot
+    with a backlit hides a moment after Edge → Fixes and the phases move (user report 2026-12-28)."""
+    src = (STATIC / "objects.js").read_text(encoding="utf-8")
+    assert "new ResizeObserver(placeStageTabs)" in src and "requestAnimationFrame(placeStageTabs)" in src
+    assert "'stageObjectBox', 'stageList', 'stageBar'" in src
+    assert "box.clientWidth - grp.offsetWidth - 16" in src      # a narrow window does not cut the last tab

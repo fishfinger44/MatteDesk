@@ -15,9 +15,17 @@
        events,                                   // element with the mouse events when `canvas` only shows the curves (the viewer
                                                  //   below it): the editor claims a click only when it hits something
        box: () => id,                            // a drag on the empty image draws a box and selects the points of this layer in it
-                                                 //   (Shift adds; Alt = the host's own drag); onSelect() = the selection changed
+                                                 //   (Shift adds; Alt = the host's own drag); onSelect() = the selection changed.
+                                                 //   Two and more selected points get a frame: a corner = scale (Shift = freely, not in
+                                                 //   proportion), a side = one direction, the round knob = turn (Shift = by 15 degrees),
+                                                 //   Ctrl = about the middle; onHover(cursor | null) = the mouse over it
        fixed: true,                              // the points are given (stage Roto): none inserted or deleted, undo is the host's;
                                                  //   Ctrl + drag on the curve moves the whole shape
+       tool: () => 'edit',                       // the host's tool: 'edit' = everything below (default);
+                                                 //   'tangent': drag a point = both tangents out of it, the same length; click = a corner
+                                                 //     without tangents; drag a tangent = this one alone (the point becomes a cusp);
+                                                 //   'add' / 'remove': a click on the curve / a point -> onAdd(id, i, t) / onRemove(id, i),
+                                                 //     the host changes the points (a miss goes to whoever is below)
      });
      ed.draw(); ed.destroy(); ed.undo(); ed.redo(); ed.select(id, index);
 
@@ -107,7 +115,7 @@
 
   class Editor {
     constructor(o) {
-      this.o = Object.assign({ enabled: () => true, onChange: () => {}, tol: 9, handleR: 4.5 }, o);
+      this.o = Object.assign({ enabled: () => true, onChange: () => {}, tol: 9, handleR: 4.5, tool: () => 'edit' }, o);
       this.sel = null;                        // {id, i}
       this.many = new Set();                  // indices of the points selected on the layer sel.id (sel.i is one of them)
       this.drag = null;
@@ -154,12 +162,45 @@
     redo() { this.restore(this.redoStack, this.undoStack); }
     changed(id, final) { const l = this.layer(id); if (l) this.o.onChange(id, l.spline, final); this.draw(); }
 
-    hit(s) {
+    frame() {                                 // around the selected points, canvas px; null = none
+      const l = this.o.box && this.sel && this.many.size > 1 && this.o.tool() === 'edit' ? this.layer(this.sel.id) : null;
+      if (!l || l.editable === false) return null;
+      const P = [...this.many].filter(i => l.spline.pts[i]).map(i => this.o.toScreen(l.spline.pts[i].p));
+      if (P.length < 2) return null;
+      const pad = 16, x = P.map(p => p[0]), y = P.map(p => p[1]);
+      const a = [Math.min(...x) - pad, Math.min(...y) - pad], b = [Math.max(...x) + pad, Math.max(...y) + pad];
+      const at = (kx, ky) => [(a[0] + b[0]) / 2 + kx * (b[0] - a[0]) / 2, (a[1] + b[1]) / 2 + ky * (b[1] - a[1]) / 2], grips = [];
+      for (const [kx, ky] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [1, 0], [0, 1], [-1, 0]])
+        if ((kx && ky) || (kx ? b[1] - a[1] : b[0] - a[0]) > 60) grips.push({ kx, ky, p: at(kx, ky) });
+      const up = a[1] > 34;                    // the knob over the frame, under it when there is no room
+      grips.push({ turn: true, p: [(a[0] + b[0]) / 2, up ? a[1] - 24 : b[1] + 24], foot: at(0, up ? -1 : 1) });
+      return { id: l.id, mid: at(0, 0), corners: [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], grips };
+    }
+    frameHit(s) {
+      const f = this.frame();
+      const g = f && f.grips.map(q => [len(sub(q.p, s)), q]).sort((u, v) => u[0] - v[0])[0];
+      return g && g[0] < 9 ? { type: 'frame', id: f.id, i: this.sel.i, grip: g[1], frame: f } : null;
+    }
+    warp(d, s, e) {                           // {m: 2 x 2, c: the point that stays} of the frame's drag, canvas px
+      const g = d.grip, F = d.frame, mv = sub(s, d.from);
+      if (g.turn) {
+        const u = sub(d.from, F.mid), v = sub(s, F.mid);
+        let t = Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]);
+        if (e.shiftKey) t = Math.round(t / (Math.PI / 12)) * Math.PI / 12;
+        return { m: [Math.cos(t), -Math.sin(t), Math.sin(t), Math.cos(t)], c: F.mid };
+      }
+      const c = e.ctrlKey || e.metaKey ? F.mid : [2 * F.mid[0] - g.p[0], 2 * F.mid[1] - g.p[1]], h = sub(g.p, c), n = add(h, mv);
+      let k = [g.kx ? n[0] / h[0] : 1, g.ky ? n[1] / h[1] : 1];
+      if (g.kx && g.ky && !e.shiftKey) { const q = (n[0] * h[0] + n[1] * h[1]) / (h[0] * h[0] + h[1] * h[1]); k = [q, q]; }
+      k = k.map(q => Math.max(0.02, q));                                      // never turned inside out
+      return { m: [k[0], 0, 0, k[1]], c };
+    }
+    hit(s, kinds) {                           // kinds = only these: 'handle' | 'point' | 'curve'
       // the NEAREST element wins (curves overlap when the view is zoomed out: src / dst a few px apart); handles and
       // points get a small head start (3 / 2 px), the selected curve 1 px
       const tol = this.o.tol, ts = this.o.toScreen;
       let best = null, bestD = tol;
-      const take = (d, h) => { if (d < bestD) { bestD = d; best = h; } };
+      const take = (d, h) => { if (d < bestD && (!kinds || kinds.includes(h.type))) { bestD = d; best = h; } };
       if (this.sel) {
         const l = this.layer(this.sel.id), q = l && l.spline.pts[this.sel.i];
         if (q && l.editable !== false) for (const kind of ['in', 'out'])
@@ -175,7 +216,15 @@
     }
     mousedown(e) {
       if (e.button !== 0 || !this.o.enabled()) return;
-      const { s, img } = this.evPos(e);
+      const { s, img } = this.evPos(e), tool = this.o.tool();
+      if (tool !== 'edit') { this.toolDown(e, tool, s, img); return; }
+      const grip = this.frameHit(s);
+      if (grip) {
+        e.preventDefault(); e.stopPropagation(); if (this.cap) { e.stopImmediatePropagation(); e.mdHandled = true; }
+        this.snapshot(grip.id);
+        this.drag = Object.assign(grip, { start: img, from: s, orig: clone(this.layer(grip.id).spline) });
+        return;
+      }
       let h = this.hit(s);
       if (h && this.o.fixed) h = e.ctrlKey || e.metaKey ? { type: 'all', id: h.id, i: -1 } : h.type === 'curve' ? null : h;   // Ctrl anywhere on the shape = move it whole
       if (!h) {
@@ -207,15 +256,44 @@
       this.drag = Object.assign({}, h, { start: img, orig: clone(l.spline), soft: h.type === 'point' && e.shiftKey, alt: e.altKey, group, was });
       this.draw();
     }
+    toolDown(e, tool, s, img) {               // the tools 'tangent' | 'add' | 'remove'
+      if (e.altKey || (window.mdAltHeld && window.mdAltHeld(e))) return;            // Alt = the host's own drag
+      const h = this.hit(s, tool === 'add' ? ['curve'] : tool === 'remove' ? ['point'] : ['handle', 'point']);
+      if (!h) return;
+      e.preventDefault(); e.stopPropagation(); if (this.cap) { e.stopImmediatePropagation(); e.mdHandled = true; }
+      if (tool === 'add') {
+        const n = segments(this.layer(h.id).spline).length, i = Math.min(Math.floor(h.par), n - 1);
+        this.o.onAdd(h.id, i, h.par - i); return;
+      }
+      if (tool === 'remove') { this.o.onRemove(h.id, h.i); return; }
+      this.snapshot(h.id);
+      if (h.type === 'point') this.pick(h.id, [h.i]); else this.sel = { id: h.id, i: h.i };
+      this.drag = Object.assign({}, h, { type: h.type === 'point' ? 'pull' : 'handle', start: img, orig: clone(this.layer(h.id).spline), alt: true });
+      this.draw();
+    }
+    hover(e) {
+      if (!this.o.onHover || !this.o.enabled() || e.target !== this.ev) return;
+      const h = this.many.size > 1 ? this.frameHit(this.evPos(e).s) : null, g = h && h.grip;
+      const c = !g ? null : g.turn ? 'grab' : g.kx && g.ky ? (g.kx === g.ky ? 'nwse-resize' : 'nesw-resize') : g.kx ? 'ew-resize' : 'ns-resize';
+      if (c !== this.hovered) { this.hovered = c; this.o.onHover(c); }
+    }
     mousemove(e) {
-      if (!this.drag) return;
+      if (!this.drag) { this.hover(e); return; }
       if (this.drag.type === 'box') { this.drag.end = this.evPos(e).s; this.draw(); return; }
-      const { img } = this.evPos(e), d = this.drag, l = this.layer(d.id);
+      const { s, img } = this.evPos(e), d = this.drag, l = this.layer(d.id);
       if (!l) return;
       const dv = sub(img, d.start), P = l.spline.pts, O = d.orig.pts;
       if (this.o.fixed && !d.moved && len(sub(this.o.toScreen(img), this.o.toScreen(d.start))) < 3) return;   // a click is no edit
       d.moved = true;
-      if (d.type === 'all') P.forEach((q, i) => { q.p = add(O[i].p, dv); });
+      if (d.type === 'frame') {
+        const { m, c } = d.now = this.warp(d, s, e), o = this.o.toImage(c[0], c[1]), by = v => [m[0] * v[0] + m[1] * v[1], m[2] * v[0] + m[3] * v[1]];
+        for (const i of this.many) { P[i].p = add(o, by(sub(O[i].p, o))); P[i].in = by(O[i].in); P[i].out = by(O[i].out); }
+      }
+      else if (d.type === 'pull') {                 // the mouse holds the tangent that lies its way along the curve: no loops
+        const q = P[d.i], n = P.length, way = sub(O[(d.i + 1) % n].p, O[(d.i - 1 + n) % n].p), g = dv[0] * way[0] + dv[1] * way[1] < 0 ? -1 : 1;
+        q.out = mul(dv, g); q.in = mul(dv, -g); q.cusp = false;
+      }
+      else if (d.type === 'all') P.forEach((q, i) => { q.p = add(O[i].p, dv); });
       else if (d.type === 'point') {
         if (d.soft) {                          // neighbours follow by distance along the original points
           const c = O[d.i].p;
@@ -241,6 +319,7 @@
           if (p[0] >= Math.min(a[0], b[0]) && p[0] <= Math.max(a[0], b[0]) && p[1] >= Math.min(a[1], b[1]) && p[1] <= Math.max(a[1], b[1])) is.push(i); });
         this.pick(d.id, [...new Set([...d.keep, ...is])]); this.draw(); return;
       }
+      if (d.type === 'pull' && !d.moved) { const l = this.layer(d.id), q = l && l.spline.pts[d.i]; if (q) { q.in = [0, 0]; q.out = [0, 0]; q.cusp = true; } }
       if (this.o.box && d.type === 'point' && !d.moved) {                  // a click: Shift = in / out of the selection, else this point alone
         this.pick(d.id, d.soft ? (d.was.includes(d.i) ? d.was.filter(i => i !== d.i) : [...d.was, d.i]) : [d.i]);
       }
@@ -301,6 +380,18 @@
         if (q) { const p = ts(q.p), e2 = ts(add(q.p, [this.soft, 0]));
           ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.setLineDash([4, 4]);
           ctx.beginPath(); ctx.arc(p[0], p[1], Math.abs(e2[0] - p[0]), 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+      }
+      const held = this.drag && this.drag.type === 'frame' ? this.drag : null, fr = held ? held.frame : !this.drag && this.frame();
+      if (fr) {
+        const w = held && held.now, go = p => (w ? add(w.c, [w.m[0] * (p[0] - w.c[0]) + w.m[1] * (p[1] - w.c[1]), w.m[2] * (p[0] - w.c[0]) + w.m[3] * (p[1] - w.c[1])]) : p);
+        ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); fr.corners.forEach((p, i) => { const q = go(p); if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+        for (const g of fr.grips) {
+          const q = go(g.p); ctx.fillStyle = '#1b1b1e'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath();
+          if (g.turn) { const f = go(g.foot); ctx.moveTo(f[0], f[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); ctx.beginPath(); ctx.arc(q[0], q[1], 5, 0, 7); }
+          else ctx.rect(q[0] - 4, q[1] - 4, 8, 8);
+          ctx.fill(); ctx.stroke();
+        }
       }
       if (this.drag && this.drag.type === 'box') {
         const a = this.drag.start, b = this.drag.end;

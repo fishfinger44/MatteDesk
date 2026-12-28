@@ -1,5 +1,17 @@
 # MatteDesk – changelog
 
+## 0.74 – 2026-12-28
+- **Roto (beta): curve tools on the left toolbar.** Points (S), tangents (T: drag out two equal ones, click = sharp corner,
+  drag one end = break it), add point (G) and remove point (R), both in every frame. The hand now only moves the view.
+- **Many frames at once (F).** Moving a point changes it in the whole shot or in a chosen range of frames (from this frame,
+  up to it, between keys, or typed in), without a key. Outside the range the correction fades. A shape can have several
+  ranges, listed in the palette.
+- **Scale and rotate the selected points** with a frame around them: corner = scale, side = one direction, circle = rotate.
+  Shift = without proportions / 15 degree steps, Ctrl = about the centre, Ctrl+A = the whole shape.
+- "Turn again" makes the points anew: added and removed points are lost, corrections are carried over.
+- Fixes: with a backlit plate loaded, the tabs under Fixes could move away from their button; a narrow window cut the last
+  stage tab.
+
 ## 0.73 – 2026-12-27
 - **Roto (beta)** – a new optional stage in Fixes. A finished matte becomes a few Bézier shapes with the same points through
   the whole shot; you correct them in key frames and the matte follows the dragged point live in Alpha / Comp. Every shape

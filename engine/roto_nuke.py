@@ -280,7 +280,7 @@ def nk_text(c: Curves, node: str, label: str, every: bool = True) -> Tuple[str, 
             keys = [] if every else key_frames(c, s, f, f + len(th) - 1)
             wr = _Writer(f, "" if every else f"m{n}_", keys)
             name = nm[s["id"]] + ("_krzywa" if len(parts) == 1 else f"_krzywa_{i + 1}")
-            cg.append(_curvegroup(name, wr, th, np.array([c.base(s["id"], q) for q in range(f, f + len(th))]), h, attrs, ramp(s, shared)))
+            cg.append(_curvegroup(name, wr, th, np.array([c.rest(s["id"], q) for q in range(f, f + len(th))]), h, attrs, ramp(s, shared)))
             knobs += wr.knobs
             n_keys += len(keys) or len(th)
             data[name] = {"p": wr.prefix, "life": [f, f + len(th) - 1], "keys": keys, "at": wr.at_keys}

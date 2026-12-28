@@ -105,7 +105,7 @@ def test_nuke_text_has_a_layer_per_shape_with_its_life():
     th[:, :, 2, 0] += 5; th[:, 0, :, 0] += np.arange(4)[:, None]
     shp = [dict(id="s01", name="Głowa 1", hole=False, on=True, first=1, last=4, feather=5.0, points=3, area=9),
            dict(id="s02", name="", hole=True, on=False, first=3, last=4, feather=20.0, points=3, area=2)]
-    c = SimpleNamespace(d={"size": [100, 80], "shapes": shp}, at=lambda s, f: th[f - 1], base=lambda s, f: th[f - 1])
+    c = SimpleNamespace(d={"size": [100, 80], "shapes": shp}, at=lambda s, f: th[f - 1], base=lambda s, f: th[f - 1], rest=lambda s, f: th[f - 1])
     t, n = N.nk_text(c, "ROTO_x", "l")
     assert n == {"shapes": 2, "curves": 2, "keys": 6}
     assert t.index("{layer otwor_2 ") < t.index("{layer Glowa_1 ")          # a hole lies on top of its shape
@@ -299,6 +299,15 @@ def test_api_convert_key_save_export(tmp_path, monkeypatch):
     r = api.post(f"{u}/shapes/{s0['id']}/split", json={"a": 0, "b": s0["points"] // 2, "frame": start})
     assert r.status_code == 200 and r.json()["new"] in [s["id"] for s in r.json()["info"]["shapes"]], r.text
     assert len(api.post(f"{u}/unsplit").json()["shapes"]) == len(d["shapes"]) and api.post(f"{u}/unsplit").status_code == 400
+    r = api.post(f"{u}/shapes/{s0['id']}/points", json={"after": 1, "t": 0.4}).json()
+    assert r["point"] == 2 and r["info"]["shapes"][0]["points"] == s0["points"] + 1
+    assert api.post(f"{u}/undo_points", json={"token": r["token"]}).json()["shapes"][0]["points"] == s0["points"]
+    assert api.post(f"{u}/undo_points", json={"token": r["token"]}).status_code == 400
+    sp["pts"][0]["p"][0] += 9
+    r = api.put(f"{u}/shapes/{s0['id']}/spans", json={"frame": start, "spline": sp, "a": start, "b": start}).json()
+    assert r["prev"] == [] and len(r["info"]["shapes"][0]["spans"]) == 1
+    assert api.put(f"{u}/shapes/{s0['id']}/spans", json={"remove": 0}).json()["info"]["shapes"][0]["spans"] == []
+    assert api.put(f"{u}/shapes/{s0['id']}/spans", json={}).status_code == 400
     monkeypatch.setattr(app_module, "_roto_pose", lambda: (_ for _ in ()).throw(RuntimeError("Brak wag Sapiens2-pose-0.4B")))
     r = api.post(f"{u}/convert", json={"source": "core", "parts": True})
     assert r.status_code == 409 and "Sapiens2-pose" in r.text
@@ -490,6 +499,9 @@ def test_nuke_has_only_our_keys(shot):
     od = shot.dir("obj")
     R.set_options(od, reach=3)
     _push(shot, 6, 10)
+    sp = next(s for s in R.shapes_at(od, 9)["shapes"] if s["id"] == "s01")["spline"]
+    sp["pts"][0]["p"][0] += 7
+    R.set_span(od, "s01", 9, sp, 8, None)                                       # a range of frames makes no keys of its own
     c = R.curves(od)
     t, n = N.nk_text(c, "R", "l", every=False)
     k = [s["id"] for s in reversed(c.d["shapes"])].index("s01")
@@ -504,7 +516,7 @@ def test_nuke_has_only_our_keys(shot):
         compile(code, "node", "exec")
     data = json.loads(json.loads(re.search(r"\n md_dane (.*)", t).group(1).replace("\\[", "[")))
     at = next(d for d in data.values() if d["p"] == f"m{k}_")["at"]["0cx"]      # the matte's own place at the keys, without the push
-    assert np.abs(np.array(at) - [c.base("s01", f)[0, 0, 0] + 0.5 for f in (3, 6, 9)]).max() < 0.011 and abs(at[1] - keys[1][1]) > 5
+    assert np.abs(np.array(at) - [c.rest("s01", f)[0, 0, 0] + 0.5 for f in (3, 6, 9)]).max() < 0.011 and abs(at[1] - keys[1][1]) > 5
 
 
 def test_after_effects_and_fusion_texts(shot):
@@ -558,3 +570,172 @@ def test_editor_box_selection_moves_the_group():
     assert r.returncode == 0, r.stderr
     box, moved, plus, alt, none = json.loads(r.stdout)
     assert box == [1, 2] and moved == [[20, 20], [110, 25], [110, 105], [20, 100]] and plus == alt == [0, 1, 2] and none == []
+
+
+def test_points_added_and_taken_out_in_every_frame(shot):
+    """User decision 2026-12-28: a new point changes no shape in any frame, corrections and softness go with it; Ctrl+Z."""
+    _convert(shot)
+    od = shot.dir("obj")
+    s = R.load(od)["shapes"][0]
+    sid, P = s["id"], s["points"]
+    sp = R.shapes_at(od, 4)["shapes"][0]["spline"]
+    sp["pts"][2]["p"][0] += 25
+    R.set_key(od, sid, 4, spline=sp)
+    R.set_shape(od, sid, feather=20, points=[2])
+    before, d0 = {f: F.draw(R.curves(od).at(sid, f), 200) for f in (1, 4, 7, T)}, R.load(od)
+    r = R.edit_points(od, sid, after=P - 1, t=0.3)
+    r2 = R.edit_points(od, sid, after=2, t=0.6)
+    s1 = R.load(od)["shapes"][0]
+    assert (r["point"], r2["point"], s1["points"]) == (P, 3, P + 2) and len(s1["soft"]) == len(s1["measured"]) == P + 2 and 0 < s1["soft"][3] < 20
+    c = R.curves(od)
+    for f, was in before.items():
+        assert F.dist(F.draw(c.at(sid, f), 200), was).max() < 0.35, f
+    with pytest.raises(ValueError):
+        R.undo_points(od, r["token"])                                           # not the last one
+    # taking the same point out again is the exact opposite
+    r3 = R.edit_points(od, sid, remove=3)
+    for f, was in before.items():
+        assert F.dist(F.draw(R.curves(od).at(sid, f), 200), was).max() < 0.5, f
+    for x in (r3, r2, r):
+        R.undo_points(od, x["token"])
+    d = R.load(od)
+    assert R.sig(d) == R.sig(d0) and d["shapes"][0]["keys"] == d0["shapes"][0]["keys"]
+    assert F.dist(F.draw(R.curves(od).at(sid, 7), 200), before[7]).max() < 1e-3
+    while R.load(od)["shapes"][0]["points"] > 3:
+        R.edit_points(od, sid, remove=0)
+    with pytest.raises(ValueError):
+        R.edit_points(od, sid, remove=0)
+
+
+def test_a_correction_of_all_frames(shot):
+    """The same point moved in every frame, no key, no fading out; keys stand on top; kept by a new conversion and in Nuke."""
+    from engine import roto_nuke as N
+    _convert(shot)
+    od = shot.dir("obj")
+    sid = R.load(od)["shapes"][0]["id"]
+    base = {f: R.curves(od).at(sid, f) for f in range(1, T + 1)}
+    sig0 = R.sig(R.load(od))
+    sp = R.shapes_at(od, 3)["shapes"][0]["spline"]
+    sp["pts"][1]["p"][1] -= 30
+    live = R.live_alpha(od, 3, sid, sp)
+    assert R.set_span(od, sid, 3, sp) == []
+    c = R.curves(od)
+    assert np.abs(c.alpha(3, lambda f: _matte(f)) - live).max() < 0.02
+    for f in range(1, T + 1):
+        m = np.linalg.norm(c.at(sid, f) - base[f], axis=2)
+        assert m[1].min() > 25 and np.delete(m, 1, 0).max() == 0, f              # this point everywhere, the others nowhere
+    assert R.load(od)["shapes"][0]["keys"] == {} and R.sig(R.load(od)) != sig0
+    sp = R.shapes_at(od, 9)["shapes"][0]["spline"]
+    sp["pts"][4]["p"][0] += 12
+    R.set_key(od, sid, 9, spline=sp)
+    c = R.curves(od)
+    assert np.abs(c.at(sid, 9)[4, 0] - base[9][4, 0] - [12, 0]).max() < 0.05 and np.linalg.norm(c.at(sid, 9)[1, 0] - base[9][1, 0]) > 25
+    assert np.abs(np.array(R.load(od)["shapes"][0]["keys"]["9"]["off"])[1]).max() < 0.05      # the key holds only its own change
+    s = c.d["shapes"][0]
+    n = N.runs(c, s)[0]
+    assert np.allclose(n[1][0], c.at(sid, 1)) and N.key_frames(c, s, 1, T) == [1, 9]
+    was = c.at(sid, 13)
+    _convert(shot)
+    again = R.load(od)["shapes"][0]
+    assert len(again["spans"]) == 1 and np.abs(R.curves(od).at(sid, 13) - was).max() < 1.5
+    prev = R.drop_span(od, sid, 0)
+    assert prev == again["spans"] and not R.load(od)["shapes"][0]["spans"]
+    assert R.put_spans(od, sid, prev) == [] and R.load(od)["shapes"][0]["spans"] == prev
+
+
+def test_a_correction_of_a_range_of_frames(shot):
+    """User 2026-12-28: from a frame on / between two frames; outside it fades over „Zanik”, 0 = ends at once."""
+    _convert(shot)
+    od = shot.dir("obj")
+    sid = R.load(od)["shapes"][0]["id"]
+    base = {f: R.curves(od).at(sid, f) for f in range(1, T + 1)}
+
+    def push(f, a, b, dx=20):
+        sp = next(s for s in R.shapes_at(od, f)["shapes"] if s["id"] == sid)["spline"]
+        sp["pts"][1]["p"][0] += dx
+        return R.set_span(od, sid, f, sp, a, b)
+
+    def moved():
+        c = R.curves(od)
+        return [round(float(np.linalg.norm(c.at(sid, f)[1, 0] - base[f][1, 0])), 1) for f in range(1, T + 1)]
+    R.set_options(od, reach=0)
+    push(9, 8, T)
+    assert [m > 15 for m in moved()] == [f >= 8 for f in range(1, T + 1)] and R.load(od)["shapes"][0]["spans"][0]["b"] is None
+    push(11, 8, T)                                                              # the same range: one correction, twice as large
+    s = R.load(od)["shapes"][0]
+    assert len(s["spans"]) == 1 and moved()[10] > 35
+    with pytest.raises(ValueError, match="poza zakresem"):
+        push(7, 8, T)
+    push(3, 2, 4)
+    R.set_options(od, reach=3)
+    m = moved()
+    assert m[0] < m[1] and m[3] > m[4] > 0 and len(R.load(od)["shapes"][0]["spans"]) == 2
+    assert push(6, 1, T)[0]["a"] == 8 and R.load(od)["shapes"][0]["spans"][-1]["a"] is None      # the whole shot
+
+
+def test_editor_tools_tangent_add_remove():
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+    code = """
+    const L = {}; global.window = { addEventListener: (n, f) => { L[n] = f; }, removeEventListener() {} };
+    const ctx = new Proxy({}, { get: () => () => {}, set: () => true });
+    const cv = { width: 200, height: 200, getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }), addEventListener: (n, f) => { L[n] = f; }, removeEventListener() {} };
+    const M = require(%s);
+    const sp = M.fromPoints([[20, 20], [100, 20], [100, 100], [20, 100]], true); let tool = 'tangent', got = [];
+    const ed = new M.Editor({ canvas: cv, fixed: true, tool: () => tool, box: () => 'a', toScreen: (p) => p, toImage: (x, y) => [x, y], layers: () => [{ id: 'a', spline: sp }], onAdd: (...a) => got.push(a), onRemove: (...a) => got.push(a) });
+    const ev = (x, y, o = {}) => ({ button: 0, clientX: x, clientY: y, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, ...o });
+    const drag = (a, b, o) => { L.mousedown(ev(...a, o)); if (b) L.mousemove(ev(...b, o)); L.mouseup(); };
+    const out = [], P = sp.pts, snap = () => out.push(JSON.parse(JSON.stringify(P[1])));
+    drag([100, 20], [130, 30]); snap();
+    drag([100, 20], [70, 10]); snap();
+    drag([130, 30], [150, 60]); snap();
+    drag([100, 20]); snap();
+    tool = 'remove'; drag([100, 100]); drag([60, 60]);
+    tool = 'add'; drag([11, 60]); drag([60, 60]);
+    console.log(JSON.stringify([out, got, P.length]));""" % json.dumps((ROOT / "static/curves.js").as_posix())
+    r = subprocess.run(["node", "-e", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    (pull, back, broken, corner), calls, n = json.loads(r.stdout)
+    assert (pull["p"], pull["in"], pull["out"], pull["cusp"]) == ([100, 20], [-30, -10], [30, 10], False)
+    assert (back["in"], back["out"]) == (pull["in"], pull["out"])                # against the curve's way: no loop
+    assert (broken["in"], broken["out"], broken["cusp"]) == ([-30, -10], [50, 40], True)
+    assert corner["in"] == corner["out"] == [0, 0] and corner["cusp"] and n == 4
+    assert calls[0] == ["a", 2] and calls[1][:2] == ["a", 3] and 0 < calls[1][2] < 1 and len(calls) == 2
+
+
+def test_editor_frame_scales_and_turns_the_selected_points():
+    """Side = its own direction, corner = in proportion, Shift = freely / by 15 degrees, Ctrl = about the middle (tried with a mouse 2026-12-28)."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+    code = """
+    const L = {}; global.window = { addEventListener: (n, f) => { L[n] = f; }, removeEventListener() {} };
+    const ctx = new Proxy({}, { get: () => () => {}, set: () => true });
+    const cv = { width: 200, height: 200, getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }), addEventListener: (n, f) => { L[n] = f; }, removeEventListener() {} };
+    const M = require(%s);
+    let sp;
+    const ed = new M.Editor({ canvas: cv, fixed: true, tool: () => 'edit', box: () => 'a', toScreen: (p) => p, toImage: (x, y) => [x, y], layers: () => [{ id: 'a', spline: sp }] });
+    const ev = (x, y, o = {}) => ({ button: 0, clientX: x, clientY: y, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, ...o });
+    const go = (a, b, o) => {
+      sp = M.fromPoints([[20, 20], [100, 20], [100, 100], [20, 100]], true); ed.pick('a', [0, 1, 2, 3]);      // the frame: 4-116
+      L.mousedown(ev(...a, o)); L.mousemove(ev(...b, o)); L.mouseup(ev(...b, o));
+      return sp.pts.map((q) => q.p.map((v) => +v.toFixed(3)));
+    };
+    const S = { shiftKey: true }, C = { ctrlKey: true };
+    console.log(JSON.stringify([go([116, 60], [172, 75]), go([60, 4], [70, 60]), go([116, 116], [172, 172]), go([116, 116], [172, 144], S),
+      go([116, 60], [144, 60], C), go([116, 116], [144, 144], C), go([60, 140], [90, 130], S)]));""" % json.dumps((ROOT / "static/curves.js").as_posix())
+    r = subprocess.run(["node", "-e", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    side, top, corner, free, side_mid, corner_mid, turned = json.loads(r.stdout)
+
+    def box(x0, y0, x1, y1):
+        return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    assert side == box(28, 20, 148, 100) and top == box(20, 68, 100, 108)
+    assert corner == box(28, 28, 148, 148) and free == box(28, 24, 148, 124)
+    assert side_mid == box(0, 20, 120, 100) and corner_mid == box(0, 0, 120, 120)
+    d = np.subtract(turned[1], turned[0])
+    assert np.degrees(np.arctan2(d[1], d[0])) == pytest.approx(-30, abs=0.01) and np.hypot(*d) == pytest.approx(80, abs=0.01)
+    assert np.mean(turned, 0) == pytest.approx([60, 60], abs=0.01)

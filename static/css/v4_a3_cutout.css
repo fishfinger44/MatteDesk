@@ -45,7 +45,7 @@
 .stage-bar > .stage-tabs { height: 34px; align-items: center; border-top: 0; }
 .stage-tabs .phase-tabs { position: relative; display: inline-flex; align-items: stretch; gap: 0; height: 26px; padding: 2px;
   border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-panel); }
-.stage-tabs .phase-tabs::before { content: ''; position: absolute; left: 18px; top: -9px; width: 2px; height: 8px;
+.stage-tabs .phase-tabs::before { content: ''; position: absolute; left: calc(18px + var(--phase-dx, 0px)); top: -9px; width: 2px; height: 8px;
   background: var(--accent-primary); border-radius: 1px; }
 .stage-tabs .phase-tabs .stage-tab { border: 0; border-radius: 4px; padding: 0 14px; box-shadow: none; font-size: 12px; }
 .stage-tabs .phase-tabs .stage-tab.current { background: var(--accent-primary); color: #1a1a1a; font-weight: 600; box-shadow: none; }

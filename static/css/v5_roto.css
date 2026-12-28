@@ -17,3 +17,11 @@
 .rt-btns { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0; }
 #rtFingersL { padding-left: 18px; }
 #rtPartsL.off, #rtFingersL.off { opacity: .5; }
+.rt-range { position: absolute; top: 0; bottom: 0; background: rgba(var(--lamp), .16); border: solid rgba(var(--lamp), .8); border-width: 0 2px; pointer-events: none; }
+.rt-rng { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.rt-rng input { width: 62px; }
+.rt-span { display: flex; align-items: center; justify-content: space-between; min-height: 24px; padding: 2px 4px; border-radius: 4px; font-size: 12px; cursor: pointer; }
+.rt-span:hover { background: rgba(255,255,255,.04); }
+.rt-span.cur { background: rgba(255,255,255,.07); box-shadow: inset 3px 0 0 rgb(var(--lamp)); }
+.rt-span button { background: none; border: 0; color: inherit; opacity: .6; cursor: pointer; }
+.rt-span button:hover { opacity: 1; }

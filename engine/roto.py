@@ -8,6 +8,10 @@ Bezier shapes the user corrects in a few key frames. Optional, phase „Poprawki
   the keys     = CORRECTIONS of one shape: how far its points stand from that motion. Between two keys the correction passes
                smoothly from one to the other; beyond the first / last key it fades out over `reach` frames (0 = it stays).
                It is kept in the shape's own turn and scale, so it turns with the object.
+  ranges       = more corrections of a shape (`spans`), each the same in every frame of its range (the whole shot, from a frame on,
+               between two frames), without keys; outside the range it fades out over `reach` frames, 0 = ends at once. The keys
+               stand on top of them.
+  the points   can be added and taken out (`edit_points`): in every frame, corrections and softness with them.
   the matte    mode "mask" (default): the source matte itself, replaced by the curves only where a correction changes it - hair
                and soft edges stay; mode "curves": the filled curves alone.
 
@@ -22,6 +26,7 @@ import hashlib
 import json
 import shutil
 import threading
+import uuid
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +48,7 @@ MODES = ("mask", "curves")
 TOL_RANGE = (1.0, 30.0)
 REACH_DEFAULT, REACH_MAX = 8, 500
 FEATHER_MAX = 200.0
+POINTS_MAX = 200                 # of one shape, added by hand
 MAX_SHAPES = 80                  # the largest ones; a matte full of holes (hair) would give hundreds of specks
 MIN_AREA = 2e-5                  # of the picture: smaller outlines are no shapes
 COLORS = ("#ffd24a", "#4ac8ff", "#ff7ab8", "#7dff8a", "#ff9a4a", "#b79bff", "#4affd8", "#ff6b6b", "#c8e04a", "#8ab4ff")
@@ -56,6 +62,11 @@ def default_tol(w: int, h: int) -> float:
     return round(max(1.0, 5.0 * max(w, h) / 3840) * 2) / 2
 
 
+def _stamp() -> str:
+    """Names one state of the curves (`made`: caches, undo). The clock of Windows gives two quick edits the same time."""
+    return f"{datetime.now().isoformat(timespec='milliseconds')}-{uuid.uuid4().hex[:8]}"
+
+
 def _dir(od: Path) -> Path:
     return Path(od) / "roto"
 
@@ -63,6 +74,10 @@ def _dir(od: Path) -> Path:
 def load(od: Path) -> Optional[Dict[str, Any]]:
     """roto.json, None = the object was not turned into curves."""
     d = read_state(_dir(od) / "roto.json")
+    for s in (d or {}).get("shapes") or []:               # the first version of the ranges knew only the whole shot (2026-12-28)
+        if s.get("all"):
+            s["spans"] = [{"a": None, "b": None, "off": s["all"]}, *(s.get("spans") or [])]
+        s.pop("all", None)
     return d if d and d.get("shapes") is not None else None
 
 
@@ -88,6 +103,7 @@ def sig(d: Dict[str, Any]) -> str:
     """What the version on disk depends on (names, colours and locks do not count)."""
     x = {"made": d["made"], "mode": d["mode"], "reach": d["reach"],
          "shapes": [[s["id"], s["on"], s["feather"], {f: k["off"] for f, k in s["keys"].items()}] + ([s["soft"]] if s.get("soft") else [])
+                    + ([{"spans": s["spans"]}] if s.get("spans") else [])
                     for s in d["shapes"]]}
     return hashlib.sha1(json.dumps(x, sort_keys=True).encode()).hexdigest()[:12]
 
@@ -242,7 +258,7 @@ def convert(store: Any, name: str, shot: Sequence[int], w: int, h: int, source: 
     """„Zamień na krzywe”: the source matte -> shapes, the corrections of the previous curves carried over, the version
     written. `parts` = „Podziel na części ciała” (engine/roto_parts.py), `fingers` = „Palce” (engine/roto_fingers.py), both need
     `pose` (frame -> its picture, (picture, matte) -> the joints). -> {run, shapes, kept_keys, lost_keys, skipped, hands}."""
-    from engine import roto_parts as RP
+    from engine import deletion as DEL, roto_parts as RP
     from concurrent.futures import ThreadPoolExecutor
     from engine.comfy_io import job_progress
     from engine.export import run_alpha_loader
@@ -302,7 +318,7 @@ def convert(store: Any, name: str, shot: Sequence[int], w: int, h: int, source: 
                        "err": [round(float(r["err"][:, 0].mean()), 2), round(float(r["err"][worst, 1]), 1), int(fr[worst])], "keys": {},
                        **({"part": t["part"]} if "part" in t else {})})
         motion[sid] = {"frames": np.array(fr, np.int32), "theta": r["theta"], "turn": r["turn"]}
-    d = {"schema": SCHEMA, "made": datetime.now().isoformat(timespec="milliseconds"), "size": [int(w), int(h)],
+    d = {"schema": SCHEMA, "made": _stamp(), "size": [int(w), int(h)],
          "source": {**{k: src[k] for k in ("source", "run")}, "sig": token_was}, "tol": tol, "mode": "mask", "reach": REACH_DEFAULT,
          "held": P.within(frames), "coverage": intervals_from_frames(frames), "shapes": shapes, "skipped": skipped,
          "parts": parts, "fingers": fingers}
@@ -325,6 +341,8 @@ def convert(store: Any, name: str, shot: Sequence[int], w: int, h: int, source: 
                     shutil.copy2(_dir(od) / n, prev / n)
         _save_motion(od, motion)
         _save(od, d)
+        if (_dir(od) / "undo").exists():                  # steps of the curves that are gone
+            DEL.remove(_dir(od) / "undo", inside=_dir(od))
     rn = write_run(store, name)
     return {"run": rn, "shapes": len(shapes), "kept_keys": kept, "lost_keys": lost, "skipped": skipped, "hands": len(hands)}
 
@@ -383,6 +401,12 @@ def _carry_over(old: Dict[str, Any], om: Dict[str, Any], new: Dict[str, Any], nm
     """Names, switches and corrections of the previous curves on the new ones. A shape is the same when its outline still
     overlaps in the frames of its keys (without keys: its middle frame). -> (keys carried over, keys lost)."""
     A, B = Curves(old, om), Curves(new, nm)
+
+    def moved(off: Any, c: np.ndarray, b: np.ndarray, tc: complex, tb: complex) -> np.ndarray:
+        off = np.array(off, np.float64)
+        if not np.any(off) or (b.shape == c.shape and np.abs(b - c).max() < 0.5):       # the same points again: the correction as it is
+            return off if b.shape == c.shape else np.zeros_like(b)
+        return F.turn(F.refit(c, c + F.turn(off, tc), b) - b, 1 / tb)
     if _split(old) != _split(new):
         return _carry_by_place(A, B)
     pairs = []
@@ -423,11 +447,20 @@ def _carry_over(old: Dict[str, Any], om: Dict[str, Any], new: Dict[str, Any], nm
                 lost += 1
                 continue
             c = A.base(s["id"], int(f))
-            off = np.zeros_like(b) if not np.any(k["off"]) else \
-                F.turn(F.refit(c, c + F.turn(np.array(k["off"], np.float64), A.turn(s["id"], int(f))), b) - b, 1 / B.turn(t["id"], int(f)))
-            t["keys"][f] = {"t": k.get("t"), "off": _round(off)}
+            t["keys"][f] = {"t": k.get("t"), "off": _round(moved(k["off"], c, b, A.turn(s["id"], int(f)), B.turn(t["id"], int(f))))}
             kept += 1
+        for x in (s.get("spans") or []) if t is not None else []:
+            f = _common_frame(A, s["id"], B, t["id"], x)
+            if f is not None:
+                off = moved(x["off"], A.base(s["id"], f), B.base(t["id"], f), A.turn(s["id"], f), B.turn(t["id"], f))
+                t.setdefault("spans", []).append({**x, "off": _round(off)})
     return kept, lost
+
+
+def _common_frame(A: "Curves", a: str, B: "Curves", b: str, span: Dict[str, Any]) -> Optional[int]:
+    """The middle one of the frames of the range where both shapes live."""
+    fr = [int(f) for f in B.m[b]["frames"] if A.base(a, int(f)) is not None and A.weight(span["a"], span["b"], int(f)) == 1]
+    return fr[len(fr) // 2] if fr else None
 
 
 def _carry_by_place(A: "Curves", B: "Curves") -> Tuple[int, int]:
@@ -435,24 +468,32 @@ def _carry_by_place(A: "Curves", B: "Curves") -> Tuple[int, int]:
     its correction, and the points that do not lie on the old outline (the cuts inside the figure) get none."""
     near = 2.0 * float(B.d["tol"]) + 4.0
     kept = lost = 0
+
+    def placed(sid: str, off: Any, tid: str, f: int) -> Optional[np.ndarray]:
+        c, b = A.base(sid, f), B.base(tid, f)
+        far = np.linalg.norm(F.draw(c)[None] - b[:, 0][:, None], axis=2).min(1)
+        k = np.clip(2 - far / near, 0, 1)[:, None, None]
+        got = F.turn((F.refit(c, c + F.turn(np.array(off, np.float64), A.turn(sid, f)), b) - b) * k, 1 / B.turn(tid, f))
+        return got if np.abs(got).max() > 0.3 else None
     for s in A.d["shapes"]:
         got: Dict[str, Dict[int, np.ndarray]] = {}
         frames = [int(f) for f in s["keys"]]
         for f in frames:
-            c = A.base(s["id"], f)
-            moved = c + F.turn(np.array(s["keys"][str(f)]["off"], np.float64), A.turn(s["id"], f))
-            hit = False
+            was, hit = s["keys"][str(f)]["off"], False
             for t in B.d["shapes"]:
-                b = B.base(t["id"], f)
-                if b is None or t["hole"] != s["hole"] or np.abs(moved - c).max() < 0.05:
+                if B.base(t["id"], f) is None or t["hole"] != s["hole"] or not np.any(np.abs(was) > np.float64(0.05)):
                     continue
-                far = np.linalg.norm(F.draw(c)[None] - b[:, 0][:, None], axis=2).min(1)
-                k = np.clip(2 - far / near, 0, 1)[:, None, None]
-                off = F.turn((F.refit(c, moved, b) - b) * k, 1 / B.turn(t["id"], f))
-                if np.abs(off).max() > 0.3:
+                off = placed(s["id"], was, t["id"], f)
+                if off is not None:
                     got.setdefault(t["id"], {})[f] = off
                     hit = True
             kept, lost = kept + hit, lost + (not hit)
+        for x in s.get("spans") or []:
+            for t in B.d["shapes"]:
+                f = _common_frame(A, s["id"], B, t["id"], x) if t["hole"] == s["hole"] else None
+                off = placed(s["id"], x["off"], t["id"], f) if f is not None else None
+                if off is not None:
+                    t.setdefault("spans", []).append({**x, "off": _round(off)})
         for tid, by in got.items():
             keys = _shape(B.d, tid)["keys"]
             for f in frames:                              # without a correction there: none, so the others end where they did
@@ -501,6 +542,27 @@ class Curves:
     def turn(self, sid: str, f: int) -> complex:
         return complex(self.m[sid]["turn"][self.row(sid, f)])
 
+    def rest(self, sid: str, f: int) -> Optional[np.ndarray]:
+        """The shape without its keys: the motion with the corrections of the ranges."""
+        b, a = self.base(sid, f), self.spans(sid, f)
+        return b if b is None or a is None else b + F.turn(a, self.turn(sid, f))
+
+    def weight(self, a: Optional[int], b: Optional[int], f: int) -> float:
+        """How much of a range's correction acts in frame f: 1 inside, passing to 0 over `reach` pictures outside."""
+        i, r = self.P.of(f), int(self.d["reach"])
+        far = max(self.P.of(a) - i if a is not None else 0, i - self.P.of(b) if b is not None else 0, 0)
+        u = 1.0 - far / r if r > 0 else float(far == 0)
+        return u * u * (3 - 2 * u) if u > 0 else 0.0
+
+    def spans(self, sid: str, f: int) -> Optional[np.ndarray]:
+        """The corrections of the ranges in frame f, in the shape's own turn and scale; None = none."""
+        got = [(self.weight(x["a"], x["b"], f), x["off"]) for x in _shape(self.d, sid).get("spans") or []]
+        got = [w * np.array(off, np.float64) for w, off in got if w > 0]
+        return sum(got[1:], got[0]) if got else None
+
+    def changed(self, sid: str, f: int) -> bool:
+        return self.offset(sid, f) is not None or self.spans(sid, f) is not None
+
     def key_frame(self, sid: str, f: int) -> Optional[int]:
         """The key that holds in frame f: its own or one of another copy of the same picture."""
         ks = {int(k): v.get("t") for k, v in _shape(self.d, sid)["keys"].items()}
@@ -524,7 +586,7 @@ class Curves:
         return self._ip[sid]
 
     def offset(self, sid: str, f: int) -> Optional[np.ndarray]:
-        """The correction in frame f in the shape's own turn and scale; None = none."""
+        """The correction the keys give in frame f, in the shape's own turn and scale; None = none."""
         x, y, fn = self._inter(sid)
         if not x:
             return None
@@ -533,7 +595,7 @@ class Curves:
         return off if np.abs(off).max() > 5e-3 else None
 
     def at(self, sid: str, f: int) -> Optional[np.ndarray]:
-        b = self.base(sid, f)
+        b = self.rest(sid, f)
         if b is None:
             return None
         off = self.offset(sid, f)
@@ -572,7 +634,7 @@ class Curves:
             return self._fill(f, self.at, False)
         src = source(f)
         live = [s for s in self.d["shapes"] if self.row(s["id"], f) is not None]
-        if all(s["on"] and self.offset(s["id"], f) is None and np.array_equal(widths(s), matte_widths(s)) for s in live):
+        if all(s["on"] and not self.changed(s["id"], f) and np.array_equal(widths(s), matte_widths(s)) for s in live):
             return src
         a0 = self.memo.get("matte") if self.memo is not None else None
         if a0 is None:
@@ -617,7 +679,7 @@ class Live:
         self.th: Dict[str, np.ndarray] = {}
         self.c.base = lambda i, f: self._small(self.full.base(i, f))
         self.c.at = lambda i, f: self._small(self.th[i] if i in self.th else self.full.at(i, f))
-        self.c.offset = lambda i, f: self.th[i] if i in self.th else self.full.offset(i, f)      # only asked whether there is one
+        self.c.changed = lambda i, f: i in self.th or self.full.changed(i, f)
         src = None
         if d["mode"] != "curves":
             src = run_alpha_loader(Path(od), d["source"]["run"], w, h)(f)
@@ -628,7 +690,7 @@ class Live:
         return th if th is None or self.k == 1 else (th + 0.5) * self.k - 0.5
 
     def alpha(self, sid: str, spline: Dict[str, Any]) -> np.ndarray:
-        s, b = _shape(self.full.d, sid), self.full.base(sid, self.f)
+        s, b = _shape(self.full.d, sid), self.full.rest(sid, self.f)
         if b is None:
             raise ValueError(f"kształtu nie ma w klatce {self.f}")
         if s["lock"]:
@@ -739,6 +801,11 @@ def _cut(d: Dict[str, Any], motion: Dict[str, Any], sid: str, a: int, b: int) ->
             off = np.array(key["off"], np.float64)[idx]
             off[-1, 2], off[0, 1] = off[-1, 0], off[0, 0]        # the new edge moves with its two points
             t["keys"][f] = {"t": key.get("t"), "off": _round(off)}
+        t["spans"] = []
+        for x in s.get("spans") or []:
+            off = np.array(x["off"], np.float64)[idx]
+            off[-1, 2], off[0, 1] = off[-1, 0], off[0, 0]
+            t["spans"].append({**x, "off": _round(off)})
         if i:
             t.update(id=new, name="", color=COLORS[(int(new[1:]) - 1) % len(COLORS)])
             t.pop("part", None)
@@ -786,7 +853,7 @@ def split(od: Path, sid: str, a: int, b: int, f: int) -> str:
         keep.mkdir(exist_ok=True)
         for n in ("roto.json", "motion.npz"):
             shutil.copy2(_dir(od) / n, keep / n)
-        d["made"] = datetime.now().isoformat(timespec="milliseconds")
+        d["made"] = _stamp()
         d["cut_from"] = json.loads((keep / "roto.json").read_text(encoding="utf-8"))["made"]
         _save_motion(od, motion)
         _save(od, d)
@@ -803,6 +870,74 @@ def unsplit(od: Path) -> None:
             raise ValueError("tego podziału nie da się już cofnąć")
         shutil.copy2(keep / "motion.npz", _dir(od) / "motion.npz")
         _save(od, old)
+
+
+# ----------------------------------------------------------------------------- points added and taken out
+UNDO_STEPS = 30
+
+
+def edit_points(od: Path, sid: str, after: Optional[int] = None, t: float = 0.5, remove: Optional[int] = None) -> Dict[str, Any]:
+    """A point added after point `after`, at the part `t` of its arc (the shape does not change), or point `remove` taken out -
+    in every frame, with the corrections and the softness. -> {token for undo_points, point = the new one}."""
+    with _LOCK:
+        d = _need(od)
+        s = _shape(d, sid)
+        P, m = int(s["points"]), _motion(od, d)
+        if s["lock"]:
+            raise ValueError("kształt jest zablokowany")
+        i = after if remove is None else remove
+        if i is None or not 0 <= i < P:
+            raise ValueError(f"kształt ma {P} punktów")
+        if remove is None:
+            t = float(np.clip(t, 0.02, 0.98))
+            if P >= POINTS_MAX:
+                raise ValueError(f"kształt ma już {P} punktów")
+            go = lambda x: F.insert_point(np.asarray(x, np.float64), i, t)       # noqa: E731
+            w = widths(s)
+            mid = lambda v, own: [*v[:i + 1], own, *v[i + 1:]]       # noqa: E731
+            mix = lambda v: round(float(v[i] + (v[(i + 1) % P] - v[i]) * t), 1)       # noqa: E731
+            soft = s.get("soft") and mid(s["soft"], None if s["soft"][i] is None and s["soft"][(i + 1) % P] is None else mix(w))
+            measured = s.get("measured") and mid(s["measured"], mix(s["measured"]))
+        else:
+            if P <= 3:
+                raise ValueError("kształt musi mieć co najmniej 3 punkty")
+            t = F.drop_part(m[sid]["theta"].astype(np.float64), i)
+            go = lambda x: F.drop_point(np.asarray(x, np.float64), i, t)       # noqa: E731
+            soft, measured = ([v for j, v in enumerate(s[k]) if j != i] if s.get(k) else s.get(k) for k in ("soft", "measured"))
+        made = _stamp()
+        token = hashlib.sha1(made.encode()).hexdigest()[:12]
+        keep = _dir(od) / "undo"
+        keep.mkdir(exist_ok=True)
+        np.savez_compressed(keep / f"{token}.npz", theta=m[sid]["theta"], state=json.dumps(
+            {"sid": sid, "before": d["made"], "after": made, **{k: s.get(k) for k in ("points", "keys", "spans", "soft", "measured")}}))
+        for old in sorted(keep.glob("*.npz"), key=lambda p: p.stat().st_mtime_ns)[:-UNDO_STEPS]:
+            old.unlink(missing_ok=True)
+        s.update(points=P + (1 if remove is None else -1), soft=soft if soft and any(v is not None for v in soft) else None, measured=measured,
+                 keys={f: {**k, "off": _round(go(k["off"]))} for f, k in s["keys"].items()}, spans=[{**x, "off": _round(go(x["off"]))} for x in s.get("spans") or []])
+        d["made"] = made
+        _save_motion(od, {**m, sid: {**m[sid], "theta": go(m[sid]["theta"]).astype(np.float32)}})
+        _save(od, d)
+        return {"token": token, "point": i + 1 if remove is None else None}
+
+
+def undo_points(od: Path, token: str) -> None:
+    """Ctrl+Z of edit_points: only while nothing after it changed the points again."""
+    with _LOCK:
+        d = _need(od)
+        p = _dir(od) / "undo" / f"{token}.npz"
+        if not str(token).isalnum() or not p.exists():
+            raise ValueError("tej zmiany punktów nie da się już cofnąć")
+        with np.load(p) as z:
+            theta, was = z["theta"], json.loads(str(z["state"]))
+        if was["after"] != d["made"]:
+            raise ValueError("tej zmiany punktów nie da się już cofnąć")
+        m, sid = _motion(od, d), was["sid"]
+        s = _shape(d, sid)
+        s.update({k: was[k] for k in ("points", "keys", "spans", "soft", "measured")})
+        d["made"] = was["before"]
+        _save_motion(od, {**m, sid: {**m[sid], "theta": theta}})
+        _save(od, d)
+        p.unlink(missing_ok=True)
 
 
 # ----------------------------------------------------------------------------- edits
@@ -857,6 +992,65 @@ def set_shape(od: Path, sid: str, name: Optional[str] = None, on: Optional[bool]
         return d
 
 
+def set_span(od: Path, sid: str, f: int, spline: Dict[str, Any], a: Optional[int] = None, b: Optional[int] = None) -> List[Any]:
+    """The correction of a range of frames (`a`-`b`, None = from the first / to the last one of the shape): what the drawn curve
+    (`spline`, in frame f of the range) changes on the shape is added to all of them, the keys stay on top. The same range again
+    adds to its correction. -> the shape's corrections before (undo: put_spans)."""
+    with _LOCK:
+        d = _need(od)
+        s = _shape(d, sid)
+        if s["lock"]:
+            raise ValueError("kształt jest zablokowany")
+        if a is not None and b is not None and a > b:
+            a, b = b, a
+        a, b = None if a is None or a <= s["first"] else int(a), None if b is None or b >= s["last"] else int(b)
+        c = curves(od, d)
+        now = c.at(sid, f)
+        if now is None:
+            raise ValueError(f"kształtu nie ma w klatce {f}")
+        if c.weight(a, b, f) < 1:
+            raise ValueError(f"klatka {f} jest poza zakresem")
+        th = F.from_spline(spline)
+        if th.shape != now.shape:
+            raise ValueError(f"kształt ma {len(now)} punktów, nie {len(th)}")
+        was = F.from_spline(F.to_spline(now))             # as the editor got it: a point nobody touched gets exactly nothing
+        off = F.turn(np.where(np.abs(th - was) < 1e-6, 0.0, th - was), 1 / c.turn(sid, f))
+        if np.abs(off).max() > 1e5:
+            raise ValueError("poprawka zakresu: zły zapis punktów")
+        prev = s.get("spans") or []
+        same = next((x for x in prev if (x["a"], x["b"]) == (a, b)), None)
+        rest = [x for x in prev if x is not same]
+        off = off + (np.array(same["off"], np.float64) if same else 0.0)
+        s["spans"] = rest + ([{"a": a, "b": b, "off": _round(off)}] if np.abs(off).max() > 5e-3 else [])
+        _save(od, d)
+        return prev
+
+
+def put_spans(od: Path, sid: str, spans: Sequence[Dict[str, Any]]) -> List[Any]:
+    """All the range corrections of a shape at once (undo, one of them taken away). -> the ones before."""
+    with _LOCK:
+        d = _need(od)
+        s = _shape(d, sid)
+        if s["lock"]:
+            raise ValueError("kształt jest zablokowany")
+        new = []
+        for x in spans:
+            off = np.array(x.get("off"), np.float64)
+            if off.shape != (int(s["points"]), 3, 2) or not np.isfinite(off).all() or np.abs(off).max() > 1e5:
+                raise ValueError("poprawka zakresu: zły zapis punktów")
+            new.append({**{k: None if x.get(k) is None else int(x[k]) for k in ("a", "b")}, "off": _round(off)})
+        prev, s["spans"] = s.get("spans") or [], new
+        _save(od, d)
+        return prev
+
+
+def drop_span(od: Path, sid: str, i: int) -> List[Any]:
+    spans = _shape(_need(od), sid).get("spans") or []
+    if not 0 <= i < len(spans):
+        raise ValueError("nie ma takiej poprawki zakresu")
+    return put_spans(od, sid, [x for j, x in enumerate(spans) if j != i])
+
+
 def set_key(od: Path, sid: str, f: int, spline: Optional[Dict[str, Any]] = None, off: Optional[Any] = None,
             copy_from: Optional[int] = None, as_shape: bool = False, zero: bool = False) -> Optional[Dict[str, Any]]:
     """A key of the shape in frame f - from the drawn curve (`spline`), a stored correction (`off`: undo), another key of the
@@ -866,7 +1060,7 @@ def set_key(od: Path, sid: str, f: int, spline: Optional[Dict[str, Any]] = None,
         d = _need(od)
         s = _shape(d, sid)
         c = curves(od, d)
-        b = c.base(sid, f)
+        b = c.rest(sid, f)
         if b is None:
             raise ValueError(f"kształtu nie ma w klatce {f}")
         if s["lock"]:
@@ -940,7 +1134,7 @@ def info(store: Any, name: str, w: int, h: int) -> Dict[str, Any]:
     out.update({k: d[k] for k in ("tol", "mode", "reach", "coverage", "skipped", "source")}, parts=bool(d.get("parts")), fingers=bool(d.get("fingers")), sig=sig(d), run=run, run_ok=ok, why=why,
                source_ok=src_ok, source_why=src_why,
                shapes=[{**{k: s[k] for k in ("id", "name", "color", "hole", "on", "lock", "feather", "area", "points", "first", "last", "err")},
-                        "part": s.get("part"), "soft": s.get("soft"), "can_measure": bool(s.get("measured")),
+                        "part": s.get("part"), "soft": s.get("soft"), "can_measure": bool(s.get("measured")), "spans": [[x["a"], x["b"]] for x in s.get("spans") or []],
                         "keys": sorted(int(f) for f in s["keys"]),
                         "zero": sorted(int(f) for f, k in s["keys"].items() if not np.any(k["off"]))} for s in d["shapes"]])
     return out
@@ -954,7 +1148,9 @@ def shapes_at(od: Path, f: int) -> Dict[str, Any]:
         th = c.at(s["id"], f)
         if th is None:
             continue
-        cusp = F.corners(c.m[s["id"]]["theta"]) | F.corners(th[None])
-        out.append({"id": s["id"], "spline": F.to_spline(th, cusp), "moved": c.offset(s["id"], f) is not None,
+        # a corner of the motion, unless its tangents were corrected here; a point without a tangent is one too
+        own = np.abs(th - c.base(s["id"], f) - (th - c.base(s["id"], f))[:, :1]).max((1, 2)) > 0.05
+        cusp = (F.corners(c.m[s["id"]]["theta"]) & ~own) | F.corners(th[None]) | (np.linalg.norm(th[:, 1:] - th[:, :1], axis=2).min(1) < 0.5)
+        out.append({"id": s["id"], "spline": F.to_spline(th, cusp), "moved": c.changed(s["id"], f),
                     "key": c.key_frame(s["id"], f)})
     return {"frame": int(f), "sig": sig(c.d), "shapes": out}

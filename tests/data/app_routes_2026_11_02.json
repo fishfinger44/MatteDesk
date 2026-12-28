@@ -1646,6 +1646,27 @@
  ],
  [
   [
+   "PUT"
+  ],
+  "/api/object/{name}/roto/shapes/{sid}/spans",
+  "put_roto_spans"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/roto/shapes/{sid}/points",
+  "edit_roto_points"
+ ],
+ [
+  [
+   "POST"
+  ],
+  "/api/object/{name}/roto/undo_points",
+  "undo_roto_points"
+ ],
+ [
+  [
    "GET"
   ],
   "/api/object/{name}/roto/curves/{frame}",

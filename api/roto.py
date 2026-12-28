@@ -11,6 +11,9 @@
     PUT    /api/object/{name}/roto/shapes/{sid}/keys/{frame}   {spline | off | copy_from (+ as_shape) | zero}
     DELETE /api/object/{name}/roto/shapes/{sid}/keys/{frame}
     POST   /api/object/{name}/roto/shapes/{sid}/split      {a, b, frame} - cut between two points; POST .../roto/unsplit = undo
+    PUT    /api/object/{name}/roto/shapes/{sid}/spans      {frame, spline, a, b | remove | spans} - the correction of a range of frames
+    POST   /api/object/{name}/roto/shapes/{sid}/points     {after, t | remove} - a point added / taken out in every frame
+    POST   /api/object/{name}/roto/undo_points             {token} - Ctrl+Z of it
     POST   /api/object/{name}/roto/export                  {program: nuke | nuke_all | ae | fusion} -> {text, path}
     GET    /api/object/{name}/roto/frame/{frame}           proxy PNG of the matte with today's corrections
 """
@@ -54,6 +57,25 @@ class SplitRequest(BaseModel):
     a: int
     b: int
     frame: int
+
+
+class PointsRequest(BaseModel):
+    after: Optional[int] = None      # a new point after this one ...
+    t: float = 0.5                   # ... at this part of its arc
+    remove: Optional[int] = None     # or: this one taken out
+
+
+class UndoPointsRequest(BaseModel):
+    token: str
+
+
+class SpanRequest(BaseModel):
+    frame: Optional[int] = None      # the curve `spline` drawn in this frame changes the frames a-b (None = to the shape's end)
+    spline: Optional[Dict[str, Any]] = None
+    a: Optional[int] = None
+    b: Optional[int] = None
+    remove: Optional[int] = None     # or: this one taken away
+    spans: Optional[List[Dict[str, Any]]] = None       # or: all of them as they were (undo)
 
 
 class RotoExportRequest(BaseModel):
@@ -174,6 +196,34 @@ def make(*, STATE, long_job, object_edit, objects: Callable, shot_frames: Callab
     def unsplit_roto(name: str):
         s = _store(name)
         _do(lambda: roto.unsplit(s.dir(name)))
+        return _info(name)
+
+    @router.put("/api/object/{name}/roto/shapes/{sid}/spans")
+    @object_edit
+    def put_roto_spans(name: str, sid: str, req: SpanRequest):
+        """The curve drawn in `frame` moves the shape's points the same way in all frames `a`-`b`. `prev` = `spans` for Ctrl+Z."""
+        od = _store(name).dir(name)
+        if req.spline is not None and req.frame is not None:
+            prev = _do(lambda: roto.set_span(od, sid, req.frame, req.spline, req.a, req.b))
+        elif req.remove is not None:
+            prev = _do(lambda: roto.drop_span(od, sid, req.remove))
+        elif req.spans is not None:
+            prev = _do(lambda: roto.put_spans(od, sid, req.spans))
+        else:
+            raise HTTPException(status_code=400, detail="podaj: frame + spline | remove | spans")
+        return {"prev": prev, "info": _info(name)}
+
+    @router.post("/api/object/{name}/roto/shapes/{sid}/points")
+    @object_edit
+    def edit_roto_points(name: str, sid: str, req: PointsRequest):
+        s = _store(name)
+        return {**_do(lambda: roto.edit_points(s.dir(name), sid, req.after, req.t, req.remove)), "info": _info(name)}
+
+    @router.post("/api/object/{name}/roto/undo_points")
+    @object_edit
+    def undo_roto_points(name: str, req: UndoPointsRequest):
+        s = _store(name)
+        _do(lambda: roto.undo_points(s.dir(name), req.token))
         return _info(name)
 
     @router.get("/api/object/{name}/roto/curves/{frame}")
